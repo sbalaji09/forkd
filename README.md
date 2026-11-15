@@ -1,25 +1,25 @@
 # forkd
 
-**Instant, isolated, forkable workspaces for parallel AI coding agents.**
+**Fast, isolated, forkable sandboxes for parallel AI coding agents, on your Mac.**
 
-forkd gives every AI coding agent its own isolated copy of your repo, with its own filesystem, processes, network rules and resource limits. Creating one takes milliseconds and almost no disk. Any workspace can be **forked** mid-task into N branches that each try something different, and the best result can be merged back.
+forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a new isolated agent is ready in milliseconds, and any workspace can be **forked** into N branches that each try something different.
 
-It works with Claude Code, Codex, any MCP-compatible agent, and local models. It's written in C++ for Linux.
+It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C++ (with Objective-C++ for Apple's Virtualization.framework).
 
-> **Status:** early development. Every number below marked *target* is a goal, not a measurement. Measured results replace them as each milestone lands.
+> **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land.
 
 ---
 
 ## Why
 
-Running agents in parallel is slow and wasteful today. The usual setup gives each agent a git worktree plus a Docker container:
+Running agents in parallel today means a git worktree plus a Docker container per agent:
 
 - Every agent re-copies or reinstalls dependencies (`node_modules`, `.venv`, build output).
 - Starting 8 agents takes seconds to tens of seconds before any work happens.
-- Disk use grows linearly: 8 agents means roughly 8 copies of the project.
-- Worktrees only isolate files. A rogue `rm -rf`, a runaway process or an unexpected network call still reaches your machine.
+- Disk use grows linearly: 8 agents is roughly 8 copies of the project.
+- Isolation is thin. Agents can usually reach the network freely, and API keys sit in their environment where any compromised tool can read them.
 
-I hit all of this while building agent tooling. forkd is built from the syscalls up to make an isolated agent workspace cost about as much as a `fork()`.
+I hit all of this while building agent tooling. forkd is built to make a *strongly* isolated agent cheap enough to spin up casually.
 
 ---
 
@@ -27,15 +27,18 @@ I hit all of this while building agent tooling. forkd is built from the syscalls
 
 | Feature | What it does |
 |---|---|
-| **Instant workspaces** | Copy-on-write view of a repo: unchanged files are shared, each agent stores only what it changes |
-| **Real isolation** | Separate filesystem, process tree and network per agent, with CPU, memory and process limits |
-| **Fork and checkpoint** | Snapshot a workspace at any point and branch it into N independent copies |
-| **Dev environment per fork** | Each fork gets its own ports, running services and database copy, so agents can run and test the app |
-| **Egress allowlist** | Agents reach only the hosts you permit (for example, the model API), and nothing else |
-| **`forkd race`** | Give one task to N agents, test every result in its own sandbox, rank them, merge the winner |
-| **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in workspaces directly |
-| **Live dashboard** | Watch each agent's status, diff, resource use and blocked network calls |
-| **`forkd.gym`** | RL and eval environment API: `reset()` forks a fresh sandbox from a snapshot in milliseconds |
+| **MicroVM per agent** | Each agent gets its own Linux kernel, processes and memory, enforced by the hypervisor |
+| **Warm pool** | Pre-booted idle VMs make "create an agent" a millisecond operation |
+| **Copy-on-write workspaces** | APFS `clonefile()` copies the repo instantly; blocks are shared until an agent writes |
+| **Default-deny network** | VMs have no network card; all traffic passes through forkd's own network stack and a per-agent allowlist |
+| **Secret substitution** | Agents only ever see placeholder tokens; forkd swaps in real API keys on the way out, for allowlisted hosts only |
+| **Fork** | Filesystem fork (fast) or full fork of a running VM's memory (slower) into N children |
+| **Dev environment per fork** | Each fork runs its own services, ports and database copy |
+| **`forkd race`** | Give one task to N agents, test every result, rank them, merge the winner |
+| **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in sandboxes |
+| **Live dashboard** | Each agent's status, diff, resource use and blocked network attempts |
+| **`forkd.gym`** | RL and eval environment API: `reset()` hands back a fresh sandbox in milliseconds |
+| **Escape test suite** | Automated attacks that must fail on every commit |
 
 ---
 
@@ -45,18 +48,19 @@ I hit all of this while building agent tooling. forkd is built from the syscalls
 # Register a repo as a base
 forkd init ~/code/my-app
 
-# Create an isolated workspace and open a shell in it
+# Create an isolated agent sandbox and open a shell in it
 forkd create my-app --name feature-auth
 forkd shell feature-auth
 
-# Run a command inside a workspace
+# Run a command inside it
 forkd run feature-auth -- npm test
 
-# Checkpoint, then branch into 4 copies
+# Checkpoint, then fork into 4 copies
 forkd checkpoint feature-auth --name before-refactor
-forkd fork before-refactor -n 4
+forkd fork before-refactor -n 4            # filesystem fork (fast)
+forkd fork before-refactor -n 4 --full     # also clones running memory (slower)
 
-# See what changed, merge the one you want, clean up the rest
+# Review, merge, clean up
 forkd diff feature-auth-2
 forkd merge feature-auth-2
 forkd gc
@@ -67,8 +71,9 @@ forkd gc
 ```bash
 forkd race my-app -n 4 \
   --agent "claude -p 'Fix the failing auth tests'" \
-  --test "npm test"
-# → runs 4 agents in 4 forks, tests each result, ranks them, prints diffs
+  --test "npm test" \
+  --allow-host api.anthropic.com
+# → 4 agents in 4 sandboxes, each result tested, ranked, diffs printed
 forkd merge <winner>
 ```
 
@@ -78,7 +83,7 @@ forkd merge <winner>
 
 forkd isolates the agent's **environment**, not the model, so any model works.
 
-**Agent inside the fork.** Claude Code, Codex or your own agent runs inside the sandbox. The egress allowlist permits only the model's API host:
+**Agent inside the sandbox.** Claude Code, Codex or your own agent runs inside the microVM:
 
 ```bash
 forkd create my-app --name a1 \
@@ -87,21 +92,84 @@ forkd create my-app --name a1 \
 forkd run a1 -- claude -p "Add input validation to the signup form"
 ```
 
-API keys are injected at start time and never written into snapshots, so forks can't leak them.
+Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. forkd substitutes the real key only on requests to `api.anthropic.com`.
 
-**Agent outside, commands inside.** The agent runs on your machine and sends every command into forks through the MCP server:
+**Agent outside, commands inside.** The agent runs on your Mac and sends every command into sandboxes through the MCP server:
 
 ```bash
 claude mcp add forkd -- forkd mcp
 ```
 
-**Local models.** Forks call a model server on the host (for example, mini-vLLM or an MLX server) over the allowed network route.
+**Local models.** Allowlist the host's model server (for example, mini-vLLM or an MLX server) and the sandbox can reach it and nothing else.
+
+---
+
+## How it works
+
+```
+                       ┌───────────────────────────────────────┐
+  CLI / MCP / gym ────▶│ forkd daemon (C++, Unix socket)       │
+                       │  • warm VM pool    • fork / GC        │
+                       │  • network stack   • secret proxy     │
+                       └───┬───────────────┬───────────────┬───┘
+                     vsock │ frames        │               │
+                ┌──────────▼───┐   ┌───────▼──────┐   ┌────▼─────────┐
+                │  microVM 1   │   │  microVM 2   │   │  microVM N   │
+                │ own kernel   │   │ own kernel   │   │ own kernel   │
+                │ tiny init    │   │ tiny init    │   │ tiny init    │
+                │ /workspace ◀─┼─┐ │ /workspace ◀─┼─┐ │ /workspace ◀─┼─┐
+                └──────────────┘ │ └──────────────┘ │ └──────────────┘ │
+                       virtio-fs │          virtio-fs│         virtio-fs│
+                ┌────────────────┴─────────────────┴──────────────────┴──┐
+                │ APFS clones of the repo (copy-on-write, shared blocks) │
+                └────────────────────────────────────────────────────────┘
+```
+
+### Making VMs lightweight
+
+- **Minimal kernel:** custom Linux config with only the needed virtio drivers built in, no modules, booted directly (no UEFI or bootloader).
+- **Tiny guest:** small read-only root image plus a single static init binary that runs the vsock agent. No systemd.
+- **Small by default:** 1 vCPU and 256–512 MB per agent. Limits are fixed at boot, so they're hard ceilings.
+- **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
+- **Cheap resets:** `race` and `gym` reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
+
+### Isolation model: secure by construction
+
+The rule is simple: **an agent can't reach anything that was never attached to its VM.**
+
+| Layer | Mechanism |
+|---|---|
+| Compute | Separate VM per agent (Apple Virtualization.framework). Own kernel, process table and memory. |
+| Filesystem | Only the agent's own workspace clone is shared in (virtio-fs). The host home directory, `~/.ssh` and other repos are never attached. Root filesystem is a cloned image from a read-only base. |
+| Network | No NAT device. The VM's NIC is backed by a socket pair into forkd's userspace network stack, which allows DNS and TCP only to allowlisted hosts and drops and logs everything else (raw IPs, DNS tunneling, host localhost, LAN). |
+| Secrets | The guest receives placeholders. forkd terminates TLS for allowlisted API hosts (using a forkd CA installed in the guest) and swaps in real keys on the way out. Real keys never exist inside the VM. |
+| Resources | vCPU and memory fixed at VM creation; disk bounded by image size. A runaway agent can only exhaust its own VM. |
+| Control | Host ↔ guest uses a small fixed vsock protocol (exec, stream output, status). The host treats the guest as hostile and validates every message. |
+
+### Forking
+
+- **Filesystem fork:** `clonefile()` the workspace N times and hand each clone to a warm VM. *Target: milliseconds.*
+- **Full fork:** pause the VM, save its machine state, clone the disk and workspace, restore N children. Captures running processes and memory. *Target: a few seconds; scales with VM memory size.*
+
+---
+
+## Escape test suite
+
+Isolation is a claim, so it gets tested. `tests/escape/` runs attacks from inside a sandbox on every commit, and **every one must fail**:
+
+- Read `~/.ssh/id_rsa` or any host path outside the workspace
+- Read or write another agent's workspace
+- Connect to a non-allowlisted host, a raw IP, or exfiltrate via DNS queries
+- Reach services on the host's `localhost` or the local network
+- Read, print or exfiltrate a real API key
+- Fork bomb, fill the disk, exhaust memory (the host must stay responsive)
+- Send malformed or oversized messages on the vsock control channel
 
 ---
 
 ## forkd.gym: environments for RL and evals
 
-Training or evaluating coding agents means running thousands of episodes, each starting from the same exact state. forkd makes reset nearly free: every episode is a fresh fork of a snapshot.
+Training or evaluating coding agents means thousands of episodes, each starting from the same exact state. With a warm pool and copy-on-write resets, reset is nearly free.
 
 ```python
 import forkd.gym as fg
@@ -110,59 +178,33 @@ env = fg.make(
     repo="~/code/my-app",
     setup="npm ci",                 # run once, then snapshotted
     reward="npm test -- --json",    # parsed into a reward
+    pool_size=8,
 )
 
-obs = env.reset()                   # fork from the snapshot (target: ~5 ms)
+obs = env.reset()                   # fresh sandbox from the warm pool (target: ~10 ms)
 obs, reward, done, info = env.step("sed -i 's/foo/bar/' src/auth.ts")
 ```
 
-The success metric is **environment throughput** (resets per second, rollouts per hour versus Docker), not model accuracy. Policies can be served from any OpenAI-compatible endpoint, including mini-vLLM.
-
----
-
-## How it works
-
-```
-                     ┌──────────────────────────────┐
-  CLI / MCP / gym ──▶│  forkd daemon (Unix socket)  │
-                     └──────────────┬───────────────┘
-                                    │
-        ┌───────────────────────────┼───────────────────────────┐
-        ▼                           ▼                           ▼
-  ┌────────────┐             ┌────────────┐              ┌────────────┐
-  │ workspace  │             │ workspace  │     ...      │ workspace  │
-  │  agent 1   │             │  agent 2   │              │  agent N   │
-  ├────────────┤             ├────────────┤              ├────────────┤
-  │ upper layer│             │ upper layer│              │ upper layer│  ← only this agent's changes
-  └─────┬──────┘             └─────┬──────┘              └─────┬──────┘
-        └─────────────┬────────────┴─────────────┬─────────────┘
-                      ▼                          ▼
-              checkpoint layers            base repo layer       ← shared, read-only
-```
-
-- **Filesystem:** overlayfs. The base repo and checkpoints are read-only lower layers shared by everyone. Each workspace writes only to its own upper layer. Forking freezes the current upper layer as a new checkpoint and stacks fresh upper layers on top for each child.
-- **Isolation:** each workspace runs in its own user, mount, PID, UTS and network namespaces (`clone()` + `pivot_root`), with cgroup v2 limits on CPU, memory and process count, and a seccomp filter on dangerous syscalls.
-- **Network:** each workspace gets its own network namespace connected by a veth pair. Outbound traffic goes through an allowlist; everything else is dropped and logged.
-- **Dev environments:** ports inside a fork are mapped to unique host ports, and services such as a database run inside the fork on top of its own copy-on-write data directory.
-- **Lifecycle:** the daemon tracks workspaces and checkpoints, reference-counts layers, and garbage-collects abandoned branches.
+The success metric is **environment throughput** (resets per second, rollouts per hour vs. Docker), not model accuracy. Policies can be served from any OpenAI-compatible endpoint, including mini-vLLM.
 
 ---
 
 ## Benchmarks
 
-Methodology: a real repo with heavy dependencies (a Next.js app, about 1 GB with `node_modules`), measured on the same machine. Reported as p50 and p95 over repeated runs, with cold and warm page cache reported separately.
+Methodology: a real repo with heavy dependencies (a Next.js app, about 1 GB with `node_modules`) on an M4 MacBook Pro (32 GB), reported as p50 and p95 over repeated runs, cold and warm page cache separately.
 
-| Start 8 isolated agents | Time | Extra disk |
-|---|---|---|
-| git worktree + Docker | *to be measured* | *to be measured* |
-| container-use | *to be measured* | *to be measured* |
-| furrow | *to be measured* | *to be measured* |
-| **forkd** | *target: ~40 ms* | *target: ~15 MB* |
+| Start 8 isolated agents | Time | Extra disk | Extra RAM |
+|---|---|---|---|
+| git worktree + Docker | *to be measured* | *to be measured* | *to be measured* |
+| Apple `container` | *to be measured* | *to be measured* | *to be measured* |
+| **forkd (warm pool)** | *target: ~20 ms* | *target: ~15 MB* | *target: 8 × 256–512 MB* |
+| **forkd (cold boot)** | *target: ~400 ms* | *target: ~15 MB* | *target: 8 × 256–512 MB* |
 
 | Operation | forkd (target) |
 |---|---|
-| Fork a workspace into 4 | ~5 ms |
-| gym `reset()` | ~5 ms |
+| Filesystem fork into 4 | milliseconds |
+| Full fork into 4 (512 MB VMs) | a few seconds |
+| gym `reset()` | ~10 ms |
 | Rollouts/hour vs. Docker environments | *to be measured* |
 
 The harness lives in `bench/` so every number is reproducible with one command.
@@ -171,65 +213,69 @@ The harness lives in `bench/` so every number is reproducible with one command.
 
 ## How it compares
 
-forkd isn't the first tool in this space. Here's where it sits:
+| Tool | Copy-on-write workspaces | Isolation | Secrets hidden from agent | Fork | Runs on your Mac |
+|---|---|---|---|---|---|
+| git worktree | no | none | no | no | yes |
+| container-use (Dagger) | no | container in a shared VM | no | no | yes |
+| graft, furrow, LayerFS | yes | none (filesystem only) | no | yes | yes |
+| Anthropic sandbox-runtime | no | OS sandbox profile | no | no | yes |
+| Apple `container` | no | VM per container | no | no | yes |
+| E2B, Morph, Modal | yes | microVM | varies | yes | no (cloud) |
+| **forkd** | **yes** | **microVM per agent** | **yes** | **yes** | **yes** |
 
-| Tool | Copy-on-write workspaces | Process + network isolation | Fork mid-task | Runs locally |
-|---|---|---|---|---|
-| git worktree | no | no | no | yes |
-| container-use (Dagger) | no (containers + worktrees) | yes | no | yes |
-| graft, furrow, LayerFS | yes | no (filesystem only) | yes | yes |
-| Anthropic sandbox-runtime | no | yes | no | yes |
-| E2B, Morph, Modal | yes (VM snapshots) | yes (microVMs) | yes | no (cloud) |
-| **forkd** | **yes** | **yes** | **yes** | **yes** |
-
-forkd's design point is all three (copy-on-write, isolation, fork) in one local, free tool built for agent workflows.
+forkd's design point is strong isolation, copy-on-write workspaces, secret hiding and forking in one free, local tool built for agent workflows.
 
 ---
 
-## Security model
+## Threat model
 
-- forkd uses Linux namespaces, not virtual machines. Workspaces share the host kernel.
-- It protects your machine from **mistakes and misbehavior** by agents: stray deletes, runaway processes, unexpected network calls, leaked secrets.
-- It is **not** a boundary against a deliberately hostile attacker with a kernel exploit. For untrusted multi-tenant code, use a microVM-based sandbox.
+- **Protects against:** agent mistakes and misbehavior (stray deletes, runaway processes, unexpected network calls), prompt-injected agents trying to read files or exfiltrate data, and secret leakage.
+- **Boundary:** the hypervisor. A guest escape would require a vulnerability in Apple's Virtualization.framework or forkd's host-side device handling. forkd keeps that host-side surface small (vsock protocol, network stack) and fuzzes it.
+- **Not covered:** attacks on allowlisted hosts themselves (if you allow an API, the agent can use that API), and side channels between VMs.
 
 ---
 
 ## Requirements
 
-- Linux kernel 5.11+ (overlayfs inside user namespaces), cgroup v2, unprivileged user namespaces enabled
-- C++20 compiler, CMake 3.20+
-- **macOS:** run forkd inside a Linux VM (OrbStack or Lima)
+- Apple silicon Mac, macOS 14+ (full fork uses VM save/restore, available from macOS 14)
+- Xcode command line tools, CMake 3.20+, C++20
+- forkd is signed with the `com.apple.security.virtualization` entitlement (ad-hoc signing works for local builds)
 
 ```bash
 git clone https://github.com/sbalaji09/forkd.git
 cd forkd
 cmake -B build && cmake --build build
-./build/forkd doctor   # checks kernel features
+./build/forkd doctor        # checks macOS version, entitlement, guest images
+./build/forkd image build   # builds the minimal guest kernel and root image
 ```
+
+**Linux support** is planned with the same architecture on Firecracker or Cloud Hypervisor.
 
 ---
 
 ## Roadmap
 
-- [ ] **M1: Baseline.** Reproducible benchmark of git worktree + Docker
-- [ ] **M2: Workspaces.** overlayfs + namespaces + `pivot_root`; `create`, `shell`, `run`
-- [ ] **M3: Limits and teardown.** cgroup v2 limits, clean destroy, comparison against container-use and furrow
-- [ ] **M4: Fork.** checkpoints, stacked layers, `fork`, `diff`, `merge`, `gc`
-- [ ] **M5: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
-- [ ] **M6: Network + safety.** per-workspace network namespace, egress allowlist, seccomp, secret injection
-- [ ] **M7: Dev environment per fork.** port mapping, services and database copies
-- [ ] **M8: `forkd race`.** N agents, test, rank, merge
-- [ ] **M9: Dashboard.** live status, diffs, resource use, blocked calls
-- [ ] **M10: `forkd.gym`.** Python environment API, throughput benchmark vs. Docker
-- [ ] *Stretch:* fork running process memory (CRIU / userfaultfd)
+- [ ] **M1: Baseline.** Reproducible benchmark of git worktree + Docker on the Mac
+- [ ] **M2: One microVM.** Boot a minimal Linux guest from C++ with no NIC; run commands over vsock
+- [ ] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
+- [ ] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`
+- [ ] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
+- [ ] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
+- [ ] **M7: `forkd race`.** N agents, test, rank, merge
+- [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
+- [ ] **M9: Secret substitution.** Placeholder tokens, TLS termination for allowlisted hosts
+- [ ] **M10: Dev environment per fork + dashboard**
+- [ ] **M11: `forkd.gym`.** Python environment API, throughput benchmark vs. Docker
+- [ ] **M12: Full fork.** Save and restore running VMs into N children
+- [ ] *Later:* Linux backend (Firecracker / Cloud Hypervisor)
 
 ---
 
 ## Non-goals
 
-- Not a cloud sandbox service or a VM manager.
+- Not a cloud sandbox service.
 - Not an agent framework. forkd runs agents; it doesn't decide what they do.
-- No macOS-native or Windows support (use a Linux VM).
+- Not a general VM manager or Docker replacement.
 
 ## License
 
