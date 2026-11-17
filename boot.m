@@ -1,25 +1,8 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
-#include <termios.h>
 #include <unistd.h>
 
-static struct termios originalTerminal;
-
-// sets parameters associated with terminal
-static void restoreTerminal(void) {
-    tcsetattr(STDIN_FILENO, TCSANOW, &originalTerminal);
-}
-
-// we put terminal into raw mode so that we can type into the VM's shell directly
-static void enterRawMode(void) {
-    if (!isatty(STDIN_FILENO)) return;
-    tcgetattr(STDIN_FILENO, &originalTerminal);
-    atexit(restoreTerminal);
-    struct termios raw = originalTerminal;
-    cfmakeraw(&raw);
-    raw.c_oflag |= OPOST;
-    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
-}
+#define GUEST_PORT 1024
 
 // new class that inherits from NSObject
 @interface VMDelegate : NSObject <VZVirtualMachineDelegate>
@@ -42,6 +25,41 @@ static void enterRawMode(void) {
 
 static VMDelegate *delegate;
 
+// function initialization for talking to the VM also known as the guest
+static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
+    // creates this vsock for the host (the user) to be able to talk to
+    VZVirtioSocketDevice *socketDevice = (VZVirtioSocketDevice *)vm.socketDevices.firstObject;
+
+    // we then connect to the vsock through ports
+    [socketDevice connectToPort:GUEST_PORT completionHandler:^(VZVirtioSocketConnection *connection, NSError *connectError) {
+        if (connectError) {
+            if (attemptsLeft == 0) {
+                NSLog(@"could not reach guest: %@", connectError.localizedDescription);
+                exit(1);
+            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                talkToGuest(vm, attemptsLeft - 1);
+            });
+            return;
+        }
+
+        // test message and writes that to the VM
+        const char *message = "hello from host";
+        write(connection.fileDescriptor, message, strlen(message));
+
+        // reads the reply and only if there is something that replies, it works and prints
+        char reply[256];
+        ssize_t n = read(connection.fileDescriptor, reply, sizeof reply - 1);
+        reply[n > 0 ? n : 0] = '\0';
+        NSLog(@"guest replied: %s", reply);
+        [connection close];
+
+        [vm stopWithCompletionHandler:^(NSError *stopError) {
+            exit(stopError ? 1 : 0);
+        }];
+    }];
+}
+
 int main(void) {
     // block that releases temporary objects when it ends
     // compiler automatically adds cleanup for memory in heap
@@ -51,7 +69,7 @@ int main(void) {
         // two-step Objective-C way to make an object where alloc reserves the memory and initWithKernelURL: fills it in
         VZLinuxBootLoader *loader = [[VZLinuxBootLoader alloc] initWithKernelURL:kernelURL];
         // points at the initrd and without it, the kernel boots and panics because there is no first program to run
-        loader.initialRamdiskURL = [NSURL fileURLWithPath:@"guest/initramfs-virt"];
+        loader.initialRamdiskURL = [NSURL fileURLWithPath:@"guest/initrd"];
         // text the kernel receives at startup which tells ito print its log 
         loader.commandLine = @"console=hvc0";
 
@@ -81,6 +99,8 @@ int main(void) {
         console.attachment = attachment;
         config.serialPorts = @[ console ];
 
+        config.socketDevices = @[ [[VZVirtioSocketDeviceConfiguration alloc] init] ];
+
         // checks the whole configuration before anything runs like whether memory is within limits and the files exist
         NSError *error = nil;
         if (![config validateWithError:&error]) {
@@ -96,8 +116,6 @@ int main(void) {
         delegate = [[VMDelegate alloc] init];
         vm.delegate = delegate;
 
-        enterRawMode();
-
         // this actually starts the VM by beginning booting and returning immediately
         [vm startWithCompletionHandler:^(NSError *startError) {
             if (startError) {
@@ -105,6 +123,7 @@ int main(void) {
                 exit(1);
             }
             NSLog(@"vm started");
+            talkToGuest(vm, 50);
         }];
 
         // stops main returning and exiting the program before the VM starts up
