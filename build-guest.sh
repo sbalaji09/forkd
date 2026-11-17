@@ -1,9 +1,9 @@
+#!/bin/sh
 # this script first downloads apline's linux-virt 6.18.63 package
 # it then unwraps the kernel, but reads the offset and length from the header with od instead of hard-coding the values
 # pulls out three vsock modules and decompresses them
 # then compiles init.c for Linux using Docker
 
-#!/bin/sh
 set -eu
 cd "$(dirname "$0")"
 
@@ -27,7 +27,17 @@ for m in vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport; do
 done
 
 docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src alpine:3.24 \
-    sh -c 'apk add -q build-base linux-headers && gcc -static -O2 -Wall -o guest/work/root/init init/init.c'
+    sh -c 'apk add -q build-base linux-headers && gcc -static -O2 -Wall -o guest/work/root/init init/init.c \
+           && rm -rf guest/sysroot && mkdir -p guest/sysroot && cp -r /usr/include guest/sysroot/'
+
+cat > compile_commands.json <<EOF
+[
+  { "directory": "$PWD", "file": "init/init.c",
+    "arguments": ["clang", "--target=aarch64-linux-musl", "-nostdinc", "-isystem", "$PWD/guest/sysroot/include", "-c", "init/init.c"] },
+  { "directory": "$PWD", "file": "boot.m",
+    "arguments": ["clang", "-fobjc-arc", "-c", "boot.m"] }
+]
+EOF
 
 (cd "$WORK/root" && find . | cpio -o -H newc 2>/dev/null) | gzip > guest/initrd
 
