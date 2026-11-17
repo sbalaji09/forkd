@@ -5,10 +5,12 @@
 
 static struct termios originalTerminal;
 
+// sets parameters associated with terminal
 static void restoreTerminal(void) {
     tcsetattr(STDIN_FILENO, TCSANOW, &originalTerminal);
 }
 
+// we put terminal into raw mode so that we can type into the VM's shell directly
 static void enterRawMode(void) {
     if (!isatty(STDIN_FILENO)) return;
     tcgetattr(STDIN_FILENO, &originalTerminal);
