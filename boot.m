@@ -1,6 +1,27 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 
+// new class that inherits from NSObject
+@interface VMDelegate : NSObject <VZVirtualMachineDelegate>
+@end
+
+// two methods
+@implementation VMDelegate
+// called when Linux shuts itself down and in that case, we exit with 0
+- (void)guestDidStopVirtualMachine:(VZVirtualMachine *)vm {
+    NSLog(@"guest shut down");
+    exit(0);
+}
+
+// if VM crashes, we print why and exit with 1
+- (void)virtualMachine:(VZVirtualMachine *)vm didStopWithError:(NSError *)error {
+    NSLog(@"vm stopped with error: %@", error.localizedDescription);
+    exit(1);
+}
+@end
+
+static VMDelegate *delegate;
+
 int main(void) {
     // block that releases temporary objects when it ends
     // compiler automatically adds cleanup for memory in heap
@@ -51,6 +72,22 @@ int main(void) {
         // actually creates the VM
         VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
         NSLog(@"vm created, state = %ld", (long)vm.state);
+
+        delegate = [[VMDelegate alloc] init];
+        vm.delegate = delegate;
+
+        // this actually starts the VM by beginning booting and returning immediately
+        [vm startWithCompletionHandler:^(NSError *startError) {
+            if (startError) {
+                NSLog(@"start failed: %@", startError.localizedDescription);
+                exit(1);
+            }
+            NSLog(@"vm started");
+        }];
+
+        // stops main returning and exiting the program before the VM starts up
+        // hands the main thread to the system's event loop and never returns
+        dispatch_main();
     }
     return 0;
 }
