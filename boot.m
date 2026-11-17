@@ -1,5 +1,23 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
+#include <termios.h>
+#include <unistd.h>
+
+static struct termios originalTerminal;
+
+static void restoreTerminal(void) {
+    tcsetattr(STDIN_FILENO, TCSANOW, &originalTerminal);
+}
+
+static void enterRawMode(void) {
+    if (!isatty(STDIN_FILENO)) return;
+    tcgetattr(STDIN_FILENO, &originalTerminal);
+    atexit(restoreTerminal);
+    struct termios raw = originalTerminal;
+    cfmakeraw(&raw);
+    raw.c_oflag |= OPOST;
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+}
 
 // new class that inherits from NSObject
 @interface VMDelegate : NSObject <VZVirtualMachineDelegate>
@@ -75,6 +93,8 @@ int main(void) {
 
         delegate = [[VMDelegate alloc] init];
         vm.delegate = delegate;
+
+        enterRawMode();
 
         // this actually starts the VM by beginning booting and returning immediately
         [vm startWithCompletionHandler:^(NSError *startError) {
