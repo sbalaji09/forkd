@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 #include <unistd.h>
+#include "proto.h"
 
 #define GUEST_PORT 1024
 
@@ -24,6 +25,7 @@
 @end
 
 static VMDelegate *delegate;
+static char guestPayload[MAX_PAYLOAD];
 
 // function initialization for talking to the VM also known as the guest
 static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
@@ -43,15 +45,29 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
             return;
         }
 
-        // test message and writes that to the VM
-        const char *message = "hello from host";
-        write(connection.fileDescriptor, message, strlen(message));
+        // getting access to the connection
+        int fd = connection.fileDescriptor;
+        const char command[] = "sh\0-c\0echo hello from busybox; ls /; echo this goes to stderr >&2; exit 3";
+        send_frame(fd, MSG_EXEC, command, sizeof command);
 
-        // reads the reply and only if there is something that replies, it works and prints
-        char reply[256];
-        ssize_t n = read(connection.fileDescriptor, reply, sizeof reply - 1);
-        reply[n > 0 ? n : 0] = '\0';
-        NSLog(@"guest replied: %s", reply);
+        // waits for the command's results and then displays the guest's output
+        uint32_t type, length;
+        int32_t exitCode = -1;
+        while (recv_frame(fd, &type, guestPayload, &length) == 0) {
+            if (type == MSG_STDOUT) {
+                fwrite(guestPayload, 1, length, stdout);
+                fflush(stdout);
+            } else if (type == MSG_STDERR) {
+                fwrite(guestPayload, 1, length, stderr);
+            // detects when the command has finished
+            } else if (type == MSG_EXIT && length == sizeof exitCode) {
+                memcpy(&exitCode, guestPayload, sizeof exitCode);
+                break;
+            }
+        }
+
+        // reports the result and shuts things down
+        NSLog(@"command exited with %d", exitCode);
         [connection close];
 
         [vm stopWithCompletionHandler:^(NSError *stopError) {
