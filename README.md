@@ -35,6 +35,7 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | **Fork** | Filesystem fork (fast) or full fork of a running VM's memory (slower) into N children |
 | **Dev environment per fork** | Each fork runs its own services, ports and database copy |
 | **`forkd race`** | Give one task to N agents, test every result, rank them, merge the winner |
+| **Work trees** | Split a big task across a tree of sandboxes, then merge results back up level by level |
 | **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in sandboxes |
 | **Live dashboard** | Each agent's status, diff, resource use and blocked network attempts |
 | **`forkd.gym`** | RL and eval environment API: `reset()` hands back a fresh sandbox in milliseconds |
@@ -150,6 +151,18 @@ The rule is simple: **an agent can't reach anything that was never attached to i
 
 - **Filesystem fork:** `clonefile()` the workspace N times and hand each clone to a warm VM. *Target: milliseconds.*
 - **Full fork:** pause the VM, save its machine state, clone the disk and workspace, restore N children. Captures running processes and memory. *Target: a few seconds; scales with VM memory size.*
+
+Every sandbox records its **parent** and the **snapshot it was forked from**, so forks of forks form a tree. APFS clones point straight at shared data blocks, so a sandbox ten levels deep is as fast and as cheap as one level deep: there are no layer chains to walk or flatten.
+
+### Work trees
+
+The fork tree doubles as a way to organize work:
+
+- **Split down.** A large task is broken into subtasks (for example "auth module", "API routes", "tests"), each given to a child sandbox. Children can split further.
+- **Merge up.** Each child's result is merged into its parent with a three-way merge. The base is the snapshot the parent forked the child from, which the tree already records. Tests run after every merge, so a conflict or regression is caught at the level where it appeared, not at the very top.
+- **Search instead of split.** The same tree can run one task N different ways, keep the best few by test results, and fork those again: `forkd race` applied repeatedly, as a beam search over agent attempts.
+
+Splits work best along module boundaries; subtasks that edit the same files will conflict when merged, so an agent can be given the job of resolving conflicts at each level.
 
 ---
 
@@ -267,6 +280,7 @@ cmake -B build && cmake --build build
 - [ ] **M10: Dev environment per fork + dashboard**
 - [ ] **M11: `forkd.gym`.** Python environment API, throughput benchmark vs. Docker
 - [ ] **M12: Full fork.** Save and restore running VMs into N children
+- [ ] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge; beam-search `race`
 - [ ] *Later:* Linux backend (Firecracker / Cloud Hypervisor)
 
 ---
