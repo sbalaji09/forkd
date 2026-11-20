@@ -3,9 +3,12 @@
 #include <ctype.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/clonefile.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 #include "proto.h"
@@ -37,13 +40,17 @@ static VMDelegate *delegate;
 static char guestPayload[MAX_PAYLOAD];
 static char commandPayload[MAX_PAYLOAD];
 static uint32_t commandLength;
+static BOOL interactive;
+static volatile sig_atomic_t windowChanged;
+static struct termios originalTerminal;
 
 static int usage(void) {
     fprintf(stderr,
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
             "  forkd create <base-or-dir> [--name <sandbox>]\n"
-            "  forkd run <sandbox> -- <command> [args...]\n");
+            "  forkd run <sandbox> -- <command> [args...]\n"
+            "  forkd shell <sandbox> [-- <command> [args...]]\n");
     return 2;
 }
 
@@ -152,6 +159,97 @@ static int cmdCreate(int argc, char *argv[]) {
     return 0;
 }
 
+// sets parameters associated with terminal
+static void restoreTerminal(void) {
+    tcsetattr(STDIN_FILENO, TCSANOW, &originalTerminal);
+}
+
+// we put terminal into raw mode so that every keystroke goes straight to the VM's shell
+static void enterRawMode(void) {
+    if (!isatty(STDIN_FILENO)) return;
+    tcgetattr(STDIN_FILENO, &originalTerminal);
+    atexit(restoreTerminal);
+    struct termios raw = originalTerminal;
+    cfmakeraw(&raw);
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+}
+
+static void onWindowChange(int sig) {
+    (void)sig;
+    windowChanged = 1;
+}
+
+static void sendWindowSize(int fd) {
+    struct winsize ws;
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) != 0) return;
+    uint16_t size[2] = { ws.ws_row, ws.ws_col };
+    send_frame(fd, MSG_RESIZE, size, sizeof size);
+}
+
+static int32_t streamCommand(int fd) {
+    send_frame(fd, MSG_EXEC, commandPayload, commandLength);
+
+    // waits for the command's results and then displays the guest's output
+    uint32_t type, length;
+    while (recv_frame(fd, &type, guestPayload, &length) == 0) {
+        if (type == MSG_STDOUT) {
+            fwrite(guestPayload, 1, length, stdout);
+            fflush(stdout);
+        } else if (type == MSG_STDERR) {
+            fwrite(guestPayload, 1, length, stderr);
+        // detects when the command has finished
+        } else if (type == MSG_EXIT && length == sizeof(int32_t)) {
+            int32_t exitCode;
+            memcpy(&exitCode, guestPayload, sizeof exitCode);
+            return exitCode;
+        }
+    }
+    return -1;
+}
+
+static int32_t streamShell(int fd) {
+    send_frame(fd, MSG_EXEC_PTY, commandPayload, commandLength);
+    sendWindowSize(fd);
+    struct sigaction sa = { .sa_handler = onWindowChange };
+    sigaction(SIGWINCH, &sa, NULL);
+    enterRawMode();
+
+    struct pollfd fds[2] = {
+        { .fd = STDIN_FILENO, .events = POLLIN },
+        { .fd = fd, .events = POLLIN },
+    };
+    char chunk[4096];
+    uint32_t type, length;
+    for (;;) {
+        if (windowChanged) {
+            windowChanged = 0;
+            sendWindowSize(fd);
+        }
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (fds[0].revents) {
+            ssize_t n = read(STDIN_FILENO, chunk, sizeof chunk);
+            if (n > 0) {
+                send_frame(fd, MSG_STDIN, chunk, (uint32_t)n);
+            } else {
+                fds[0].fd = -1;
+            }
+        }
+        if (fds[1].revents) {
+            if (recv_frame(fd, &type, guestPayload, &length) != 0) return -1;
+            if (type == MSG_STDOUT) {
+                write_all(STDOUT_FILENO, guestPayload, length);
+            } else if (type == MSG_EXIT && length == sizeof(int32_t)) {
+                int32_t exitCode;
+                memcpy(&exitCode, guestPayload, sizeof exitCode);
+                return exitCode;
+            }
+        }
+    }
+}
+
 // function initialization for talking to the VM also known as the guest
 static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
     // creates this vsock for the host (the user) to be able to talk to
@@ -172,25 +270,10 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
 
         // getting access to the connection
         int fd = connection.fileDescriptor;
-        send_frame(fd, MSG_EXEC, commandPayload, commandLength);
-
-        // waits for the command's results and then displays the guest's output
-        uint32_t type, length;
-        int32_t exitCode = -1;
-        while (recv_frame(fd, &type, guestPayload, &length) == 0) {
-            if (type == MSG_STDOUT) {
-                fwrite(guestPayload, 1, length, stdout);
-                fflush(stdout);
-            } else if (type == MSG_STDERR) {
-                fwrite(guestPayload, 1, length, stderr);
-            // detects when the command has finished
-            } else if (type == MSG_EXIT && length == sizeof exitCode) {
-                memcpy(&exitCode, guestPayload, sizeof exitCode);
-                break;
-            }
-        }
+        int32_t exitCode = interactive ? streamShell(fd) : streamCommand(fd);
 
         // reports the result and shuts things down
+        if (interactive) restoreTerminal();
         if (exitCode < 0) {
             fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
             exitCode = 255;
@@ -275,12 +358,17 @@ static int runInVM(NSString *workspace) {
     dispatch_main();
 }
 
-static int cmdRun(int argc, char *argv[]) {
-    if (argc < 3 || !validName(argv[1])) return usage();
+static int startSandbox(int argc, char *argv[], BOOL shell) {
+    if (argc < 2 || !validName(argv[1])) return usage();
     int i = 2;
-    if (strcmp(argv[i], "--") == 0) i++;
-    if (i >= argc) return usage();
+    if (i < argc && strcmp(argv[i], "--") == 0) i++;
+    if (i >= argc && !shell) return usage();
+    interactive = shell;
     commandLength = 0;
+    if (i >= argc) {
+        memcpy(commandPayload, "sh", 3);
+        commandLength = 3;
+    }
     for (; i < argc; i++) {
         size_t n = strlen(argv[i]) + 1;
         if (commandLength + n > MAX_PAYLOAD) {
@@ -310,7 +398,8 @@ int main(int argc, char *argv[]) {
         const char *command = argv[1];
         if (strcmp(command, "init") == 0) return cmdInit(argc - 1, argv + 1);
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
-        if (strcmp(command, "run") == 0) return cmdRun(argc - 1, argv + 1);
+        if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
+        if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
         return usage();
     }
 }

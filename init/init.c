@@ -7,9 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <linux/vm_sockets.h>
@@ -39,17 +41,26 @@ static void send_exit(int conn, int32_t code) {
     send_frame(conn, MSG_EXIT, &code, sizeof code);
 }
 
-static void run_command(int conn, char *args, uint32_t length) {
-    if (length == 0 || args[length - 1] != '\0') {
-        send_exit(conn, 127);
-        return;
-    }
-    char *argv[MAX_ARGS + 1];
+static int32_t exit_code(int status) {
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static int parse_argv(char *args, uint32_t length, char *argv[MAX_ARGS + 1]) {
+    if (length == 0 || args[length - 1] != '\0') return -1;
     int argc = 0;
     for (char *p = args; p < args + length && argc < MAX_ARGS; p += strlen(p) + 1) {
         argv[argc++] = p;
     }
     argv[argc] = NULL;
+    return 0;
+}
+
+static void run_command(int conn, char *args, uint32_t length) {
+    char *argv[MAX_ARGS + 1];
+    if (parse_argv(args, length, argv) != 0) {
+        send_exit(conn, 127);
+        return;
+    }
     printf("init: exec %s\n", argv[0]);
 
     int out[2], err[2];
@@ -111,13 +122,89 @@ static void run_command(int conn, char *args, uint32_t length) {
 
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    send_exit(conn, WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+    send_exit(conn, exit_code(status));
+}
+
+static void run_pty(int conn, char *args, uint32_t length) {
+    char *argv[MAX_ARGS + 1];
+    if (parse_argv(args, length, argv) != 0) {
+        send_exit(conn, 127);
+        return;
+    }
+    printf("init: exec %s (pty)\n", argv[0]);
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+        if (master >= 0) close(master);
+        send_exit(conn, 127);
+        return;
+    }
+    const char *slave_path = ptsname(master);
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        int slave = open(slave_path, O_RDWR);
+        ioctl(slave, TIOCSCTTY, 0);
+        dup2(slave, 0);
+        dup2(slave, 1);
+        dup2(slave, 2);
+        if (slave > 2) close(slave);
+        setenv("TERM", "xterm-256color", 1);
+        setenv("PS1", "[forkd] \\w # ", 1);
+        execvp(argv[0], argv);
+        dprintf(2, "%s: %s\n", argv[0], strerror(errno));
+        _exit(127);
+    }
+    if (pid < 0) {
+        close(master);
+        send_exit(conn, 127);
+        return;
+    }
+
+    struct pollfd fds[2] = {
+        { .fd = master, .events = POLLIN },
+        { .fd = conn, .events = POLLIN },
+    };
+    char chunk[4096];
+    for (;;) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (fds[0].revents) {
+            ssize_t n = read(master, chunk, sizeof chunk);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            if (send_frame(conn, MSG_STDOUT, chunk, (uint32_t)n) != 0) break;
+        }
+        if (fds[1].revents) {
+            uint32_t type, len;
+            if (recv_frame(conn, &type, payload, &len) != 0) break;
+            if (type == MSG_STDIN) {
+                write_all(master, payload, len);
+            } else if (type == MSG_RESIZE && len == 2 * sizeof(uint16_t)) {
+                uint16_t size[2];
+                memcpy(size, payload, sizeof size);
+                struct winsize ws = { .ws_row = size[0], .ws_col = size[1] };
+                ioctl(master, TIOCSWINSZ, &ws);
+            }
+        }
+    }
+    close(master);
+    kill(pid, SIGHUP);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    send_exit(conn, exit_code(status));
 }
 
 int main(void) {
     // starts by making device files available
     mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     mount("proc", "/proc", "proc", 0, NULL);
+    mkdir("/dev/pts", 0755);
+    mount("devpts", "/dev/pts", "devpts", 0, NULL);
     setenv("PATH", "/bin", 1);
 
     // connects standard input and output to the console
@@ -163,6 +250,7 @@ int main(void) {
         uint32_t type, length;
         while (recv_frame(conn, &type, payload, &length) == 0) {
             if (type == MSG_EXEC) run_command(conn, payload, length);
+            if (type == MSG_EXEC_PTY) run_pty(conn, payload, length);
         }
         close(conn);
     }
