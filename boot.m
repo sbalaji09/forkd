@@ -2,6 +2,7 @@
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/clonefile.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "proto.h"
@@ -32,6 +33,7 @@ static char guestPayload[MAX_PAYLOAD];
 static char commandPayload[MAX_PAYLOAD];
 static uint32_t commandLength;
 static const char *workspacePath;
+static const char *sourcePath;
 
 static int parseArgs(int argc, char *argv[]) {
     int i = 1;
@@ -39,12 +41,15 @@ static int parseArgs(int argc, char *argv[]) {
         if (strcmp(argv[i], "-w") == 0 && i + 1 < argc) {
             workspacePath = argv[i + 1];
             i += 2;
+        } else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) {
+            sourcePath = argv[i + 1];
+            i += 2;
         } else {
             return -1;
         }
     }
     if (i < argc && strcmp(argv[i], "--") == 0) i++;
-    if (i >= argc) return -1;
+    if (i >= argc || (sourcePath && !workspacePath)) return -1;
     commandLength = 0;
     for (; i < argc; i++) {
         size_t n = strlen(argv[i]) + 1;
@@ -108,7 +113,11 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
 
 int main(int argc, char *argv[]) {
     if (parseArgs(argc, argv) != 0) {
-        fprintf(stderr, "usage: %s [-w <workspace-dir>] -- <command> [args...]\n", argv[0]);
+        fprintf(stderr, "usage: %s [-w <workspace-dir> [--from <repo>]] -- <command> [args...]\n", argv[0]);
+        return 2;
+    }
+    if (sourcePath && clonefile(sourcePath, workspacePath, 0) != 0) {
+        fprintf(stderr, "boot: cloning %s to %s: %s\n", sourcePath, workspacePath, strerror(errno));
         return 2;
     }
     struct stat st;
