@@ -1,0 +1,316 @@
+#import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
+#import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
+#include <ctype.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <sys/clonefile.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "proto.h"
+
+#define GUEST_PORT 1024
+
+static NSString *consoleLogPath;
+
+// new class that inherits from NSObject
+@interface VMDelegate : NSObject <VZVirtualMachineDelegate>
+@end
+
+// two methods
+@implementation VMDelegate
+// called when Linux shuts itself down before the command finished, which means something went wrong in the guest
+- (void)guestDidStopVirtualMachine:(VZVirtualMachine *)vm {
+    fprintf(stderr, "forkd: guest shut down unexpectedly (see %s)\n", consoleLogPath.UTF8String);
+    exit(255);
+}
+
+// if VM crashes, we print why and exit with 1
+- (void)virtualMachine:(VZVirtualMachine *)vm didStopWithError:(NSError *)error {
+    fprintf(stderr, "forkd: vm stopped with error: %s\n", error.localizedDescription.UTF8String);
+    exit(255);
+}
+@end
+
+static VMDelegate *delegate;
+static char guestPayload[MAX_PAYLOAD];
+static char commandPayload[MAX_PAYLOAD];
+static uint32_t commandLength;
+
+static int usage(void) {
+    fprintf(stderr,
+            "usage:\n"
+            "  forkd init <repo-dir> [--name <base>]\n"
+            "  forkd create <base-or-dir> [--name <sandbox>]\n"
+            "  forkd run <sandbox> -- <command> [args...]\n");
+    return 2;
+}
+
+static NSString *forkdHome(void) {
+    const char *env = getenv("FORKD_HOME");
+    return env ? @(env) : [NSHomeDirectory() stringByAppendingPathComponent:@".forkd"];
+}
+
+static NSString *sandboxDir(NSString *name) {
+    return [[forkdHome() stringByAppendingPathComponent:@"sandboxes"] stringByAppendingPathComponent:name];
+}
+
+static NSString *guestDir(void) {
+    char real[PATH_MAX];
+    if (!realpath(NSBundle.mainBundle.executablePath.UTF8String, real)) return @"guest";
+    return [[@(real) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"guest"];
+}
+
+static int validName(const char *s) {
+    if (s[0] == '\0' || s[0] == '.') return 0;
+    for (; *s; s++) {
+        if (!isalnum((unsigned char)*s) && *s != '-' && *s != '_' && *s != '.') return 0;
+    }
+    return 1;
+}
+
+static int isDirectory(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name) {
+    *target = NULL;
+    *name = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
+            *name = argv[++i];
+        } else if (!*target && argv[i][0] != '-') {
+            *target = argv[i];
+        } else {
+            return -1;
+        }
+    }
+    return *target ? 0 : -1;
+}
+
+static int cmdInit(int argc, char *argv[]) {
+    const char *repo, *name;
+    if (parseTargetAndName(argc, argv, &repo, &name) != 0) return usage();
+    char real[PATH_MAX];
+    if (!realpath(repo, real) || !isDirectory(real)) {
+        fprintf(stderr, "forkd: %s is not a directory\n", repo);
+        return 2;
+    }
+    NSString *base = name ? @(name) : @(real).lastPathComponent;
+    if (!validName(base.UTF8String)) {
+        fprintf(stderr, "forkd: invalid name '%s' (use letters, digits, - _ .)\n", base.UTF8String);
+        return 2;
+    }
+    NSString *basesDir = [forkdHome() stringByAppendingPathComponent:@"bases"];
+    [NSFileManager.defaultManager createDirectoryAtPath:basesDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *link = [basesDir stringByAppendingPathComponent:base];
+    if (symlink(real, link.UTF8String) != 0) {
+        fprintf(stderr, "forkd: registering base '%s': %s\n", base.UTF8String, strerror(errno));
+        return 1;
+    }
+    printf("registered base %s -> %s\n", base.UTF8String, real);
+    return 0;
+}
+
+static int cmdCreate(int argc, char *argv[]) {
+    const char *source, *name;
+    if (parseTargetAndName(argc, argv, &source, &name) != 0) return usage();
+
+    NSString *basePath = [[forkdHome() stringByAppendingPathComponent:@"bases"] stringByAppendingPathComponent:@(source)];
+    const char *lookup = validName(source) && isDirectory(basePath.UTF8String) ? basePath.UTF8String : source;
+    char real[PATH_MAX];
+    if (!realpath(lookup, real) || !isDirectory(real)) {
+        fprintf(stderr, "forkd: no base or directory named '%s'\n", source);
+        return 2;
+    }
+
+    NSString *sandbox = name ? @(name) : @(real).lastPathComponent;
+    if (!validName(sandbox.UTF8String)) {
+        fprintf(stderr, "forkd: invalid name '%s' (use letters, digits, - _ .)\n", sandbox.UTF8String);
+        return 2;
+    }
+    NSString *dir = sandboxDir(sandbox);
+    if ([NSFileManager.defaultManager fileExistsAtPath:dir]) {
+        fprintf(stderr, "forkd: sandbox '%s' already exists\n", sandbox.UTF8String);
+        return 1;
+    }
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    struct timespec start, end;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    if (clonefile(real, workspace.UTF8String, 0) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", real, strerror(errno));
+        rmdir(dir.UTF8String);
+        return 1;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    double ms = (end.tv_sec - start.tv_sec) * 1e3 + (end.tv_nsec - start.tv_nsec) / 1e6;
+    printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, ms);
+    return 0;
+}
+
+// function initialization for talking to the VM also known as the guest
+static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
+    // creates this vsock for the host (the user) to be able to talk to
+    VZVirtioSocketDevice *socketDevice = (VZVirtioSocketDevice *)vm.socketDevices.firstObject;
+
+    // we then connect to the vsock through ports
+    [socketDevice connectToPort:GUEST_PORT completionHandler:^(VZVirtioSocketConnection *connection, NSError *connectError) {
+        if (connectError) {
+            if (attemptsLeft == 0) {
+                fprintf(stderr, "forkd: could not reach guest: %s\n", connectError.localizedDescription.UTF8String);
+                exit(255);
+            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                talkToGuest(vm, attemptsLeft - 1);
+            });
+            return;
+        }
+
+        // getting access to the connection
+        int fd = connection.fileDescriptor;
+        send_frame(fd, MSG_EXEC, commandPayload, commandLength);
+
+        // waits for the command's results and then displays the guest's output
+        uint32_t type, length;
+        int32_t exitCode = -1;
+        while (recv_frame(fd, &type, guestPayload, &length) == 0) {
+            if (type == MSG_STDOUT) {
+                fwrite(guestPayload, 1, length, stdout);
+                fflush(stdout);
+            } else if (type == MSG_STDERR) {
+                fwrite(guestPayload, 1, length, stderr);
+            // detects when the command has finished
+            } else if (type == MSG_EXIT && length == sizeof exitCode) {
+                memcpy(&exitCode, guestPayload, sizeof exitCode);
+                break;
+            }
+        }
+
+        // reports the result and shuts things down
+        if (exitCode < 0) {
+            fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
+            exitCode = 255;
+        }
+        [connection close];
+
+        [vm stopWithCompletionHandler:^(NSError *stopError) {
+            exit(exitCode);
+        }];
+    }];
+}
+
+static int runInVM(NSString *workspace) {
+    NSString *guest = guestDir();
+
+    // framework takes file locations as NSURL objects (represents the location of a resource in Objective-C)
+    NSURL *kernelURL = [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"Image"]];
+    // two-step Objective-C way to make an object where alloc reserves the memory and initWithKernelURL: fills it in
+    VZLinuxBootLoader *loader = [[VZLinuxBootLoader alloc] initWithKernelURL:kernelURL];
+    // points at the initrd and without it, the kernel boots and panics because there is no first program to run
+    loader.initialRamdiskURL = [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"initrd"]];
+    // text the kernel receives at startup which tells ito print its log
+    loader.commandLine = @"console=hvc0";
+
+    // makes an empty configuration and fills in all its fields with the variables from above
+    VZVirtualMachineConfiguration *config = [[VZVirtualMachineConfiguration alloc] init];
+    config.bootLoader = loader; // previous loader
+    config.CPUCount = 1; // VM gets one virtual CPU core
+    config.memorySize = 512ull * 1024 * 1024; // how much memory = 1024 x 1024 x 1024
+
+    int logFd = open(consoleLogPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (logFd < 0) {
+        fprintf(stderr, "forkd: %s: %s\n", consoleLogPath.UTF8String, strerror(errno));
+        return 255;
+    }
+    NSFileHandle *out = [[NSFileHandle alloc] initWithFileDescriptor:logFd closeOnDealloc:YES];
+
+    // host's end of the cable (guest gets no input, and its console output goes to the sandbox's console.log)
+    VZFileHandleSerialPortAttachment *attachment =
+        [[VZFileHandleSerialPortAttachment alloc] initWithFileHandleForReading:nil
+                                                          fileHandleForWriting:out];
+    // virtual console device inside the VM
+    VZVirtioConsoleDeviceSerialPortConfiguration *console =
+        [[VZVirtioConsoleDeviceSerialPortConfiguration alloc] init];
+    // configuration accepts a list of ports so the one console goes inside an array
+    console.attachment = attachment;
+    config.serialPorts = @[ console ];
+
+    config.socketDevices = @[ [[VZVirtioSocketDeviceConfiguration alloc] init] ];
+
+    NSURL *workspaceURL = [NSURL fileURLWithPath:workspace];
+    VZSharedDirectory *sharedDir = [[VZSharedDirectory alloc] initWithURL:workspaceURL readOnly:NO];
+    VZVirtioFileSystemDeviceConfiguration *fs =
+        [[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:@"workspace"];
+    fs.share = [[VZSingleDirectoryShare alloc] initWithDirectory:sharedDir];
+    config.directorySharingDevices = @[ fs ];
+
+    // checks the whole configuration before anything runs like whether memory is within limits and the files exist
+    NSError *error = nil;
+    if (![config validateWithError:&error]) {
+        fprintf(stderr, "forkd: invalid config: %s\n", error.localizedDescription.UTF8String);
+        return 255;
+    }
+
+    // actually creates the VM
+    VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
+
+    delegate = [[VMDelegate alloc] init];
+    vm.delegate = delegate;
+
+    // this actually starts the VM by beginning booting and returning immediately
+    [vm startWithCompletionHandler:^(NSError *startError) {
+        if (startError) {
+            fprintf(stderr, "forkd: start failed: %s\n", startError.localizedDescription.UTF8String);
+            exit(255);
+        }
+        talkToGuest(vm, 50);
+    }];
+
+    // stops main returning and exiting the program before the VM starts up
+    // hands the main thread to the system's event loop and never returns
+    dispatch_main();
+}
+
+static int cmdRun(int argc, char *argv[]) {
+    if (argc < 3 || !validName(argv[1])) return usage();
+    int i = 2;
+    if (strcmp(argv[i], "--") == 0) i++;
+    if (i >= argc) return usage();
+    commandLength = 0;
+    for (; i < argc; i++) {
+        size_t n = strlen(argv[i]) + 1;
+        if (commandLength + n > MAX_PAYLOAD) {
+            fprintf(stderr, "forkd: command is too long\n");
+            return 2;
+        }
+        memcpy(commandPayload + commandLength, argv[i], n);
+        commandLength += (uint32_t)n;
+    }
+
+    NSString *dir = sandboxDir(@(argv[1]));
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    if (!isDirectory(workspace.UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s' (create it with: forkd create <base> --name %s)\n", argv[1], argv[1]);
+        return 2;
+    }
+    consoleLogPath = [dir stringByAppendingPathComponent:@"console.log"];
+    signal(SIGPIPE, SIG_IGN);
+    return runInVM(workspace);
+}
+
+int main(int argc, char *argv[]) {
+    // block that releases temporary objects when it ends
+    // compiler automatically adds cleanup for memory in heap
+    @autoreleasepool {
+        if (argc < 2) return usage();
+        const char *command = argv[1];
+        if (strcmp(command, "init") == 0) return cmdInit(argc - 1, argv + 1);
+        if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
+        if (strcmp(command, "run") == 0) return cmdRun(argc - 1, argv + 1);
+        return usage();
+    }
+}

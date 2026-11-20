@@ -37,8 +37,8 @@ cat > compile_commands.json <<EOF
 [
   { "directory": "$PWD", "file": "init/init.c",
     "arguments": ["clang", "--target=aarch64-linux-musl", "-nostdinc", "-isystem", "$PWD/guest/sysroot/include", "-c", "init/init.c"] },
-  { "directory": "$PWD", "file": "boot.m",
-    "arguments": ["clang", "-fobjc-arc", "-c", "boot.m"] }
+  { "directory": "$PWD", "file": "forkd.m",
+    "arguments": ["clang", "-fobjc-arc", "-c", "forkd.m"] }
 ]
 EOF
 
