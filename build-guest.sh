@@ -12,7 +12,7 @@ URL=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/$PKG
 WORK=guest/work
 
 rm -rf "$WORK"
-mkdir -p "$WORK/pkg" "$WORK/root/dev" "$WORK/root/modules"
+mkdir -p "$WORK/pkg" "$WORK/root/dev" "$WORK/root/proc" "$WORK/root/bin" "$WORK/root/modules"
 
 [ -f "guest/$PKG" ] || curl -fsSL -o "guest/$PKG" "$URL"
 tar -xzf "guest/$PKG" -C "$WORK/pkg" 2>/dev/null || true
@@ -27,7 +27,9 @@ for m in vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport; do
 done
 
 docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src alpine:3.24 \
-    sh -c 'apk add -q build-base linux-headers && gcc -static -O2 -Wall -o guest/work/root/init init/init.c \
+    sh -c 'apk add -q build-base linux-headers busybox-static && gcc -static -O2 -Wall -o guest/work/root/init init/init.c \
+           && cp /bin/busybox.static guest/work/root/bin/busybox \
+           && for a in $(/bin/busybox.static --list); do [ "$a" = busybox ] || ln -s busybox "guest/work/root/bin/$a"; done \
            && rm -rf guest/sysroot && mkdir -p guest/sysroot && cp -r /usr/include guest/sysroot/'
 
 cat > compile_commands.json <<EOF

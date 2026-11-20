@@ -1,15 +1,24 @@
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <linux/vm_sockets.h>
+#include "../proto.h"
 
 #define PORT 1024
+#define MAX_ARGS 256
+
+static char payload[MAX_PAYLOAD];
 
 // this handles any fatal errors by printing a label and the reason for the most recent system error
 static void die(const char *what) {
@@ -26,9 +35,90 @@ static void load_module(const char *path) {
     close(fd);
 }
 
+static void send_exit(int conn, int32_t code) {
+    send_frame(conn, MSG_EXIT, &code, sizeof code);
+}
+
+static void run_command(int conn, char *args, uint32_t length) {
+    if (length == 0 || args[length - 1] != '\0') {
+        send_exit(conn, 127);
+        return;
+    }
+    char *argv[MAX_ARGS + 1];
+    int argc = 0;
+    for (char *p = args; p < args + length && argc < MAX_ARGS; p += strlen(p) + 1) {
+        argv[argc++] = p;
+    }
+    argv[argc] = NULL;
+    printf("init: exec %s\n", argv[0]);
+
+    int out[2], err[2];
+    if (pipe2(out, O_CLOEXEC) != 0) {
+        send_exit(conn, 127);
+        return;
+    }
+    if (pipe2(err, O_CLOEXEC) != 0) {
+        close(out[0]);
+        close(out[1]);
+        send_exit(conn, 127);
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDONLY);
+        dup2(devnull, 0);
+        dup2(out[1], 1);
+        dup2(err[1], 2);
+        if (devnull > 2) close(devnull);
+        execvp(argv[0], argv);
+        dprintf(2, "%s: %s\n", argv[0], strerror(errno));
+        _exit(127);
+    }
+    close(out[1]);
+    close(err[1]);
+    if (pid < 0) {
+        close(out[0]);
+        close(err[0]);
+        send_exit(conn, 127);
+        return;
+    }
+
+    struct pollfd fds[2] = {
+        { .fd = out[0], .events = POLLIN },
+        { .fd = err[0], .events = POLLIN },
+    };
+    const uint32_t types[2] = { MSG_STDOUT, MSG_STDERR };
+    int open_pipes = 2;
+    char chunk[4096];
+    while (open_pipes > 0) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        for (int i = 0; i < 2; i++) {
+            if (fds[i].revents == 0) continue;
+            ssize_t n = read(fds[i].fd, chunk, sizeof chunk);
+            if (n > 0) {
+                if (send_frame(conn, types[i], chunk, (uint32_t)n) != 0) kill(pid, SIGKILL);
+            } else if (n == 0 || errno != EINTR) {
+                close(fds[i].fd);
+                fds[i].fd = -1;
+                open_pipes--;
+            }
+        }
+    }
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    send_exit(conn, WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+}
+
 int main(void) {
     // starts by making device files available
     mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+    mount("proc", "/proc", "proc", 0, NULL);
+    setenv("PATH", "/bin", 1);
 
     // connects standard input and output to the console
     int console = open("/dev/console", O_RDWR);
@@ -47,7 +137,7 @@ int main(void) {
     load_module("/modules/vmw_vsock_virtio_transport.ko");
 
     // creates the server socket
-    int server = socket(AF_VSOCK, SOCK_STREAM, 0);
+    int server = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (server < 0) die("socket");
     // chooses the listening address and builds a vscock address
     struct sockaddr_vm addr = {
@@ -59,19 +149,15 @@ int main(void) {
     if (bind(server, (struct sockaddr *)&addr, sizeof addr) != 0) die("bind");
     if (listen(server, 1) != 0) die("listen"); // socket is now listening
     printf("init: listening on vsock port %d\n", PORT);
-    
+
     // waits for connections forever
     for (;;) {
-        int client = accept(server, NULL, NULL);
-        if (client < 0) continue;
-        // reads incoming data and prints it
-        char buf[256];
-        ssize_t n = read(client, buf, sizeof buf - 1);
-        if (n > 0) {
-            buf[n] = '\0';
-            printf("init: host said \"%s\"\n", buf);
-            dprintf(client, "hello from guest, you said: %s", buf);
+        int conn = accept4(server, NULL, NULL, SOCK_CLOEXEC);
+        if (conn < 0) continue;
+        uint32_t type, length;
+        while (recv_frame(conn, &type, payload, &length) == 0) {
+            if (type == MSG_EXEC) run_command(conn, payload, length);
         }
-        close(client);
+        close(conn);
     }
 }
