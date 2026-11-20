@@ -12,7 +12,7 @@ URL=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/$PKG
 WORK=guest/work
 
 rm -rf "$WORK"
-mkdir -p "$WORK/pkg" "$WORK/root/dev" "$WORK/root/proc" "$WORK/root/bin" "$WORK/root/modules"
+mkdir -p "$WORK/pkg" "$WORK/root/dev" "$WORK/root/proc" "$WORK/root/bin" "$WORK/root/workspace" "$WORK/root/modules"
 
 [ -f "guest/$PKG" ] || curl -fsSL -o "guest/$PKG" "$URL"
 tar -xzf "guest/$PKG" -C "$WORK/pkg" 2>/dev/null || true
@@ -22,8 +22,9 @@ OFFSET=$(od -An -tu4 -j8 -N4 "$ZBOOT" | tr -d ' ')
 LENGTH=$(od -An -tu4 -j12 -N4 "$ZBOOT" | tr -d ' ')
 tail -c +$((OFFSET + 1)) "$ZBOOT" | head -c "$LENGTH" | gunzip > guest/Image
 
-for m in vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport; do
-    gunzip -c "$WORK"/pkg/lib/modules/*/kernel/net/vmw_vsock/$m.ko.gz > "$WORK/root/modules/$m.ko"
+for m in net/vmw_vsock/vsock net/vmw_vsock/vmw_vsock_virtio_transport_common net/vmw_vsock/vmw_vsock_virtio_transport \
+         fs/fuse/fuse fs/fuse/virtiofs; do
+    gunzip -c "$WORK"/pkg/lib/modules/*/kernel/$m.ko.gz > "$WORK/root/modules/$(basename $m).ko"
 done
 
 docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src alpine:3.24 \

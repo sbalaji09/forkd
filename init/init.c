@@ -135,6 +135,12 @@ int main(void) {
     load_module("/modules/vsock.ko");
     load_module("/modules/vmw_vsock_virtio_transport_common.ko");
     load_module("/modules/vmw_vsock_virtio_transport.ko");
+    load_module("/modules/fuse.ko");
+    load_module("/modules/virtiofs.ko");
+
+    if (mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0) {
+        printf("init: mounted /workspace\n");
+    }
 
     // creates the server socket
     int server = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);

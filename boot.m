@@ -2,6 +2,7 @@
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "proto.h"
 
@@ -30,9 +31,18 @@ static VMDelegate *delegate;
 static char guestPayload[MAX_PAYLOAD];
 static char commandPayload[MAX_PAYLOAD];
 static uint32_t commandLength;
+static const char *workspacePath;
 
-static int packCommand(int argc, char *argv[]) {
+static int parseArgs(int argc, char *argv[]) {
     int i = 1;
+    while (i < argc && argv[i][0] == '-' && strcmp(argv[i], "--") != 0) {
+        if (strcmp(argv[i], "-w") == 0 && i + 1 < argc) {
+            workspacePath = argv[i + 1];
+            i += 2;
+        } else {
+            return -1;
+        }
+    }
     if (i < argc && strcmp(argv[i], "--") == 0) i++;
     if (i >= argc) return -1;
     commandLength = 0;
@@ -97,8 +107,13 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
 }
 
 int main(int argc, char *argv[]) {
-    if (packCommand(argc, argv) != 0) {
-        fprintf(stderr, "usage: %s -- <command> [args...]\n", argv[0]);
+    if (parseArgs(argc, argv) != 0) {
+        fprintf(stderr, "usage: %s [-w <workspace-dir>] -- <command> [args...]\n", argv[0]);
+        return 2;
+    }
+    struct stat st;
+    if (workspacePath && (stat(workspacePath, &st) != 0 || !S_ISDIR(st.st_mode))) {
+        fprintf(stderr, "boot: %s is not a directory\n", workspacePath);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -140,6 +155,15 @@ int main(int argc, char *argv[]) {
         config.serialPorts = @[ console ];
 
         config.socketDevices = @[ [[VZVirtioSocketDeviceConfiguration alloc] init] ];
+
+        if (workspacePath) {
+            NSURL *workspaceURL = [NSURL fileURLWithPath:@(workspacePath)];
+            VZSharedDirectory *sharedDir = [[VZSharedDirectory alloc] initWithURL:workspaceURL readOnly:NO];
+            VZVirtioFileSystemDeviceConfiguration *fs =
+                [[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:@"workspace"];
+            fs.share = [[VZSingleDirectoryShare alloc] initWithDirectory:sharedDir];
+            config.directorySharingDevices = @[ fs ];
+        }
 
         // checks the whole configuration before anything runs like whether memory is within limits and the files exist
         NSError *error = nil;
