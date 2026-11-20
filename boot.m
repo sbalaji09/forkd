@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
+#include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 #include "proto.h"
 
@@ -11,21 +13,37 @@
 
 // two methods
 @implementation VMDelegate
-// called when Linux shuts itself down and in that case, we exit with 0
+// called when Linux shuts itself down before the command finished, which means something went wrong in the guest
 - (void)guestDidStopVirtualMachine:(VZVirtualMachine *)vm {
-    NSLog(@"guest shut down");
-    exit(0);
+    fprintf(stderr, "boot: guest shut down unexpectedly (see guest/console.log)\n");
+    exit(255);
 }
 
 // if VM crashes, we print why and exit with 1
 - (void)virtualMachine:(VZVirtualMachine *)vm didStopWithError:(NSError *)error {
-    NSLog(@"vm stopped with error: %@", error.localizedDescription);
-    exit(1);
+    fprintf(stderr, "boot: vm stopped with error: %s\n", error.localizedDescription.UTF8String);
+    exit(255);
 }
 @end
 
 static VMDelegate *delegate;
 static char guestPayload[MAX_PAYLOAD];
+static char commandPayload[MAX_PAYLOAD];
+static uint32_t commandLength;
+
+static int packCommand(int argc, char *argv[]) {
+    int i = 1;
+    if (i < argc && strcmp(argv[i], "--") == 0) i++;
+    if (i >= argc) return -1;
+    commandLength = 0;
+    for (; i < argc; i++) {
+        size_t n = strlen(argv[i]) + 1;
+        if (commandLength + n > MAX_PAYLOAD) return -1;
+        memcpy(commandPayload + commandLength, argv[i], n);
+        commandLength += (uint32_t)n;
+    }
+    return 0;
+}
 
 // function initialization for talking to the VM also known as the guest
 static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
@@ -36,8 +54,8 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
     [socketDevice connectToPort:GUEST_PORT completionHandler:^(VZVirtioSocketConnection *connection, NSError *connectError) {
         if (connectError) {
             if (attemptsLeft == 0) {
-                NSLog(@"could not reach guest: %@", connectError.localizedDescription);
-                exit(1);
+                fprintf(stderr, "boot: could not reach guest: %s\n", connectError.localizedDescription.UTF8String);
+                exit(255);
             }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                 talkToGuest(vm, attemptsLeft - 1);
@@ -47,8 +65,7 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
 
         // getting access to the connection
         int fd = connection.fileDescriptor;
-        const char command[] = "sh\0-c\0echo hello from busybox; ls /; echo this goes to stderr >&2; exit 3";
-        send_frame(fd, MSG_EXEC, command, sizeof command);
+        send_frame(fd, MSG_EXEC, commandPayload, commandLength);
 
         // waits for the command's results and then displays the guest's output
         uint32_t type, length;
@@ -67,16 +84,25 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
         }
 
         // reports the result and shuts things down
-        NSLog(@"command exited with %d", exitCode);
+        if (exitCode < 0) {
+            fprintf(stderr, "boot: lost connection to guest before the command finished\n");
+            exitCode = 255;
+        }
         [connection close];
 
         [vm stopWithCompletionHandler:^(NSError *stopError) {
-            exit(stopError ? 1 : 0);
+            exit(exitCode);
         }];
     }];
 }
 
-int main(void) {
+int main(int argc, char *argv[]) {
+    if (packCommand(argc, argv) != 0) {
+        fprintf(stderr, "usage: %s -- <command> [args...]\n", argv[0]);
+        return 2;
+    }
+    signal(SIGPIPE, SIG_IGN);
+
     // block that releases temporary objects when it ends
     // compiler automatically adds cleanup for memory in heap
     @autoreleasepool {
@@ -89,24 +115,22 @@ int main(void) {
         // text the kernel receives at startup which tells ito print its log 
         loader.commandLine = @"console=hvc0";
 
-        // read the settings set back so you can see the object holds what you gave it
-        NSLog(@"kernel:  %@", loader.kernelURL.path);
-        NSLog(@"initrd:  %@", loader.initialRamdiskURL.path);
-        NSLog(@"cmdline: %@", loader.commandLine);
-
         // makes an empty configuration and fills in all its fields with the variables from above
         VZVirtualMachineConfiguration *config = [[VZVirtualMachineConfiguration alloc] init];
         config.bootLoader = loader; // previous loader
         config.CPUCount = 1; // VM gets one virtual CPU core
         config.memorySize = 512ull * 1024 * 1024; // how much memory = 1024 x 1024 x 1024
 
-        // wraps the program's stdin and stdout
-        NSFileHandle *in = [NSFileHandle fileHandleWithStandardInput];
-        NSFileHandle *out = [NSFileHandle fileHandleWithStandardOutput];
+        int logFd = open("guest/console.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (logFd < 0) {
+            perror("boot: guest/console.log");
+            return 255;
+        }
+        NSFileHandle *out = [[NSFileHandle alloc] initWithFileDescriptor:logFd closeOnDealloc:YES];
 
-        // host's end of the cable (guest reads what you type from stdin and writes its output to stdout)
+        // host's end of the cable (guest gets no input, and its console output goes to guest/console.log)
         VZFileHandleSerialPortAttachment *attachment =
-            [[VZFileHandleSerialPortAttachment alloc] initWithFileHandleForReading:in
+            [[VZFileHandleSerialPortAttachment alloc] initWithFileHandleForReading:nil
                                                               fileHandleForWriting:out];
         // virtual console device inside the VM
         VZVirtioConsoleDeviceSerialPortConfiguration *console =
@@ -120,14 +144,12 @@ int main(void) {
         // checks the whole configuration before anything runs like whether memory is within limits and the files exist
         NSError *error = nil;
         if (![config validateWithError:&error]) {
-            NSLog(@"invalid config: %@", error.localizedDescription);
-            return 1;
+            fprintf(stderr, "boot: invalid config: %s\n", error.localizedDescription.UTF8String);
+            return 255;
         }
-        NSLog(@"config is valid");
 
         // actually creates the VM
         VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
-        NSLog(@"vm created, state = %ld", (long)vm.state);
 
         delegate = [[VMDelegate alloc] init];
         vm.delegate = delegate;
@@ -135,10 +157,9 @@ int main(void) {
         // this actually starts the VM by beginning booting and returning immediately
         [vm startWithCompletionHandler:^(NSError *startError) {
             if (startError) {
-                NSLog(@"start failed: %@", startError.localizedDescription);
-                exit(1);
+                fprintf(stderr, "boot: start failed: %s\n", startError.localizedDescription.UTF8String);
+                exit(255);
             }
-            NSLog(@"vm started");
             talkToGuest(vm, 50);
         }];
 
