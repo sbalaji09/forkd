@@ -49,6 +49,8 @@ static int usage(void) {
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
             "  forkd create <base-or-dir> [--name <sandbox>]\n"
+            "  forkd fork <sandbox> [-n <count>]\n"
+            "  forkd list\n"
             "  forkd run <sandbox> -- <command> [args...]\n"
             "  forkd shell <sandbox> [-- <command> [args...]]\n");
     return 2;
@@ -61,6 +63,42 @@ static NSString *forkdHome(void) {
 
 static NSString *sandboxDir(NSString *name) {
     return [[forkdHome() stringByAppendingPathComponent:@"sandboxes"] stringByAppendingPathComponent:name];
+}
+
+static NSString *snapshotDir(NSString *name) {
+    return [[forkdHome() stringByAppendingPathComponent:@"snapshots"] stringByAppendingPathComponent:name];
+}
+
+static double msSince(struct timespec start) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (now.tv_sec - start.tv_sec) * 1e3 + (now.tv_nsec - start.tv_nsec) / 1e6;
+}
+
+static void writeMeta(NSString *dir, NSString *contents) {
+    [contents writeToFile:[dir stringByAppendingPathComponent:@"meta"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+static NSString *readMeta(NSString *dir, NSString *key) {
+    NSString *contents = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@"meta"]
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:nil];
+    NSString *prefix = [key stringByAppendingString:@"="];
+    for (NSString *line in [contents componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:prefix]) return [line substringFromIndex:prefix.length];
+    }
+    return nil;
+}
+
+static int cloneInto(NSString *source, NSString *dir) {
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    if (clonefile(source.UTF8String, workspace.UTF8String, 0) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", source.UTF8String, strerror(errno));
+        rmdir(dir.UTF8String);
+        return -1;
+    }
+    return 0;
 }
 
 static NSString *guestDir(void) {
@@ -143,19 +181,83 @@ static int cmdCreate(int argc, char *argv[]) {
         fprintf(stderr, "forkd: sandbox '%s' already exists\n", sandbox.UTF8String);
         return 1;
     }
-    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
 
-    struct timespec start, end;
+    struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
-    if (clonefile(real, workspace.UTF8String, 0) != 0) {
-        fprintf(stderr, "forkd: cloning %s: %s\n", real, strerror(errno));
-        rmdir(dir.UTF8String);
-        return 1;
+    if (cloneInto(@(real), dir) != 0) return 1;
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\n", real]);
+    printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
+    return 0;
+}
+
+static int cmdFork(int argc, char *argv[]) {
+    const char *parent = NULL;
+    int count = 1;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
+            count = atoi(argv[++i]);
+        } else if (!parent && argv[i][0] != '-') {
+            parent = argv[i];
+        } else {
+            return usage();
+        }
     }
-    clock_gettime(CLOCK_MONOTONIC, &end);
-    double ms = (end.tv_sec - start.tv_sec) * 1e3 + (end.tv_nsec - start.tv_nsec) / 1e6;
-    printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, ms);
+    if (!parent || !validName(parent)) return usage();
+    if (count < 1 || count > 64) {
+        fprintf(stderr, "forkd: -n must be between 1 and 64\n");
+        return 2;
+    }
+    NSString *parentWorkspace = [sandboxDir(@(parent)) stringByAppendingPathComponent:@"workspace"];
+    if (!isDirectory(parentWorkspace.UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", parent);
+        return 2;
+    }
+
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    NSFileManager *fm = NSFileManager.defaultManager;
+
+    NSString *snapshot;
+    for (int k = 1;; k++) {
+        snapshot = [NSString stringWithFormat:@"%s.%d", parent, k];
+        if (![fm fileExistsAtPath:snapshotDir(snapshot)]) break;
+    }
+    NSString *snapDir = snapshotDir(snapshot);
+    if (cloneInto(parentWorkspace, snapDir) != 0) return 1;
+    writeMeta(snapDir, [NSString stringWithFormat:@"source=%s\n", parent]);
+    NSString *snapWorkspace = [snapDir stringByAppendingPathComponent:@"workspace"];
+
+    int next = 1;
+    for (int made = 0; made < count; made++) {
+        NSString *child;
+        do {
+            child = [NSString stringWithFormat:@"%s-%d", parent, next++];
+        } while ([fm fileExistsAtPath:sandboxDir(child)]);
+        NSString *childDir = sandboxDir(child);
+        if (cloneInto(snapWorkspace, childDir) != 0) return 1;
+        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n", parent, snapshot]);
+        printf("%s\n", child.UTF8String);
+    }
+    fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", parent, count, snapshot.UTF8String, msSince(start));
+    return 0;
+}
+
+static int cmdList(void) {
+    NSString *root = [forkdHome() stringByAppendingPathComponent:@"sandboxes"];
+    NSArray *names = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil]
+        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    for (NSString *name in names) {
+        NSString *dir = sandboxDir(name);
+        NSString *parent = readMeta(dir, @"parent");
+        NSString *base = readMeta(dir, @"base");
+        if (parent) {
+            printf("%-20s forked from %s (snapshot %s)\n", name.UTF8String, parent.UTF8String, readMeta(dir, @"snapshot").UTF8String);
+        } else if (base) {
+            printf("%-20s created from %s\n", name.UTF8String, base.UTF8String);
+        } else {
+            printf("%s\n", name.UTF8String);
+        }
+    }
     return 0;
 }
 
@@ -398,6 +500,8 @@ int main(int argc, char *argv[]) {
         const char *command = argv[1];
         if (strcmp(command, "init") == 0) return cmdInit(argc - 1, argv + 1);
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
+        if (strcmp(command, "fork") == 0) return cmdFork(argc - 1, argv + 1);
+        if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
         if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
         return usage();
