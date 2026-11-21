@@ -49,7 +49,8 @@ static int usage(void) {
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
             "  forkd create <base-or-dir> [--name <sandbox>]\n"
-            "  forkd fork <sandbox> [-n <count>]\n"
+            "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
+            "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd list\n"
             "  forkd run <sandbox> -- <command> [args...]\n"
             "  forkd shell <sandbox> [-- <command> [args...]]\n");
@@ -190,6 +191,49 @@ static int cmdCreate(int argc, char *argv[]) {
     return 0;
 }
 
+static NSString *makeSnapshot(NSString *sandbox, NSString *name) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (!name) {
+        for (int k = 1;; k++) {
+            name = [NSString stringWithFormat:@"%@.%d", sandbox, k];
+            if (![fm fileExistsAtPath:snapshotDir(name)]) break;
+        }
+    }
+    NSString *dir = snapshotDir(name);
+    if ([fm fileExistsAtPath:dir]) {
+        fprintf(stderr, "forkd: checkpoint '%s' already exists\n", name.UTF8String);
+        return nil;
+    }
+    NSString *workspace = [sandboxDir(sandbox) stringByAppendingPathComponent:@"workspace"];
+    if (cloneInto(workspace, dir) != 0) return nil;
+    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n", sandbox]);
+    return name;
+}
+
+static int cmdCheckpoint(int argc, char *argv[]) {
+    const char *sandbox, *name;
+    if (parseTargetAndName(argc, argv, &sandbox, &name) != 0 || !validName(sandbox)) return usage();
+    if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
+        return 2;
+    }
+    if (name && !validName(name)) {
+        fprintf(stderr, "forkd: invalid name '%s' (use letters, digits, - _ .)\n", name);
+        return 2;
+    }
+    if (name && isDirectory(sandboxDir(@(name)).UTF8String)) {
+        fprintf(stderr, "forkd: '%s' is already a sandbox name; pick another checkpoint name\n", name);
+        return 1;
+    }
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    NSString *snapshot = makeSnapshot(@(sandbox), name ? @(name) : nil);
+    if (!snapshot) return 1;
+    printf("%s\n", snapshot.UTF8String);
+    fprintf(stderr, "checkpointed %s as %s (took %.0f ms)\n", sandbox, snapshot.UTF8String, msSince(start));
+    return 0;
+}
+
 static int cmdFork(int argc, char *argv[]) {
     const char *parent = NULL;
     int count = 1;
@@ -203,29 +247,31 @@ static int cmdFork(int argc, char *argv[]) {
         }
     }
     if (!parent || !validName(parent)) return usage();
+    const char *source = parent;
     if (count < 1 || count > 64) {
         fprintf(stderr, "forkd: -n must be between 1 and 64\n");
         return 2;
     }
-    NSString *parentWorkspace = [sandboxDir(@(parent)) stringByAppendingPathComponent:@"workspace"];
-    if (!isDirectory(parentWorkspace.UTF8String)) {
-        fprintf(stderr, "forkd: no sandbox named '%s'\n", parent);
-        return 2;
-    }
-
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     NSFileManager *fm = NSFileManager.defaultManager;
 
     NSString *snapshot;
-    for (int k = 1;; k++) {
-        snapshot = [NSString stringWithFormat:@"%s.%d", parent, k];
-        if (![fm fileExistsAtPath:snapshotDir(snapshot)]) break;
+    if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
+        snapshot = makeSnapshot(@(source), nil);
+        if (!snapshot) return 1;
+    } else if (isDirectory(snapshotDir(@(source)).UTF8String)) {
+        snapshot = @(source);
+        parent = readMeta(snapshotDir(snapshot), @"source").UTF8String;
+        if (!parent) {
+            fprintf(stderr, "forkd: checkpoint '%s' has no source recorded\n", source);
+            return 1;
+        }
+    } else {
+        fprintf(stderr, "forkd: no sandbox or checkpoint named '%s'\n", source);
+        return 2;
     }
-    NSString *snapDir = snapshotDir(snapshot);
-    if (cloneInto(parentWorkspace, snapDir) != 0) return 1;
-    writeMeta(snapDir, [NSString stringWithFormat:@"source=%s\n", parent]);
-    NSString *snapWorkspace = [snapDir stringByAppendingPathComponent:@"workspace"];
+    NSString *snapWorkspace = [snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"];
 
     int next = 1;
     for (int made = 0; made < count; made++) {
@@ -238,7 +284,7 @@ static int cmdFork(int argc, char *argv[]) {
         writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n", parent, snapshot]);
         printf("%s\n", child.UTF8String);
     }
-    fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", parent, count, snapshot.UTF8String, msSince(start));
+    fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", source, count, snapshot.UTF8String, msSince(start));
     return 0;
 }
 
@@ -257,6 +303,14 @@ static int cmdList(void) {
         } else {
             printf("%s\n", name.UTF8String);
         }
+    }
+
+    NSString *snapRoot = [forkdHome() stringByAppendingPathComponent:@"snapshots"];
+    NSArray *snapshots = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:snapRoot error:nil]
+        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    if (snapshots.count > 0) printf("\ncheckpoints:\n");
+    for (NSString *name in snapshots) {
+        printf("%-20s from %s\n", name.UTF8String, readMeta(snapshotDir(name), @"source").UTF8String);
     }
     return 0;
 }
@@ -500,6 +554,7 @@ int main(int argc, char *argv[]) {
         const char *command = argv[1];
         if (strcmp(command, "init") == 0) return cmdInit(argc - 1, argv + 1);
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
+        if (strcmp(command, "checkpoint") == 0) return cmdCheckpoint(argc - 1, argv + 1);
         if (strcmp(command, "fork") == 0) return cmdFork(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
