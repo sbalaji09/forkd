@@ -5,6 +5,8 @@
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/clonefile.h>
 #include <sys/stat.h>
@@ -51,6 +53,7 @@ static int usage(void) {
             "  forkd create <base-or-dir> [--name <sandbox>]\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
+            "  forkd diff <sandbox>\n"
             "  forkd list\n"
             "  forkd run <sandbox> -- <command> [args...]\n"
             "  forkd shell <sandbox> [-- <command> [args...]]\n");
@@ -183,10 +186,18 @@ static int cmdCreate(int argc, char *argv[]) {
         return 1;
     }
 
+    NSString *snapshot = [sandbox stringByAppendingString:@".0"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:snapshotDir(snapshot)]) {
+        fprintf(stderr, "forkd: checkpoint '%s' already exists\n", snapshot.UTF8String);
+        return 1;
+    }
+
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    if (cloneInto(@(real), dir) != 0) return 1;
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\n", real]);
+    if (cloneInto(@(real), snapshotDir(snapshot)) != 0) return 1;
+    writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n", sandbox]);
+    if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) return 1;
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n", real, snapshot]);
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -286,6 +297,75 @@ static int cmdFork(int argc, char *argv[]) {
     }
     fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", source, count, snapshot.UTF8String, msSince(start));
     return 0;
+}
+
+extern char **environ;
+
+static int cmdDiff(int argc, char *argv[]) {
+    if (argc != 2 || !validName(argv[1])) return usage();
+    NSString *dir = sandboxDir(@(argv[1]));
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    if (!isDirectory(workspace.UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", argv[1]);
+        return 2;
+    }
+    NSString *snapshot = readMeta(dir, @"snapshot");
+    NSString *original = snapshot ? [snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"]
+                                   : readMeta(dir, @"base");
+    if (!original || !isDirectory(original.UTF8String)) {
+        fprintf(stderr, "forkd: can't find what '%s' started from\n", argv[1]);
+        return 2;
+    }
+
+    NSString *tmp = [forkdHome() stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"tmp/diff-%d", getpid()]];
+    [NSFileManager.defaultManager createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *a = [tmp stringByAppendingPathComponent:@"a"];
+    NSString *b = [tmp stringByAppendingPathComponent:@"b"];
+    symlink(original.UTF8String, a.UTF8String);
+    symlink(workspace.UTF8String, b.UTF8String);
+
+    char *gitArgv[] = { "git", "-c", "core.quotepath=off", "diff", "--no-index", "--no-prefix",
+                        isatty(STDOUT_FILENO) ? "--color=always" : "--color=never", "a/", "b/", NULL };
+    int out[2];
+    if (pipe(out) != 0) {
+        perror("forkd: pipe");
+        return 2;
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir(&actions, tmp.UTF8String);
+    posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, out[0]);
+    posix_spawn_file_actions_addclose(&actions, out[1]);
+    pid_t pid;
+    int spawned = posix_spawnp(&pid, "git", &actions, NULL, gitArgv, environ) == 0;
+    posix_spawn_file_actions_destroy(&actions);
+    close(out[1]);
+    if (!spawned) perror("forkd: running git");
+
+    FILE *gitOut = fdopen(out[0], "r");
+    char *line = NULL;
+    size_t cap = 0;
+    BOOL skipping = NO, changed = NO;
+    while (getline(&line, &cap, gitOut) > 0) {
+        if (strstr(line, "diff --git ")) skipping = strstr(line, "/.git/") != NULL;
+        if (skipping) continue;
+        fputs(line, stdout);
+        changed = YES;
+    }
+    free(line);
+    fclose(gitOut);
+
+    int status = 2 << 8;
+    if (spawned) {
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    }
+    unlink(a.UTF8String);
+    unlink(b.UTF8String);
+    rmdir(tmp.UTF8String);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) > 1) return 2;
+    return changed ? 1 : 0;
 }
 
 static int cmdList(void) {
@@ -556,6 +636,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
         if (strcmp(command, "checkpoint") == 0) return cmdCheckpoint(argc - 1, argv + 1);
         if (strcmp(command, "fork") == 0) return cmdFork(argc - 1, argv + 1);
+        if (strcmp(command, "diff") == 0) return cmdDiff(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
         if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
