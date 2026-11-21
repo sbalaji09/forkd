@@ -1,0 +1,122 @@
+# Known limits
+
+Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
+
+Last updated: M4 step 4 (`merge`).
+
+## Fix first
+
+These block real use or are already broken:
+
+1. **Guest build is broken on a fresh clone.** The pinned Alpine kernel package returns 404 (see Guest build).
+2. **The VM only has busybox.** No `git`, `node`, `python`, so real agent work can't run inside it yet (see Guest).
+3. **`diff` and `merge` ignore `.gitignore`.** `node_modules` and build output show up in diffs and get merged (see diff / merge).
+4. **Two `run`s on the same sandbox at once aren't prevented** (see Sandboxes).
+5. **Nothing is ever deleted.** No `rm` or `gc`; snapshots pile up (see Sandboxes).
+
+---
+
+## Guest build (`build-guest.sh`, M2)
+
+- [ ] **Pinned Alpine package disappears.** `linux-virt-6.18.63-r0.apk` now returns 404 because Alpine replaced it with `6.18.64-r0` and only keeps the latest. Builds only work where the `.apk` is already cached in `guest/`.
+  *Fix:* read the current version from the repo's `APKINDEX`, or host a copy of the kernel package ourselves, or build our own kernel (below).
+- [ ] **Needs Docker Desktop running** to compile `init` and fetch busybox.
+  *Fix:* cross-compile with `zig cc` or a musl cross toolchain; download the busybox package directly like the kernel.
+- [ ] **Generic Alpine kernel, not the minimal one the README describes.** It's 35 MB uncompressed and needs 5 modules loaded at every boot (vsock ×3, fuse, virtiofs).
+  *Fix:* custom kernel config with exactly the needed virtio drivers built in, no modules. Should also cut boot time.
+- [ ] **Guest files must sit next to the `forkd` binary** (`guest/Image`, `guest/initrd`). Moving or installing the binary elsewhere breaks it.
+  *Fix:* an install location (e.g. `~/.forkd/guest`) or embed paths at build time.
+
+## Guest (`init/init.c`, M2–M3)
+
+- [ ] **Only busybox inside the VM.** No `git`, `node`, `npm`, `python`, compilers.
+  *Fix:* a real root filesystem image (e.g. Alpine minirootfs + packages) mounted read-only, with per-sandbox writable layer.
+- [ ] **Commands run as root** with a minimal environment (`PATH=/bin`, `HOME=/`). No way to pass environment variables from the host.
+  *Fix:* add env to `MSG_EXEC`; run as an unprivileged user.
+- [ ] **`run` has no stdin.** The command's stdin is `/dev/null`, so `forkd run a1 -- cat < file` reads nothing.
+  *Fix:* forward host stdin with `MSG_STDIN` (already exists for `shell`) plus an end-of-input message.
+- [ ] **Background processes hang `run`.** `sh -c 'sleep 100 &'` keeps the output pipes open, so `run` waits for it.
+  *Fix:* put the command in its own process group, stop reading when the main process exits, kill the group.
+- [ ] **No zombie reaping.** Orphaned processes reparent to init (PID 1), which never waits for them.
+  *Fix:* `SIGCHLD` handler or periodic `waitpid(-1, …, WNOHANG)`.
+- [ ] **One command at a time.** `init` handles one vsock connection, then the next. A second connection waits until the first command finishes.
+  *Fix:* `fork` per connection or a `poll` loop over connections. Needed for the daemon.
+- [ ] **stdout and stderr can reorder** relative to each other in `run`, because they travel through separate pipes.
+  *Fix:* timestamps or sequence numbers if anything ever depends on exact order.
+
+## Protocol (`proto.h`, M2)
+
+- [ ] **No version or handshake.** A host and guest built from different commits could silently misread each other.
+  *Fix:* a `MSG_HELLO` with a protocol version as the first frame.
+- [ ] **Native byte order.** Works because host and guest are both little-endian ARM.
+  *Fix:* fixed little-endian encoding if a different guest architecture is ever added.
+- [ ] **64 KB command limit.** The whole `argv` of a command must fit in one frame.
+  *Fix:* fine for now; split across frames if it ever matters.
+
+## Host and VM lifecycle (`forkd.m`, M2–M3)
+
+- [ ] **Every `run` cold-boots a fresh VM** (~0.22 s). No warm pool yet.
+  *Fix:* M4 step 6, warm pool + daemon.
+- [ ] **Fixed VM size:** 1 CPU, 512 MB, hard-coded.
+  *Fix:* `--cpus` / `--memory` on `create`, stored in `meta`.
+- [ ] **Blocking I/O on the main thread.** `run`/`shell` block the main queue while streaming, so VM delegate callbacks can't fire until the stream ends.
+  *Fix:* dispatch sources or a reader thread. Required for the daemon, which runs many VMs at once.
+- [ ] **Hard-coded 5 s connect timeout** (50 tries × 100 ms) while waiting for the guest to listen.
+  *Fix:* make it configurable, or have the guest connect to the host when ready.
+- [ ] **`console.log` is overwritten on every run**, and concurrent runs on one sandbox write to the same file.
+  *Fix:* per-run logs, or append with a run header.
+- [ ] **No network at all.** Agents can't reach their model API.
+  *By design until M5* (egress allowlist).
+
+## `shell` (M3)
+
+- [ ] **No escape key.** Ctrl-C goes to the guest. If the guest hangs, the only way out is `pkill forkd` from another terminal.
+  *Fix:* an escape sequence like ssh's `~.`.
+- [ ] **Killing forkd with `kill -9` leaves your terminal in raw mode.** (Normal exits restore it.)
+  *Fix:* nothing can catch `-9`; document `reset`.
+
+## Sandboxes: `init`, `create`, `fork`, `checkpoint` (M3–M4)
+
+- [ ] **Concurrent use isn't prevented.** Two `run`s or a `run` + `fork` on the same sandbox at once both touch the same workspace.
+  *Fix:* a lock file per sandbox (`flock`).
+- [ ] **No `rm` or `gc`.** Sandboxes and snapshots are never deleted. Every `create` and every `fork` adds a snapshot.
+  *Fix:* M4 step 5. Today: `rm -rf ~/.forkd/sandboxes/<name>`.
+- [ ] **Clone time scales with file count, not size.** ~0.17 s per 20,000 files; a real `node_modules` (100k–300k files) may take 1–2 s per clone, and `fork -n N` makes N+1 clones.
+  *Fix:* pre-clone in the warm pool; share `node_modules` as a read-only base with an overlay in the guest.
+- [ ] **Repo and `~/.forkd` must be on the same APFS volume** (`clonefile` can't cross volumes). Repos on external drives fail with "Cross-device link".
+  *Fix:* fall back to a real copy, or keep a `.forkd` store per volume.
+- [ ] **Forking while a VM is writing** can snapshot a half-written file.
+  *Fix:* pause the sandbox's VM during the snapshot (needs the daemon to know which VMs are running).
+- [ ] **Snapshots aren't read-only.** Nothing stops something from editing a snapshot, which would corrupt every later `diff`/`merge` of its children.
+  *Fix:* `chflags uchg` or remove write permission after cloning (children clone from it, so test that clones stay writable).
+- [ ] **Name collisions:** `create --name X` doesn't check whether a checkpoint `X` exists; if both exist, `fork X` picks the sandbox.
+  *Fix:* one shared namespace check.
+- [ ] **Child names `<parent>-N` are ambiguous** with sandboxes the user named that way. `meta` is the source of truth, names are just labels.
+- [ ] **A registered base is a symlink.** Moving or renaming the repo breaks it.
+  *Fix:* store the path in `meta` and give a clear error, or re-register.
+
+## `diff` / `merge` (M4)
+
+- [ ] **`.gitignore` is ignored.** Everything in the workspace is compared, so `node_modules`, `dist/`, caches show up in `diff` and get applied by `merge`. Only `.git/` folders are skipped.
+  *Fix:* for git repos, use `git ls-files --others --exclude-standard` / `git diff` against a temp index to respect ignore rules; otherwise an exclude list.
+- [ ] **Slow on huge trees.** git reads every file on both sides. Clones share blocks but there's no cheap way to ask APFS which files changed.
+  *Fix:* compare size + mtime first and only diff files that differ; or record changed paths from the guest.
+- [ ] **Not a true three-way merge.** `merge` applies a patch, so edits on both sides that are close together (within 3 lines) conflict even when a real three-way merge could combine them. It never silently produces a wrong result; it refuses.
+  *Fix:* per-file `git merge-file` with the snapshot as base, writing conflict markers or reporting them.
+- [ ] **No conflict resolution.** A conflict refuses the whole merge and lists files. There's no "merge what you can" or conflict markers.
+  *Fix:* comes with the three-way merge above; an agent could resolve markers (work trees, M13).
+- [ ] **Merged changes are left uncommitted** in the target repo, and there's no undo.
+  *Fix:* optional `--commit`; save the applied patch so `merge --undo` can reverse it.
+- [ ] **"Already merged" is detected by trying the patch in reverse.** If the parent changed the same files after the merge, a second merge reports a conflict instead.
+  *Fix:* record merges in `meta`.
+- [ ] **Merging into a parent sandbox with a running VM** isn't prevented.
+  *Fix:* same lock as concurrent use.
+- [ ] **Needs git** (comes with Xcode command line tools, which forkd already needs).
+- [ ] **Display mode hides binary contents** ("Binary files differ"). `merge` includes them.
+
+## Benchmarks (M3)
+
+- [ ] **No Docker baseline yet (M1 skipped).** The README's headline comparison hasn't been measured.
+- [ ] **Thin methodology:** 3–5 runs, no p50/p95, no cold page cache, synthetic files instead of a real repo.
+- [ ] **Untested:** virtio-fs file speed inside the VM (`npm install`, test runs), 8 VMs at once, memory use.
+- [ ] **File ownership and permissions through virtio-fs are untested** (files created as root in the guest, seen as your user on the Mac).

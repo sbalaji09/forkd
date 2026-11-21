@@ -6,7 +6,7 @@ forkd runs every AI coding agent in its own lightweight Linux microVM, working o
 
 It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C++ (with Objective-C++ for Apple's Virtualization.framework).
 
-> **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land.
+> **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land. Known limitations are tracked in [LIMITS.md](LIMITS.md).
 
 ---
 
