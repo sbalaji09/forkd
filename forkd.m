@@ -54,6 +54,7 @@ static int usage(void) {
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd diff <sandbox>\n"
+            "  forkd merge <sandbox> [--dry-run]\n"
             "  forkd list\n"
             "  forkd run <sandbox> -- <command> [args...]\n"
             "  forkd shell <sandbox> [-- <command> [args...]]\n");
@@ -301,22 +302,40 @@ static int cmdFork(int argc, char *argv[]) {
 
 extern char **environ;
 
-static int cmdDiff(int argc, char *argv[]) {
-    if (argc != 2 || !validName(argv[1])) return usage();
-    NSString *dir = sandboxDir(@(argv[1]));
-    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
-    if (!isDirectory(workspace.UTF8String)) {
-        fprintf(stderr, "forkd: no sandbox named '%s'\n", argv[1]);
-        return 2;
-    }
+static NSString *originalOf(NSString *dir) {
     NSString *snapshot = readMeta(dir, @"snapshot");
     NSString *original = snapshot ? [snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"]
                                    : readMeta(dir, @"base");
-    if (!original || !isDirectory(original.UTF8String)) {
-        fprintf(stderr, "forkd: can't find what '%s' started from\n", argv[1]);
-        return 2;
-    }
+    return original && isDirectory(original.UTF8String) ? original : nil;
+}
 
+static int spawnIn(NSString *dir, char *argv[], char *envp[], int stdoutFd, int stderrFd, pid_t *pid) {
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir(&actions, dir.UTF8String);
+    if (stdoutFd >= 0) posix_spawn_file_actions_adddup2(&actions, stdoutFd, STDOUT_FILENO);
+    if (stderrFd >= 0) posix_spawn_file_actions_adddup2(&actions, stderrFd, STDERR_FILENO);
+    int rc = posix_spawnp(pid, argv[0], &actions, NULL, argv, envp ? envp : environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc != 0) fprintf(stderr, "forkd: running %s: %s\n", argv[0], strerror(rc));
+    return rc;
+}
+
+static int waitFor(pid_t pid) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static int runIn(NSString *dir, char *argv[], char *envp[], BOOL quiet) {
+    int devnull = quiet ? open("/dev/null", O_WRONLY) : -1;
+    pid_t pid;
+    int rc = spawnIn(dir, argv, envp, devnull, devnull, &pid);
+    if (devnull >= 0) close(devnull);
+    return rc == 0 ? waitFor(pid) : -1;
+}
+
+static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL binary, BOOL color) {
     NSString *tmp = [forkdHome() stringByAppendingPathComponent:
                         [NSString stringWithFormat:@"tmp/diff-%d", getpid()]];
     [NSFileManager.defaultManager createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
@@ -326,46 +345,142 @@ static int cmdDiff(int argc, char *argv[]) {
     symlink(workspace.UTF8String, b.UTF8String);
 
     char *gitArgv[] = { "git", "-c", "core.quotepath=off", "diff", "--no-index", "--no-prefix",
-                        isatty(STDOUT_FILENO) ? "--color=always" : "--color=never", "a/", "b/", NULL };
+                        color ? "--color=always" : "--color=never",
+                        binary ? "--binary" : "--no-binary", "a/", "b/", NULL };
     int out[2];
     if (pipe(out) != 0) {
         perror("forkd: pipe");
-        return 2;
+        return -1;
     }
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addchdir(&actions, tmp.UTF8String);
-    posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
-    posix_spawn_file_actions_addclose(&actions, out[0]);
-    posix_spawn_file_actions_addclose(&actions, out[1]);
     pid_t pid;
-    int spawned = posix_spawnp(&pid, "git", &actions, NULL, gitArgv, environ) == 0;
-    posix_spawn_file_actions_destroy(&actions);
+    int spawned = spawnIn(tmp, gitArgv, NULL, out[1], -1, &pid) == 0;
     close(out[1]);
-    if (!spawned) perror("forkd: running git");
 
     FILE *gitOut = fdopen(out[0], "r");
     char *line = NULL;
     size_t cap = 0;
-    BOOL skipping = NO, changed = NO;
+    BOOL skipping = NO;
+    int files = 0;
     while (getline(&line, &cap, gitOut) > 0) {
-        if (strstr(line, "diff --git ")) skipping = strstr(line, "/.git/") != NULL;
-        if (skipping) continue;
-        fputs(line, stdout);
-        changed = YES;
+        if (strstr(line, "diff --git ")) {
+            skipping = strstr(line, "/.git/") != NULL;
+            if (!skipping) files++;
+        }
+        if (!skipping) fputs(line, dest);
     }
     free(line);
     fclose(gitOut);
 
-    int status = 2 << 8;
-    if (spawned) {
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    }
+    int status = spawned ? waitFor(pid) : 2;
     unlink(a.UTF8String);
     unlink(b.UTF8String);
     rmdir(tmp.UTF8String);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) > 1) return 2;
-    return changed ? 1 : 0;
+    return status > 1 ? -1 : files;
+}
+
+static int cmdDiff(int argc, char *argv[]) {
+    if (argc != 2 || !validName(argv[1])) return usage();
+    NSString *dir = sandboxDir(@(argv[1]));
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    if (!isDirectory(workspace.UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", argv[1]);
+        return 2;
+    }
+    NSString *original = originalOf(dir);
+    if (!original) {
+        fprintf(stderr, "forkd: can't find what '%s' started from\n", argv[1]);
+        return 2;
+    }
+    int files = writeDiff(original, workspace, stdout, NO, isatty(STDOUT_FILENO));
+    if (files < 0) return 2;
+    return files > 0 ? 1 : 0;
+}
+
+static int cmdMerge(int argc, char *argv[]) {
+    const char *name = NULL;
+    BOOL dryRun = NO;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--dry-run") == 0) {
+            dryRun = YES;
+        } else if (!name && argv[i][0] != '-') {
+            name = argv[i];
+        } else {
+            return usage();
+        }
+    }
+    if (!name || !validName(name)) return usage();
+
+    NSString *dir = sandboxDir(@(name));
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    if (!isDirectory(workspace.UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", name);
+        return 2;
+    }
+    NSString *original = originalOf(dir);
+    if (!original) {
+        fprintf(stderr, "forkd: can't find what '%s' started from\n", name);
+        return 2;
+    }
+    NSString *parent = readMeta(dir, @"parent");
+    NSString *target = parent ? [sandboxDir(parent) stringByAppendingPathComponent:@"workspace"] : readMeta(dir, @"base");
+    NSString *targetLabel = parent ?: target;
+    if (!target || !isDirectory(target.UTF8String)) {
+        fprintf(stderr, "forkd: '%s' has nowhere to merge into ('%s' no longer exists)\n", name, targetLabel.UTF8String);
+        return 2;
+    }
+
+    NSString *tmpDir = [forkdHome() stringByAppendingPathComponent:@"tmp"];
+    [NSFileManager.defaultManager createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *patch = [tmpDir stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%d.patch", getpid()]];
+    FILE *patchFile = fopen(patch.UTF8String, "w");
+    if (!patchFile) {
+        fprintf(stderr, "forkd: %s: %s\n", patch.UTF8String, strerror(errno));
+        return 2;
+    }
+    int files = writeDiff(original, workspace, patchFile, YES, NO);
+    fclose(patchFile);
+    if (files <= 0) {
+        unlink(patch.UTF8String);
+        if (files == 0) printf("%s has no changes to merge\n", name);
+        return files == 0 ? 0 : 2;
+    }
+
+    NSString *ceiling = [@"GIT_CEILING_DIRECTORIES=" stringByAppendingString:target.stringByDeletingLastPathComponent];
+    int envCount = 0;
+    while (environ[envCount]) envCount++;
+    char **envp = calloc(envCount + 2, sizeof(char *));
+    envp[0] = (char *)ceiling.UTF8String;
+    memcpy(envp + 1, environ, envCount * sizeof(char *));
+
+    char *patchPath = (char *)patch.UTF8String;
+    char *check[] = { "git", "apply", "--check", "--whitespace=nowarn", patchPath, NULL };
+    char *reverseCheck[] = { "git", "apply", "--check", "--reverse", "--whitespace=nowarn", patchPath, NULL };
+    char *apply[] = { "git", "apply", "--whitespace=nowarn", patchPath, NULL };
+
+    int result;
+    if (runIn(target, check, envp, YES) != 0) {
+        if (runIn(target, reverseCheck, envp, YES) == 0) {
+            printf("%s is already merged into %s\n", name, targetLabel.UTF8String);
+            result = 0;
+        } else {
+            runIn(target, check, envp, NO);
+            fprintf(stderr, "forkd: can't merge %s into %s: the files above were also changed in %s. Nothing was changed.\n",
+                    name, targetLabel.UTF8String, targetLabel.UTF8String);
+            result = 1;
+        }
+    } else if (dryRun) {
+        printf("%s merges cleanly into %s (%d file%s)\n", name, targetLabel.UTF8String, files, files == 1 ? "" : "s");
+        result = 0;
+    } else if (runIn(target, apply, envp, NO) == 0) {
+        printf("merged %s into %s (%d file%s)\n", name, targetLabel.UTF8String, files, files == 1 ? "" : "s");
+        result = 0;
+    } else {
+        fprintf(stderr, "forkd: applying %s to %s failed\n", name, targetLabel.UTF8String);
+        result = 1;
+    }
+    free(envp);
+    unlink(patch.UTF8String);
+    return result;
 }
 
 static int cmdList(void) {
@@ -637,6 +752,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "checkpoint") == 0) return cmdCheckpoint(argc - 1, argv + 1);
         if (strcmp(command, "fork") == 0) return cmdFork(argc - 1, argv + 1);
         if (strcmp(command, "diff") == 0) return cmdDiff(argc - 1, argv + 1);
+        if (strcmp(command, "merge") == 0) return cmdMerge(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
         if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
