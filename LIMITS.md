@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: M4 step 4 (`merge`).
+Last updated: M4 step 5 (`rm`, `gc`).
 
 ## Fix first
 
@@ -11,8 +11,8 @@ These block real use or are already broken:
 1. **Guest build is broken on a fresh clone.** The pinned Alpine kernel package returns 404 (see Guest build).
 2. **The VM only has busybox.** No `git`, `node`, `python`, so real agent work can't run inside it yet (see Guest).
 3. **`diff` and `merge` ignore `.gitignore`.** `node_modules` and build output show up in diffs and get merged (see diff / merge).
-4. **Two `run`s on the same sandbox at once aren't prevented** (see Sandboxes).
-5. **Nothing is ever deleted.** No `rm` or `gc`; snapshots pile up (see Sandboxes).
+4. **Two `run`s on the same sandbox at once aren't prevented**, and neither is `rm` of a sandbox whose VM is running (see Sandboxes).
+5. ~~**Nothing is ever deleted.**~~ Fixed in M4 step 5: `forkd rm` and `forkd gc`.
 
 ---
 
@@ -77,10 +77,9 @@ These block real use or are already broken:
 
 ## Sandboxes: `init`, `create`, `fork`, `checkpoint` (M3–M4)
 
-- [ ] **Concurrent use isn't prevented.** Two `run`s or a `run` + `fork` on the same sandbox at once both touch the same workspace.
-  *Fix:* a lock file per sandbox (`flock`).
-- [ ] **No `rm` or `gc`.** Sandboxes and snapshots are never deleted. Every `create` and every `fork` adds a snapshot.
-  *Fix:* M4 step 5. Today: `rm -rf ~/.forkd/sandboxes/<name>`.
+- [ ] **Concurrent use isn't prevented.** Two `run`s, a `run` + `fork`, or a `run` + `rm` on the same sandbox at once all touch the same workspace. `rm` can delete a workspace out from under a running VM.
+  *Fix:* a lock file per sandbox (`flock`), held by `run`/`shell` and checked by `fork`/`merge`/`rm`.
+- [x] **No `rm` or `gc`.** Fixed in M4 step 5.
 - [ ] **Clone time scales with file count, not size.** ~0.17 s per 20,000 files; a real `node_modules` (100k–300k files) may take 1–2 s per clone, and `fork -n N` makes N+1 clones.
   *Fix:* pre-clone in the warm pool; share `node_modules` as a read-only base with an overlay in the guest.
 - [ ] **Repo and `~/.forkd` must be on the same APFS volume** (`clonefile` can't cross volumes). Repos on external drives fail with "Cross-device link".
@@ -94,6 +93,17 @@ These block real use or are already broken:
 - [ ] **Child names `<parent>-N` are ambiguous** with sandboxes the user named that way. `meta` is the source of truth, names are just labels.
 - [ ] **A registered base is a symlink.** Moving or renaming the repo breaks it.
   *Fix:* store the path in `meta` and give a clear error, or re-register.
+
+## `rm` / `gc` (M4)
+
+- [ ] **No undo.** `rm` deletes immediately with no confirmation and no trash.
+  *Fix:* move into `~/.forkd/trash/` and let `gc` empty it after a while.
+- [ ] **`rm --force` leaves orphans.** Children of a removed sandbox keep `parent=<removed>`, so their `merge` fails with "nowhere to merge into". There's no way to re-point them.
+  *Fix:* `forkd reparent <child> <new-parent>`, or have `--force` re-point children to the removed sandbox's own parent.
+- [ ] **Deleting a big sandbox is slow.** It unlinks every file one by one (a `node_modules` is 100k+ files).
+  *Fix:* rename into trash instantly, delete in the background.
+- [ ] **No report of disk space freed.** Clones share blocks, so a sandbox's "size" isn't what deleting it frees, and APFS has no cheap way to ask.
+- [ ] **Stale temp detection uses process IDs.** `gc` keeps a temp entry if a process with that ID is alive; if the ID got reused by an unrelated process, the stale entry survives until that process exits.
 
 ## `diff` / `merge` (M4)
 

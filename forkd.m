@@ -2,6 +2,7 @@
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 #include <ctype.h>
 #include <fcntl.h>
+#include <fts.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -55,6 +56,8 @@ static int usage(void) {
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd diff <sandbox>\n"
             "  forkd merge <sandbox> [--dry-run]\n"
+            "  forkd rm [--force] <sandbox-or-checkpoint>...\n"
+            "  forkd gc [--dry-run]\n"
             "  forkd list\n"
             "  forkd run <sandbox> -- <command> [args...]\n"
             "  forkd shell <sandbox> [-- <command> [args...]]\n");
@@ -203,7 +206,42 @@ static int cmdCreate(int argc, char *argv[]) {
     return 0;
 }
 
-static NSString *makeSnapshot(NSString *sandbox, NSString *name) {
+static NSArray<NSString *> *listNames(NSString *subdir) {
+    NSString *root = [forkdHome() stringByAppendingPathComponent:subdir];
+    return [[NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil]
+        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+}
+
+static NSArray<NSString *> *sandboxesWhere(NSString *key, NSString *value) {
+    NSMutableArray *matches = [NSMutableArray array];
+    for (NSString *name in listNames(@"sandboxes")) {
+        if ([readMeta(sandboxDir(name), key) isEqualToString:value]) [matches addObject:name];
+    }
+    return matches;
+}
+
+static void makeFoldersWritable(NSString *root) {
+    char *paths[] = { (char *)root.UTF8String, NULL };
+    FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+    if (!fts) return;
+    FTSENT *entry;
+    while ((entry = fts_read(fts))) {
+        if (entry->fts_info == FTS_D) chmod(entry->fts_path, (entry->fts_statp->st_mode & 07777) | S_IRWXU);
+    }
+    fts_close(fts);
+}
+
+static int removeTree(NSString *path) {
+    makeFoldersWritable(path);
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager removeItemAtPath:path error:&error]) {
+        fprintf(stderr, "forkd: removing %s: %s\n", path.UTF8String, error.localizedDescription.UTF8String);
+        return -1;
+    }
+    return 0;
+}
+
+static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!name) {
         for (int k = 1;; k++) {
@@ -218,7 +256,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name) {
     }
     NSString *workspace = [sandboxDir(sandbox) stringByAppendingPathComponent:@"workspace"];
     if (cloneInto(workspace, dir) != 0) return nil;
-    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n", sandbox]);
+    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n%@", sandbox, keep ? @"checkpoint=1\n" : @""]);
     return name;
 }
 
@@ -239,7 +277,7 @@ static int cmdCheckpoint(int argc, char *argv[]) {
     }
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    NSString *snapshot = makeSnapshot(@(sandbox), name ? @(name) : nil);
+    NSString *snapshot = makeSnapshot(@(sandbox), name ? @(name) : nil, YES);
     if (!snapshot) return 1;
     printf("%s\n", snapshot.UTF8String);
     fprintf(stderr, "checkpointed %s as %s (took %.0f ms)\n", sandbox, snapshot.UTF8String, msSince(start));
@@ -270,7 +308,7 @@ static int cmdFork(int argc, char *argv[]) {
 
     NSString *snapshot;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
-        snapshot = makeSnapshot(@(source), nil);
+        snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
     } else if (isDirectory(snapshotDir(@(source)).UTF8String)) {
         snapshot = @(source);
@@ -483,11 +521,81 @@ static int cmdMerge(int argc, char *argv[]) {
     return result;
 }
 
+static int cmdRm(int argc, char *argv[]) {
+    BOOL force = NO;
+    int named = 0, failed = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--force") == 0) force = YES;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--force") == 0) continue;
+        named++;
+        const char *name = argv[i];
+        if (!validName(name)) {
+            fprintf(stderr, "forkd: invalid name '%s'\n", name);
+            failed++;
+            continue;
+        }
+        NSString *sandbox = sandboxDir(@(name));
+        NSString *snapshot = snapshotDir(@(name));
+        BOOL isSandbox = isDirectory(sandbox.UTF8String);
+        if (!isSandbox && !isDirectory(snapshot.UTF8String)) {
+            fprintf(stderr, "forkd: no sandbox or checkpoint named '%s'\n", name);
+            failed++;
+            continue;
+        }
+        NSArray *dependents = sandboxesWhere(isSandbox ? @"parent" : @"snapshot", @(name));
+        if (dependents.count > 0 && !force) {
+            fprintf(stderr, "forkd: not removing '%s': %s depend%s on it (remove %s first, or use --force)\n", name,
+                    [dependents componentsJoinedByString:@", "].UTF8String, dependents.count == 1 ? "s" : "",
+                    dependents.count == 1 ? "it" : "them");
+            failed++;
+            continue;
+        }
+        if (removeTree(isSandbox ? sandbox : snapshot) != 0) {
+            failed++;
+            continue;
+        }
+        printf("removed %s %s\n", isSandbox ? "sandbox" : "checkpoint", name);
+    }
+    if (named == 0) return usage();
+    return failed ? 1 : 0;
+}
+
+static int cmdGc(int argc, char *argv[]) {
+    BOOL dryRun = argc == 2 && strcmp(argv[1], "--dry-run") == 0;
+    if (argc > 2 || (argc == 2 && !dryRun)) return usage();
+
+    NSMutableSet *inUse = [NSMutableSet set];
+    for (NSString *name in listNames(@"sandboxes")) {
+        NSString *snapshot = readMeta(sandboxDir(name), @"snapshot");
+        if (snapshot) [inUse addObject:snapshot];
+    }
+
+    int removed = 0;
+    for (NSString *name in listNames(@"snapshots")) {
+        if ([inUse containsObject:name] || [readMeta(snapshotDir(name), @"checkpoint") isEqualToString:@"1"]) continue;
+        if (!dryRun && removeTree(snapshotDir(name)) != 0) continue;
+        printf("%s snapshot %s\n", dryRun ? "would remove" : "removed", name.UTF8String);
+        removed++;
+    }
+
+    NSString *tmp = [forkdHome() stringByAppendingPathComponent:@"tmp"];
+    for (NSString *entry in listNames(@"tmp")) {
+        NSRange dash = [entry rangeOfString:@"-"];
+        pid_t pid = dash.location == NSNotFound ? 0 : [entry substringFromIndex:dash.location + 1].intValue;
+        if (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)) continue;
+        if (!dryRun && removeTree([tmp stringByAppendingPathComponent:entry]) != 0) continue;
+        printf("%s temp file %s\n", dryRun ? "would remove" : "removed", entry.UTF8String);
+        removed++;
+    }
+
+    if (removed == 0) printf("nothing to clean up\n");
+    return 0;
+}
+
 static int cmdList(void) {
-    NSString *root = [forkdHome() stringByAppendingPathComponent:@"sandboxes"];
-    NSArray *names = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil]
-        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
-    for (NSString *name in names) {
+    for (NSString *name in listNames(@"sandboxes")) {
         NSString *dir = sandboxDir(name);
         NSString *parent = readMeta(dir, @"parent");
         NSString *base = readMeta(dir, @"base");
@@ -500,12 +608,12 @@ static int cmdList(void) {
         }
     }
 
-    NSString *snapRoot = [forkdHome() stringByAppendingPathComponent:@"snapshots"];
-    NSArray *snapshots = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:snapRoot error:nil]
-        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
-    if (snapshots.count > 0) printf("\ncheckpoints:\n");
+    NSArray *snapshots = listNames(@"snapshots");
+    if (snapshots.count > 0) printf("\nsnapshots:\n");
     for (NSString *name in snapshots) {
-        printf("%-20s from %s\n", name.UTF8String, readMeta(snapshotDir(name), @"source").UTF8String);
+        BOOL kept = [readMeta(snapshotDir(name), @"checkpoint") isEqualToString:@"1"];
+        printf("%-20s from %s%s\n", name.UTF8String, readMeta(snapshotDir(name), @"source").UTF8String,
+               kept ? " (checkpoint, kept by gc)" : "");
     }
     return 0;
 }
@@ -753,6 +861,8 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "fork") == 0) return cmdFork(argc - 1, argv + 1);
         if (strcmp(command, "diff") == 0) return cmdDiff(argc - 1, argv + 1);
         if (strcmp(command, "merge") == 0) return cmdMerge(argc - 1, argv + 1);
+        if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);
+        if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
         if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
