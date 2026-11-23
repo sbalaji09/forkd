@@ -373,47 +373,90 @@ static int runIn(NSString *dir, char *argv[], char *envp[], BOOL quiet) {
     return rc == 0 ? waitFor(pid) : -1;
 }
 
+static char **envWith(NSDictionary<NSString *, NSString *> *extra) {
+    int count = 0;
+    while (environ[count]) count++;
+    char **envp = calloc(count + extra.count + 1, sizeof(char *));
+    int i = 0;
+    for (NSString *key in extra) {
+        envp[i++] = strdup([NSString stringWithFormat:@"%@=%@", key, extra[key]].UTF8String);
+    }
+    memcpy(envp + i, environ, count * sizeof(char *));
+    return envp;
+}
+
+static void freeEnv(char **envp, NSUInteger extraCount) {
+    for (NSUInteger i = 0; i < extraCount; i++) free(envp[i]);
+    free(envp);
+}
+
+static NSString *runCapture(NSString *dir, char *argv[], char *envp[]) {
+    int out[2];
+    if (pipe(out) != 0) return nil;
+    int devnull = open("/dev/null", O_WRONLY);
+    pid_t pid;
+    int rc = spawnIn(dir, argv, envp, out[1], devnull, &pid);
+    close(out[1]);
+    close(devnull);
+    NSFileHandle *reader = [[NSFileHandle alloc] initWithFileDescriptor:out[0] closeOnDealloc:YES];
+    if (rc != 0) return nil;
+    NSData *data = [reader readDataToEndOfFile];
+    if (waitFor(pid) != 0) return nil;
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) {
+    NSDictionary *vars = @{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index };
+    char **envp = envWith(vars);
+    char *add[] = { "git", "add", "-A", NULL };
+    char *writeTree[] = { "git", "write-tree", NULL };
+    NSString *tree = runIn(workTree, add, envp, YES) == 0 ? runCapture(workTree, writeTree, envp) : nil;
+    freeEnv(envp, vars.count);
+    if (!tree) fprintf(stderr, "forkd: git couldn't read %s\n", workTree.UTF8String);
+    return tree;
+}
+
 static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL binary, BOOL color) {
     NSString *tmp = [forkdHome() stringByAppendingPathComponent:
                         [NSString stringWithFormat:@"tmp/diff-%d", getpid()]];
     [NSFileManager.defaultManager createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *a = [tmp stringByAppendingPathComponent:@"a"];
-    NSString *b = [tmp stringByAppendingPathComponent:@"b"];
-    symlink(original.UTF8String, a.UTF8String);
-    symlink(workspace.UTF8String, b.UTF8String);
+    NSString *gitDir = [tmp stringByAppendingPathComponent:@"repo.git"];
+    char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
 
-    char *gitArgv[] = { "git", "-c", "core.quotepath=off", "diff", "--no-index", "--no-prefix",
-                        color ? "--color=always" : "--color=never",
-                        binary ? "--binary" : "--no-binary", "a/", "b/", NULL };
-    int out[2];
-    if (pipe(out) != 0) {
-        perror("forkd: pipe");
-        return -1;
-    }
-    pid_t pid;
-    int spawned = spawnIn(tmp, gitArgv, NULL, out[1], -1, &pid) == 0;
-    close(out[1]);
-
-    FILE *gitOut = fdopen(out[0], "r");
-    char *line = NULL;
-    size_t cap = 0;
-    BOOL skipping = NO;
-    int files = 0;
-    while (getline(&line, &cap, gitOut) > 0) {
-        if (strstr(line, "diff --git ")) {
-            skipping = strstr(line, "/.git/") != NULL;
-            if (!skipping) files++;
+    int files = -1;
+    NSString *treeA = nil, *treeB = nil;
+    if (runIn(tmp, init, NULL, YES) == 0 &&
+        (treeA = gitTree(gitDir, original, [tmp stringByAppendingPathComponent:@"a.index"])) &&
+        (treeB = gitTree(gitDir, workspace, [tmp stringByAppendingPathComponent:@"b.index"]))) {
+        char *diffArgs[9] = { "git", "-c", "core.quotepath=off", "diff", color ? "--color=always" : "--color=never" };
+        int n = 5;
+        if (binary) diffArgs[n++] = "--binary";
+        diffArgs[n++] = (char *)treeA.UTF8String;
+        diffArgs[n++] = (char *)treeB.UTF8String;
+        diffArgs[n] = NULL;
+        NSDictionary *vars = @{ @"GIT_DIR" : gitDir };
+        char **envp = envWith(vars);
+        int out[2];
+        pid_t pid;
+        if (pipe(out) == 0 && spawnIn(tmp, diffArgs, envp, out[1], -1, &pid) == 0) {
+            close(out[1]);
+            FILE *gitOut = fdopen(out[0], "r");
+            char *line = NULL;
+            size_t cap = 0;
+            int count = 0;
+            while (getline(&line, &cap, gitOut) > 0) {
+                if (strstr(line, "diff --git ")) count++;
+                fputs(line, dest);
+            }
+            free(line);
+            fclose(gitOut);
+            if (waitFor(pid) == 0) files = count;
         }
-        if (!skipping) fputs(line, dest);
+        freeEnv(envp, vars.count);
     }
-    free(line);
-    fclose(gitOut);
-
-    int status = spawned ? waitFor(pid) : 2;
-    unlink(a.UTF8String);
-    unlink(b.UTF8String);
-    rmdir(tmp.UTF8String);
-    return status > 1 ? -1 : files;
+    removeTree(tmp);
+    return files;
 }
 
 static int cmdDiff(int argc, char *argv[]) {
@@ -483,12 +526,8 @@ static int cmdMerge(int argc, char *argv[]) {
         return files == 0 ? 0 : 2;
     }
 
-    NSString *ceiling = [@"GIT_CEILING_DIRECTORIES=" stringByAppendingString:target.stringByDeletingLastPathComponent];
-    int envCount = 0;
-    while (environ[envCount]) envCount++;
-    char **envp = calloc(envCount + 2, sizeof(char *));
-    envp[0] = (char *)ceiling.UTF8String;
-    memcpy(envp + 1, environ, envCount * sizeof(char *));
+    NSDictionary *vars = @{ @"GIT_CEILING_DIRECTORIES" : target.stringByDeletingLastPathComponent };
+    char **envp = envWith(vars);
 
     char *patchPath = (char *)patch.UTF8String;
     char *check[] = { "git", "apply", "--check", "--whitespace=nowarn", patchPath, NULL };
@@ -516,7 +555,7 @@ static int cmdMerge(int argc, char *argv[]) {
         fprintf(stderr, "forkd: applying %s to %s failed\n", name, targetLabel.UTF8String);
         result = 1;
     }
-    free(envp);
+    freeEnv(envp, vars.count);
     unlink(patch.UTF8String);
     return result;
 }

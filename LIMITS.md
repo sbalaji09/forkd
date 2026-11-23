@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: real tools in the VM (Fix first #2).
+Last updated: `.gitignore` support in diff/merge (Fix first #3).
 
 ## Fix first
 
@@ -10,7 +10,7 @@ These block real use or are already broken:
 
 1. ~~**Guest build is broken on a fresh clone.**~~ Fixed: `build-guest.sh` looks up the current kernel version in Alpine's package index.
 2. ~~**The VM only has busybox.**~~ Fixed: a read-only root disk with Node, npm, git, Python, bash.
-3. **`diff` and `merge` ignore `.gitignore`.** `node_modules` and build output show up in diffs and get merged (see diff / merge).
+3. ~~**`diff` and `merge` ignore `.gitignore`.**~~ Fixed: both sides are snapshotted with `git add -A`, which applies ignore rules.
 4. **Two `run`s on the same sandbox at once aren't prevented**, and neither is `rm` of a sandbox whose VM is running (see Sandboxes).
 5. ~~**Nothing is ever deleted.**~~ Fixed in M4 step 5: `forkd rm` and `forkd gc`.
 
@@ -122,10 +122,16 @@ These block real use or are already broken:
 
 ## `diff` / `merge` (M4)
 
-- [ ] **`.gitignore` is ignored.** Everything in the workspace is compared, so `node_modules`, `dist/`, caches show up in `diff` and get applied by `merge`. Only `.git/` folders are skipped.
-  *Fix:* for git repos, use `git ls-files --others --exclude-standard` / `git diff` against a temp index to respect ignore rules; otherwise an exclude list.
-- [ ] **Slow on huge trees.** git reads every file on both sides. Clones share blocks but there's no cheap way to ask APFS which files changed.
-  *Fix:* compare size + mtime first and only diff files that differ; or record changed paths from the guest.
+- [x] **`.gitignore` is ignored.** Fixed: each side is snapshotted into a throwaway git repo with `git add -A` + `git write-tree`, then `git diff` compares the two trees. Ignore rules apply at every folder level, in git and non-git projects; ignored files are never read (20,000 ignored files cost nothing: diff took 0.05 s).
+- [ ] **Every non-ignored file is re-hashed on every diff/merge,** on both sides, into a temp repo that's thrown away. Fine for normal source trees; slow for a large repo with lots of tracked files.
+  *Fix:* a persistent object store in `~/.forkd`, the snapshot's tree ID cached in its `meta` (snapshots never change), and a per-sandbox index so git's stat cache skips unchanged files.
+- [ ] **Your global git ignores apply too** (`core.excludesFile`, e.g. `~/.config/git/ignore`). If you globally ignore `.env` or similar, an agent's change to it won't show in `diff` or be merged.
+  *Fix:* run git with `core.excludesFile` set to nothing, or make it an option.
+- [ ] **The repo's own `.git/info/exclude` is not used,** because git runs against a temporary repository, not yours. Only `.gitignore` files in the tree count.
+- [ ] **Ignored files can't be merged on purpose.** If the agent creates something that's ignored but wanted (e.g. a local config file), `merge` won't carry it.
+  *Fix:* `--include-ignored` flag, or `--include <path>`.
+- [ ] **Nested git repositories** (a subfolder with its own `.git`) become "Subproject commit" entries instead of their files, which `merge` can't apply meaningfully.
+  *Fix:* detect and either recurse into them or skip with a warning.
 - [ ] **Not a true three-way merge.** `merge` applies a patch, so edits on both sides that are close together (within 3 lines) conflict even when a real three-way merge could combine them. It never silently produces a wrong result; it refuses.
   *Fix:* per-file `git merge-file` with the snapshot as base, writing conflict markers or reporting them.
 - [ ] **No conflict resolution.** A conflict refuses the whole merge and lists files. There's no "merge what you can" or conflict markers.
