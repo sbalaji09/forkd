@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/clonefile.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <termios.h>
 #include <time.h>
@@ -241,6 +242,38 @@ static int removeTree(NSString *path) {
     return 0;
 }
 
+static void lockStore(void) {
+    [NSFileManager.defaultManager createDirectoryAtPath:forkdHome() withIntermediateDirectories:YES attributes:nil error:nil];
+    int fd = open([forkdHome() stringByAppendingPathComponent:@"lock"].UTF8String, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        fprintf(stderr, "forkd: waiting for another forkd command to finish...\n");
+        flock(fd, LOCK_EX);
+    }
+}
+
+static int lockSandbox(NSString *name, const char *command) {
+    NSString *path = [sandboxDir(name) stringByAppendingPathComponent:@"lock"];
+    int fd = open(path.UTF8String, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        fprintf(stderr, "forkd: %s: %s\n", path.UTF8String, strerror(errno));
+        return -1;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        char holder[64] = "";
+        ssize_t n = pread(fd, holder, sizeof holder - 1, 0);
+        holder[n > 0 ? n : 0] = '\0';
+        fprintf(stderr, "forkd: sandbox '%s' is busy (%s)\n", name.UTF8String, holder[0] ? holder : "another forkd command");
+        close(fd);
+        return -1;
+    }
+    char holder[64];
+    int len = snprintf(holder, sizeof holder, "forkd %s, pid %d", command, getpid());
+    ftruncate(fd, 0);
+    pwrite(fd, holder, len, 0);
+    return fd;
+}
+
 static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!name) {
@@ -275,6 +308,7 @@ static int cmdCheckpoint(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' is already a sandbox name; pick another checkpoint name\n", name);
         return 1;
     }
+    if (lockSandbox(@(sandbox), "checkpoint") < 0) return 1;
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     NSString *snapshot = makeSnapshot(@(sandbox), name ? @(name) : nil, YES);
@@ -308,6 +342,7 @@ static int cmdFork(int argc, char *argv[]) {
 
     NSString *snapshot;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
+        if (lockSandbox(@(source), "fork") < 0) return 1;
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
     } else if (isDirectory(snapshotDir(@(source)).UTF8String)) {
@@ -509,6 +544,7 @@ static int cmdMerge(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' has nowhere to merge into ('%s' no longer exists)\n", name, targetLabel.UTF8String);
         return 2;
     }
+    if (lockSandbox(@(name), "merge") < 0 || (parent && lockSandbox(parent, "merge") < 0)) return 1;
 
     NSString *tmpDir = [forkdHome() stringByAppendingPathComponent:@"tmp"];
     [NSFileManager.defaultManager createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -588,6 +624,10 @@ static int cmdRm(int argc, char *argv[]) {
             fprintf(stderr, "forkd: not removing '%s': %s depend%s on it (remove %s first, or use --force)\n", name,
                     [dependents componentsJoinedByString:@", "].UTF8String, dependents.count == 1 ? "s" : "",
                     dependents.count == 1 ? "it" : "them");
+            failed++;
+            continue;
+        }
+        if (isSandbox && lockSandbox(@(name), "rm") < 0) {
             failed++;
             continue;
         }
@@ -895,6 +935,7 @@ static int startSandbox(int argc, char *argv[], BOOL shell) {
         fprintf(stderr, "forkd: no sandbox named '%s' (create it with: forkd create <base> --name %s)\n", argv[1], argv[1]);
         return 2;
     }
+    if (lockSandbox(@(argv[1]), shell ? "shell" : "run") < 0) return 1;
     consoleLogPath = [dir stringByAppendingPathComponent:@"console.log"];
     signal(SIGPIPE, SIG_IGN);
     return runInVM(workspace);
@@ -906,6 +947,10 @@ int main(int argc, char *argv[]) {
     @autoreleasepool {
         if (argc < 2) return usage();
         const char *command = argv[1];
+        const char *changesStore[] = { "create", "fork", "checkpoint", "rm", "gc" };
+        for (size_t i = 0; i < sizeof changesStore / sizeof changesStore[0]; i++) {
+            if (strcmp(command, changesStore[i]) == 0) lockStore();
+        }
         if (strcmp(command, "init") == 0) return cmdInit(argc - 1, argv + 1);
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
         if (strcmp(command, "checkpoint") == 0) return cmdCheckpoint(argc - 1, argv + 1);

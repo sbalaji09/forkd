@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: `.gitignore` support in diff/merge (Fix first #3).
+Last updated: sandbox locking (Fix first #4). All of "Fix first" is done.
 
 ## Fix first
 
@@ -11,7 +11,7 @@ These block real use or are already broken:
 1. ~~**Guest build is broken on a fresh clone.**~~ Fixed: `build-guest.sh` looks up the current kernel version in Alpine's package index.
 2. ~~**The VM only has busybox.**~~ Fixed: a read-only root disk with Node, npm, git, Python, bash.
 3. ~~**`diff` and `merge` ignore `.gitignore`.**~~ Fixed: both sides are snapshotted with `git add -A`, which applies ignore rules.
-4. **Two `run`s on the same sandbox at once aren't prevented**, and neither is `rm` of a sandbox whose VM is running (see Sandboxes).
+4. ~~**Two `run`s on the same sandbox at once aren't prevented.**~~ Fixed: per-sandbox and store-wide `flock` locks.
 5. ~~**Nothing is ever deleted.**~~ Fixed in M4 step 5: `forkd rm` and `forkd gc`.
 
 ---
@@ -92,15 +92,19 @@ These block real use or are already broken:
 
 ## Sandboxes: `init`, `create`, `fork`, `checkpoint` (M3–M4)
 
-- [ ] **Concurrent use isn't prevented.** Two `run`s, a `run` + `fork`, or a `run` + `rm` on the same sandbox at once all touch the same workspace. `rm` can delete a workspace out from under a running VM.
-  *Fix:* a lock file per sandbox (`flock`), held by `run`/`shell` and checked by `fork`/`merge`/`rm`.
+- [x] **Concurrent use isn't prevented.** Fixed: `sandboxes/<name>/lock` is held by `run`/`shell` for the VM's lifetime and by `fork`/`checkpoint`/`merge`/`rm` while they work; a busy sandbox fails fast with who holds it. `~/.forkd/lock` makes `create`/`fork`/`checkpoint`/`rm`/`gc` run one at a time (closes name races and gc deleting a just-made snapshot). The OS releases locks when a process exits, even on `kill -9`.
+- [ ] **Only one command per sandbox at a time.** A second `run` or `shell` on a busy sandbox is refused rather than sharing the running VM.
+  *Fix:* the daemon keeps one VM per sandbox and runs several commands in it (needs `init` to handle multiple connections).
+- [ ] **Store-wide operations run one at a time.** `rm` of a huge sandbox holds `~/.forkd/lock` while deleting, so a `create` or `fork` waits for it.
+  *Fix:* trash-then-delete-in-background for `rm` (see rm / gc).
+- [ ] **Locks only bind forkd.** They're advisory: editing `~/.forkd` by hand or with other tools ignores them. `flock` is also unreliable on network filesystems, so `~/.forkd` should stay on a local disk.
 - [x] **No `rm` or `gc`.** Fixed in M4 step 5.
 - [ ] **Clone time scales with file count, not size.** ~0.17 s per 20,000 files; a real `node_modules` (100k–300k files) may take 1–2 s per clone, and `fork -n N` makes N+1 clones.
   *Fix:* pre-clone in the warm pool; share `node_modules` as a read-only base with an overlay in the guest.
 - [ ] **Repo and `~/.forkd` must be on the same APFS volume** (`clonefile` can't cross volumes). Repos on external drives fail with "Cross-device link".
   *Fix:* fall back to a real copy, or keep a `.forkd` store per volume.
-- [ ] **Forking while a VM is writing** can snapshot a half-written file.
-  *Fix:* pause the sandbox's VM during the snapshot (needs the daemon to know which VMs are running).
+- [ ] **Can't fork or checkpoint a sandbox while its VM is running.** It's refused (sandbox busy) to avoid snapshotting half-written files, which blocks "fork the agent mid-task".
+  *Fix:* the daemon pauses the VM, snapshots, and resumes it.
 - [ ] **Snapshots aren't read-only.** Nothing stops something from editing a snapshot, which would corrupt every later `diff`/`merge` of its children.
   *Fix:* `chflags uchg` or remove write permission after cloning (children clone from it, so test that clones stay writable).
 - [ ] **Name collisions:** `create --name X` doesn't check whether a checkpoint `X` exists; if both exist, `fork X` picks the sandbox.
@@ -140,8 +144,8 @@ These block real use or are already broken:
   *Fix:* optional `--commit`; save the applied patch so `merge --undo` can reverse it.
 - [ ] **"Already merged" is detected by trying the patch in reverse.** If the parent changed the same files after the merge, a second merge reports a conflict instead.
   *Fix:* record merges in `meta`.
-- [ ] **Merging into a parent sandbox with a running VM** isn't prevented.
-  *Fix:* same lock as concurrent use.
+- [x] **Merging into a parent sandbox with a running VM** isn't prevented. Fixed: `merge` takes both sandboxes' locks.
+- [ ] **`diff` doesn't lock,** on purpose, so you can watch an agent's progress. While the VM is writing, it may show a half-written file.
 - [ ] **Needs git** (comes with Xcode command line tools, which forkd already needs).
 - [ ] **Display mode hides binary contents** ("Binary files differ"). `merge` includes them.
 
