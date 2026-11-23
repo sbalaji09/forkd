@@ -2,13 +2,13 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: M4 step 5 (`rm`, `gc`).
+Last updated: fixed guest build (Fix first #1).
 
 ## Fix first
 
 These block real use or are already broken:
 
-1. **Guest build is broken on a fresh clone.** The pinned Alpine kernel package returns 404 (see Guest build).
+1. ~~**Guest build is broken on a fresh clone.**~~ Fixed: `build-guest.sh` looks up the current kernel version in Alpine's package index.
 2. **The VM only has busybox.** No `git`, `node`, `python`, so real agent work can't run inside it yet (see Guest).
 3. **`diff` and `merge` ignore `.gitignore`.** `node_modules` and build output show up in diffs and get merged (see diff / merge).
 4. **Two `run`s on the same sandbox at once aren't prevented**, and neither is `rm` of a sandbox whose VM is running (see Sandboxes).
@@ -18,8 +18,13 @@ These block real use or are already broken:
 
 ## Guest build (`build-guest.sh`, M2)
 
-- [ ] **Pinned Alpine package disappears.** `linux-virt-6.18.63-r0.apk` now returns 404 because Alpine replaced it with `6.18.64-r0` and only keeps the latest. Builds only work where the `.apk` is already cached in `guest/`.
-  *Fix:* read the current version from the repo's `APKINDEX`, or host a copy of the kernel package ourselves, or build our own kernel (below).
+- [x] **Pinned Alpine package disappears.** Fixed: the version is read from Alpine's `APKINDEX` on every build. Offline builds fall back to the cached package; `KERNEL_VERSION=<ver>` pins one.
+- [ ] **Builds aren't reproducible.** The kernel, busybox and the `alpine:3.24` Docker image all follow whatever Alpine currently publishes, so two builds a month apart can differ. `KERNEL_VERSION` only pins a version while Alpine still hosts it (old ones are deleted).
+  *Fix:* host the exact packages we tested (e.g. as GitHub release assets), or build our own kernel and root image (below).
+- [ ] **Downloads aren't verified.** The kernel package is trusted because it came over HTTPS from Alpine's CDN; its signature and checksum aren't checked. A compromised mirror could ship a different kernel.
+  *Fix:* verify the package against the checksum in `APKINDEX` and Alpine's signing key, or pin SHA-256 hashes of hosted packages.
+- [ ] **Alpine `v3.24` is hard-coded.** When it reaches end of life it stops getting kernel updates.
+  *Fix:* move with Alpine releases, or our own kernel.
 - [ ] **Needs Docker Desktop running** to compile `init` and fetch busybox.
   *Fix:* cross-compile with `zig cc` or a musl cross toolchain; download the busybox package directly like the kernel.
 - [ ] **Generic Alpine kernel, not the minimal one the README describes.** It's 35 MB uncompressed and needs 5 modules loaded at every boot (vsock ×3, fuse, virtiofs).
