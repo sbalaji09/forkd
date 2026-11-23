@@ -783,6 +783,18 @@ static int runInVM(NSString *workspace) {
 
     config.socketDevices = @[ [[VZVirtioSocketDeviceConfiguration alloc] init] ];
 
+    NSURL *rootURL = [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"rootfs.img"]];
+    if ([NSFileManager.defaultManager fileExistsAtPath:rootURL.path]) {
+        NSError *diskError = nil;
+        VZDiskImageStorageDeviceAttachment *disk =
+            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:YES error:&diskError];
+        if (!disk) {
+            fprintf(stderr, "forkd: %s: %s\n", rootURL.path.UTF8String, diskError.localizedDescription.UTF8String);
+            return 255;
+        }
+        config.storageDevices = @[ [[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk] ];
+    }
+
     NSURL *workspaceURL = [NSURL fileURLWithPath:workspace];
     VZSharedDirectory *sharedDir = [[VZSharedDirectory alloc] initWithURL:workspaceURL readOnly:NO];
     VZVirtioFileSystemDeviceConfiguration *fs =

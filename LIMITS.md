@@ -2,14 +2,14 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: fixed guest build (Fix first #1).
+Last updated: real tools in the VM (Fix first #2).
 
 ## Fix first
 
 These block real use or are already broken:
 
 1. ~~**Guest build is broken on a fresh clone.**~~ Fixed: `build-guest.sh` looks up the current kernel version in Alpine's package index.
-2. **The VM only has busybox.** No `git`, `node`, `python`, so real agent work can't run inside it yet (see Guest).
+2. ~~**The VM only has busybox.**~~ Fixed: a read-only root disk with Node, npm, git, Python, bash.
 3. **`diff` and `merge` ignore `.gitignore`.** `node_modules` and build output show up in diffs and get merged (see diff / merge).
 4. **Two `run`s on the same sandbox at once aren't prevented**, and neither is `rm` of a sandbox whose VM is running (see Sandboxes).
 5. ~~**Nothing is ever deleted.**~~ Fixed in M4 step 5: `forkd rm` and `forkd gc`.
@@ -27,15 +27,25 @@ These block real use or are already broken:
   *Fix:* move with Alpine releases, or our own kernel.
 - [ ] **Needs Docker Desktop running** to compile `init` and fetch busybox.
   *Fix:* cross-compile with `zig cc` or a musl cross toolchain; download the busybox package directly like the kernel.
-- [ ] **Generic Alpine kernel, not the minimal one the README describes.** It's 35 MB uncompressed and needs 5 modules loaded at every boot (vsock ×3, fuse, virtiofs).
+- [ ] **Generic Alpine kernel, not the minimal one the README describes.** It's 35 MB uncompressed and needs 11 modules loaded at every boot (vsock ×3, fuse, virtiofs, virtio_blk, ext4 + jbd2, mbcache, crc16, overlay).
   *Fix:* custom kernel config with exactly the needed virtio drivers built in, no modules. Should also cut boot time.
-- [ ] **Guest files must sit next to the `forkd` binary** (`guest/Image`, `guest/initrd`). Moving or installing the binary elsewhere breaks it.
+- [ ] **Guest files must sit next to the `forkd` binary** (`guest/Image`, `guest/initrd`, `guest/rootfs.img`). Moving or installing the binary elsewhere breaks it.
   *Fix:* an install location (e.g. `~/.forkd/guest`) or embed paths at build time.
+- [ ] **The root image is rebuilt only when the package list changes.** Alpine security updates to Node, git etc. aren't picked up until you delete `guest/rootfs.img`. A rebuild takes ~50 s and downloads ~100 MB of packages.
+  *Fix:* rebuild when Alpine's index shows newer versions; cache downloaded packages.
+- [ ] **Module dependency resolution is a shell/awk loop** reading `modules.dep`. Fine for 11 modules; fragile if the list grows.
+  *Fix:* goes away with a custom kernel that has these built in.
 
 ## Guest (`init/init.c`, M2–M3)
 
-- [ ] **Only busybox inside the VM.** No `git`, `node`, `npm`, `python`, compilers.
-  *Fix:* a real root filesystem image (e.g. Alpine minirootfs + packages) mounted read-only, with per-sandbox writable layer.
+- [x] **Only busybox inside the VM.** Fixed: `guest/rootfs.img` (Alpine + Node, npm, git, Python, bash, coreutils, make) is attached read-only to every VM; `init` layers an in-memory overlay on top and switches into it.
+- [ ] **No compiler.** `build-base` (gcc) isn't in the root image, so npm packages with native code and Python C extensions can't build.
+  *Fix:* add `build-base` (~200 MB more), or per-project images.
+- [ ] **Fixed tool set, and installs don't persist.** Every VM gets the same packages. Anything installed outside `/workspace` (`npm install -g`, `pip install --user`, `apk add`) goes into the in-memory overlay and is gone when the VM stops. With no network yet, nothing can be installed from the internet anyway.
+  *Fix:* per-sandbox writable disk layer (a clone of a small image), plus network in M5.
+- [ ] **Writes outside `/workspace` use VM memory.** The overlay's writable layer is a RAM filesystem inside the 512 MB VM, so big writes to `/tmp` or global installs can exhaust memory.
+  *Fix:* back the writable layer with a per-sandbox disk image instead of RAM.
+- [ ] **git's ownership check is turned off** (`safe.directory = *` in the image), because the workspace appears owned by root inside the VM. Fine inside a sandbox, but worth knowing.
 - [ ] **Commands run as root** with a minimal environment (`PATH=/bin`, `HOME=/`). No way to pass environment variables from the host.
   *Fix:* add env to `MSG_EXEC`; run as an unprivileged user.
 - [ ] **`run` has no stdin.** The command's stdin is `/dev/null`, so `forkd run a1 -- cat < file` reads nothing.
@@ -133,5 +143,7 @@ These block real use or are already broken:
 
 - [ ] **No Docker baseline yet (M1 skipped).** The README's headline comparison hasn't been measured.
 - [ ] **Thin methodology:** 3–5 runs, no p50/p95, no cold page cache, synthetic files instead of a real repo.
-- [ ] **Untested:** virtio-fs file speed inside the VM (`npm install`, test runs), 8 VMs at once, memory use.
-- [ ] **File ownership and permissions through virtio-fs are untested** (files created as root in the guest, seen as your user on the Mac).
+- [ ] **virtio-fs is slow for many small files.** Writing 5,000 small files into `/workspace` took 1.0 s vs 59 ms in VM memory (17×); reading them 489 ms vs 37 ms (13×). `npm install` into the workspace (tens of thousands of files) will feel this. `git status` on a small repo was fast (12 ms).
+  *Fix:* keep `node_modules` and build output on a per-sandbox block device inside the VM instead of virtio-fs; or a shared read-only `node_modules` base with an overlay.
+- [ ] **Untested:** 8 VMs at once, memory use, `npm install` of a real project (needs network, M5).
+- [x] **File ownership through virtio-fs:** checked. Files appear as root (uid 0) inside the VM and as your user on the Mac, including files the VM creates.

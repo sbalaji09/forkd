@@ -1,14 +1,16 @@
 #!/bin/sh
 # this script first downloads apline's current linux-virt package (version looked up in alpine's package index)
 # it then unwraps the kernel, but reads the offset and length from the header with od instead of hard-coding the values
-# pulls out three vsock modules and decompresses them
+# pulls out the kernel modules the guest needs, plus their dependencies, and writes the order to load them in
 # then compiles init.c for Linux using Docker
+# finally builds rootfs.img: a read-only disk with alpine + node, npm, git, python (only when the package list changes)
 
 set -eu
 cd "$(dirname "$0")"
 
 REPO=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64
 WORK=guest/work
+ROOTFS_PACKAGES="alpine-baselayout busybox busybox-binsh bash coreutils git nodejs npm python3 py3-pip make ca-certificates"
 mkdir -p guest
 
 VERSION=${KERNEL_VERSION:-$(curl -fsSL "$REPO/APKINDEX.tar.gz" | tar -xzOf - APKINDEX 2>/dev/null \
@@ -46,9 +48,16 @@ OFFSET=$(od -An -tu4 -j8 -N4 "$ZBOOT" | tr -d ' ')
 LENGTH=$(od -An -tu4 -j12 -N4 "$ZBOOT" | tr -d ' ')
 tail -c +$((OFFSET + 1)) "$ZBOOT" | head -c "$LENGTH" | gunzip > guest/Image
 
-for m in net/vmw_vsock/vsock net/vmw_vsock/vmw_vsock_virtio_transport_common net/vmw_vsock/vmw_vsock_virtio_transport \
-         fs/fuse/fuse fs/fuse/virtiofs; do
-    gunzip -c "$WORK"/pkg/lib/modules/*/kernel/$m.ko.gz > "$WORK/root/modules/$(basename $m).ko"
+MODDIR=$(echo "$WORK"/pkg/lib/modules/*)
+: > "$WORK/root/modules/order"
+for m in net/vmw_vsock/vmw_vsock_virtio_transport fs/fuse/virtiofs drivers/block/virtio_blk fs/ext4/ext4 fs/overlayfs/overlay; do
+    deps=$(awk -v want="kernel/$m.ko.gz:" '$1 == want { for (i = NF; i > 1; i--) print $i }' "$MODDIR/modules.dep")
+    for dep in $deps "kernel/$m.ko.gz"; do
+        name=$(basename "$dep" .ko.gz)
+        grep -qx "$name" "$WORK/root/modules/order" && continue
+        gunzip -c "$MODDIR/$dep" > "$WORK/root/modules/$name.ko"
+        echo "$name" >> "$WORK/root/modules/order"
+    done
 done
 
 docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src alpine:3.24 \
@@ -68,4 +77,24 @@ EOF
 
 (cd "$WORK/root" && find . | cpio -o -H newc 2>/dev/null) | gzip > guest/initrd
 
-file guest/Image guest/initrd
+if [ -f guest/rootfs.img ] && [ "$(cat guest/rootfs.packages 2>/dev/null)" = "$ROOTFS_PACKAGES" ]; then
+    echo "build-guest: rootfs.img is up to date (delete it to force a rebuild)" >&2
+else
+    echo "build-guest: building rootfs.img with: $ROOTFS_PACKAGES" >&2
+    docker run --rm -i --platform linux/arm64 -v "$PWD":/src -w /src -e PACKAGES="$ROOTFS_PACKAGES" alpine:3.24 sh -eu <<'INSIDE'
+apk add -q e2fsprogs
+mkdir -p /rootfs/etc/apk
+cp -r /etc/apk/keys /rootfs/etc/apk/
+cp /etc/apk/repositories /rootfs/etc/apk/
+apk add -q --root /rootfs --initdb $PACKAGES
+mkdir -p /rootfs/workspace
+printf '[safe]\n\tdirectory = *\n' > /rootfs/etc/gitconfig
+size=$(( $(du -sm /rootfs | cut -f1) * 12 / 10 + 64 ))
+rm -f guest/rootfs.img.part
+mke2fs -q -t ext4 -O ^has_journal -L forkd-root -d /rootfs guest/rootfs.img.part "${size}M"
+mv guest/rootfs.img.part guest/rootfs.img
+INSIDE
+    echo "$ROOTFS_PACKAGES" > guest/rootfs.packages
+fi
+
+file guest/Image guest/initrd guest/rootfs.img

@@ -37,6 +37,38 @@ static void load_module(const char *path) {
     close(fd);
 }
 
+static void load_modules(void) {
+    FILE *order = fopen("/modules/order", "r");
+    if (!order) die("/modules/order");
+    char name[128], path[192];
+    while (fscanf(order, "%127s", name) == 1) {
+        snprintf(path, sizeof path, "/modules/%s.ko", name);
+        load_module(path);
+    }
+    fclose(order);
+}
+
+static int switch_to_disk_root(void) {
+    mkdir("/mnt", 0755);
+    mkdir("/mnt/lower", 0755);
+    mkdir("/mnt/rw", 0755);
+    mkdir("/mnt/root", 0755);
+    if (mount("/dev/vda", "/mnt/lower", "ext4", MS_RDONLY, NULL) != 0) return -1;
+    if (mount("tmpfs", "/mnt/rw", "tmpfs", 0, "mode=0755") != 0) die("tmpfs");
+    mkdir("/mnt/rw/upper", 0755);
+    mkdir("/mnt/rw/work", 0755);
+    if (mount("overlay", "/mnt/root", "overlay", 0,
+              "lowerdir=/mnt/lower,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work") != 0) die("overlay");
+    if (mount("/dev", "/mnt/root/dev", NULL, MS_MOVE, NULL) != 0) die("move /dev");
+    if (mount("/proc", "/mnt/root/proc", NULL, MS_MOVE, NULL) != 0) die("move /proc");
+    mount("sysfs", "/mnt/root/sys", "sysfs", 0, NULL);
+    if (chdir("/mnt/root") != 0) die("chdir /mnt/root");
+    if (mount(".", "/", NULL, MS_MOVE, NULL) != 0) die("move root");
+    if (chroot(".") != 0) die("chroot");
+    if (chdir("/") != 0) die("chdir /");
+    return 0;
+}
+
 static void send_exit(int conn, int32_t code) {
     send_frame(conn, MSG_EXIT, &code, sizeof code);
 }
@@ -203,10 +235,6 @@ int main(void) {
     // starts by making device files available
     mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     mount("proc", "/proc", "proc", 0, NULL);
-    mkdir("/dev/pts", 0755);
-    mount("devpts", "/dev/pts", "devpts", 0, NULL);
-    setenv("PATH", "/bin", 1);
-
     // connects standard input and output to the console
     int console = open("/dev/console", O_RDWR);
     if (console >= 0) {
@@ -218,12 +246,20 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("init: started\n");
 
-    // loads the vsock drivers
-    load_module("/modules/vsock.ko");
-    load_module("/modules/vmw_vsock_virtio_transport_common.ko");
-    load_module("/modules/vmw_vsock_virtio_transport.ko");
-    load_module("/modules/fuse.ko");
-    load_module("/modules/virtiofs.ko");
+    // loads the drivers listed in /modules/order (vsock, virtiofs, the root disk and its filesystems)
+    load_modules();
+
+    if (switch_to_disk_root() == 0) {
+        printf("init: switched to root disk\n");
+        setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+        setenv("HOME", "/root", 1);
+    } else {
+        printf("init: no root disk, using busybox from the initrd\n");
+        setenv("PATH", "/bin", 1);
+    }
+    mkdir("/dev/pts", 0755);
+    mount("devpts", "/dev/pts", "devpts", 0, NULL);
+    mkdir("/workspace", 0755);
 
     if (mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0) {
         printf("init: mounted /workspace\n");
