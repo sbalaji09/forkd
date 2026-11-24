@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
-# Copy to <repo>/.claude/check.sh and replace the commands with this repo's real ones.
 # Runs every time Claude stops with uncommitted changes, so keep it FAST (aim < 60s).
-# Full and slow suites belong in battletest/CI, not here.
+# Full and slow suites (make escape-test, make bench) are run by hand.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-# Examples (delete what doesn't apply):
-# npx prettier --check . && npx eslint . && npx tsc --noEmit && npx vitest run --changed
-# ruff format --check . && ruff check . && mypy . && pytest -x -q tests/unit
-# cmake --build build -j && ctest --test-dir build -L fast --output-on-failure
-# cargo fmt --check && cargo clippy -q -- -D warnings && cargo test -q
+# host: forkd.m compiles with no warnings
+clang -fobjc-arc -Wall -Werror -fsyntax-only forkd.m
 
-echo "check.sh: replace me with real commands" >&2
-exit 1
+# guest: init.c compiles for Linux with no warnings (needs the headers that make guest copies out of Docker)
+if [ -d guest/sysroot/include ]; then
+    clang --target=aarch64-linux-musl -nostdinc -isystem guest/sysroot/include -Wall -Werror -fsyntax-only init/init.c
+else
+    echo "check.sh: guest/sysroot missing, run 'make guest' to also check init/init.c" >&2
+fi
+
+# protocol framing test
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+clang -Wall -Werror proto_test.c -o "$tmp/proto_test"
+"$tmp/proto_test" >/dev/null
+
+# scripts parse
+sh -n build-guest.sh
+sh -n tests/escape/run.sh
+python3 -m py_compile bench/run.py
