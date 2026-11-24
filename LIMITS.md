@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: M5 (egress allowlist + escape tests). All of "Fix first" is done.
+Last updated: M6 (MCP server). All of "Fix first" is done.
 
 ## Fix first
 
@@ -105,6 +105,19 @@ These block real use or are already broken:
 - [ ] **Run by hand** with `make escape-test`, not on every commit. CI needs an Apple silicon Mac with virtualization, and the controls need internet access.
 - [ ] **Not covered yet:** resource exhaustion (fork bomb, filling the disk, using all memory), a hostile guest sending malformed vsock frames to the host, secret exfiltration (M9), and the daemon socket.
 
+## MCP server (`forkd mcp`, M6)
+
+- [ ] **One request at a time.** If Claude Code calls several tools in parallel, `forkd mcp` handles them one after another, so a long `forkd_run` delays the others.
+  *Fix:* handle each `tools/call` on its own thread and write responses as they finish.
+- [ ] **No progress while a command runs.** `forkd_run` returns only when the command finishes (or times out); the model sees nothing in between.
+  *Fix:* MCP progress notifications with partial output.
+- [ ] **Output is capped** at 100 KB per stream and files at 1 MB, to protect the model's context. Truncation is marked in the result.
+- [ ] **No interactive shell and no stdin** through MCP; commands run with `sh -c`.
+- [ ] **`forkd_write_file` writes text only** (UTF-8) and needs the folder to exist.
+- [ ] **File tools can race a running VM.** The path is resolved and checked, then opened with `O_NOFOLLOW` on the last component; a VM swapping a parent folder for a symlink in between could slip past.
+  *Fix:* walk the path one component at a time with `openat(..., O_NOFOLLOW)`, or take the sandbox lock.
+- [ ] **Only the `tools` capability.** No MCP resources or prompts, and the server accepts whatever `protocolVersion` the client asks for without checking it.
+
 ## Daemon and warm pool (M4)
 
 - [ ] **Started by hand.** `forkd daemon` runs in the foreground; nothing starts it at login or restarts it after a crash.
@@ -151,6 +164,7 @@ These block real use or are already broken:
 - [ ] **Name collisions:** `create --name X` doesn't check whether a checkpoint `X` exists; if both exist, `fork X` picks the sandbox.
   *Fix:* one shared namespace check.
 - [ ] **Child names `<parent>-N` are ambiguous** with sandboxes the user named that way. `meta` is the source of truth, names are just labels.
+- [ ] **Names must now start with a letter or digit** (changed in M6 so a name can't be mistaken for a flag like `--force`). Sandboxes created earlier with a name starting with `-`, `_` or `.` can't be used by name; rename their folder in `~/.forkd/sandboxes`.
 - [ ] **A registered base is a symlink.** Moving or renaming the repo breaks it.
   *Fix:* store the path in `meta` and give a clear error, or re-register.
 
@@ -187,6 +201,8 @@ These block real use or are already broken:
   *Fix:* record merges in `meta`.
 - [x] **Merging into a parent sandbox with a running VM** isn't prevented. Fixed: `merge` takes both sandboxes' locks.
 - [ ] **`diff` doesn't lock,** on purpose, so you can watch an agent's progress. While the VM is writing, it may show a half-written file.
+- [ ] **`merge` brings in symlinks the agent created,** including ones pointing outside the repo (e.g. at `~/.ssh`). Nothing follows them automatically, but tools that later read them would. They show in `diff` as `new file mode 120000`.
+  *Fix:* refuse or warn on symlinks whose target is absolute or leaves the repo.
 - [ ] **Needs git** (comes with Xcode command line tools, which forkd already needs).
 - [ ] **Display mode hides binary contents** ("Binary files differ"). `merge` includes them.
 

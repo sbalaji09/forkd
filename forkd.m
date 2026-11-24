@@ -69,6 +69,7 @@ static int usage(void) {
             "  forkd gc [--dry-run]\n"
             "  forkd list\n"
             "  forkd daemon [--pool <count>]\n"
+            "  forkd mcp                         (MCP server on stdio, for Claude Code and other MCP clients)\n"
             "  forkd run <sandbox> [--allow-host <host>]... -- <command> [args...]\n"
             "  forkd shell <sandbox> [--allow-host <host>]... [-- <command> [args...]]\n"
             "\n"
@@ -128,7 +129,7 @@ static NSString *guestDir(void) {
 }
 
 static int validName(const char *s) {
-    if (s[0] == '\0' || s[0] == '.') return 0;
+    if (!isalnum((unsigned char)s[0])) return 0;
     for (; *s; s++) {
         if (!isalnum((unsigned char)*s) && *s != '-' && *s != '_' && *s != '.') return 0;
     }
@@ -187,7 +188,7 @@ static int cmdInit(int argc, char *argv[]) {
     }
     NSString *base = name ? @(name) : @(real).lastPathComponent;
     if (!validName(base.UTF8String)) {
-        fprintf(stderr, "forkd: invalid name '%s' (use letters, digits, - _ .)\n", base.UTF8String);
+        fprintf(stderr, "forkd: invalid name '%s' (start with a letter or digit, then letters, digits, - _ .)\n", base.UTF8String);
         return 2;
     }
     NSString *basesDir = [forkdHome() stringByAppendingPathComponent:@"bases"];
@@ -1516,6 +1517,381 @@ static int startSandbox(int argc, char *argv[], BOOL shell) {
     return runInVM(workspace);
 }
 
+#define MCP_OUTPUT_LIMIT (100 * 1024)
+#define MCP_FILE_LIMIT (1024 * 1024)
+
+static NSString *decodeText(NSData *data) {
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return text ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+}
+
+static NSDictionary *runSelf(NSArray<NSString *> *args, int timeoutSeconds) {
+    char exe[PATH_MAX];
+    if (!realpath(NSBundle.mainBundle.executablePath.UTF8String, exe)) return nil;
+    char **argv = calloc(args.count + 2, sizeof(char *));
+    argv[0] = exe;
+    for (NSUInteger i = 0; i < args.count; i++) argv[i + 1] = (char *)args[i].UTF8String;
+
+    int out[2], err[2];
+    if (pipe(out) != 0 || pipe(err) != 0) {
+        free(argv);
+        return nil;
+    }
+    int devnull = open("/dev/null", O_RDONLY);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, devnull, STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, err[1], STDERR_FILENO);
+    int fdsToClose[] = { out[0], out[1], err[0], err[1], devnull };
+    for (int i = 0; i < 5; i++) posix_spawn_file_actions_addclose(&actions, fdsToClose[i]);
+    pid_t pid;
+    int rc = posix_spawn(&pid, exe, &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    free(argv);
+    close(out[1]);
+    close(err[1]);
+    close(devnull);
+    if (rc != 0) {
+        close(out[0]);
+        close(err[0]);
+        return nil;
+    }
+
+    NSMutableData *buffers[2] = { [NSMutableData data], [NSMutableData data] };
+    BOOL truncated = NO, timedOut = NO;
+    struct pollfd fds[2] = { { .fd = out[0], .events = POLLIN }, { .fd = err[0], .events = POLLIN } };
+    int open_pipes = 2;
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    char chunk[16384];
+    while (open_pipes > 0) {
+        int remaining = timedOut ? -1 : (int)(timeoutSeconds * 1000 - msSince(start));
+        if (!timedOut && remaining <= 0) {
+            kill(pid, SIGTERM);
+            timedOut = YES;
+            continue;
+        }
+        int ready = poll(fds, 2, remaining);
+        if (ready < 0 && errno != EINTR) break;
+        for (int i = 0; i < 2 && ready > 0; i++) {
+            if (fds[i].fd < 0 || fds[i].revents == 0) continue;
+            ssize_t n = read(fds[i].fd, chunk, sizeof chunk);
+            if (n > 0) {
+                NSUInteger room = MCP_OUTPUT_LIMIT > buffers[i].length ? MCP_OUTPUT_LIMIT - buffers[i].length : 0;
+                [buffers[i] appendBytes:chunk length:MIN((NSUInteger)n, room)];
+                if ((NSUInteger)n > room) truncated = YES;
+            } else {
+                close(fds[i].fd);
+                fds[i].fd = -1;
+                open_pipes--;
+            }
+        }
+    }
+    int exitCode = waitFor(pid);
+    return @{
+        @"exit" : @(exitCode),
+        @"stdout" : decodeText(buffers[0]),
+        @"stderr" : decodeText(buffers[1]),
+        @"timedOut" : @(timedOut),
+        @"truncated" : @(truncated),
+    };
+}
+
+static NSDictionary *toolResult(NSString *text, BOOL isError) {
+    return @{ @"content" : @[ @{ @"type" : @"text", @"text" : text } ], @"isError" : @(isError) };
+}
+
+static NSDictionary *commandResult(NSDictionary *r, BOOL (^failed)(int exitCode)) {
+    if (!r) return toolResult(@"forkd: couldn't run the command", YES);
+    int exitCode = [r[@"exit"] intValue];
+    NSMutableString *text = [NSMutableString string];
+    NSString *out = r[@"stdout"], *err = r[@"stderr"];
+    if (out.length) [text appendString:out];
+    if (err.length) [text appendFormat:@"%@%@", text.length ? @"\n" : @"", err];
+    if ([r[@"truncated"] boolValue]) [text appendFormat:@"\n[output truncated at %d KB]", MCP_OUTPUT_LIMIT / 1024];
+    if ([r[@"timedOut"] boolValue]) [text appendString:@"\n[timed out; the command was stopped]"];
+    if (text.length == 0) [text appendString:@"(no output)"];
+    return toolResult(text, failed(exitCode) || [r[@"timedOut"] boolValue]);
+}
+
+static NSString *stringArg(NSDictionary *args, NSString *key) {
+    id value = args[key];
+    return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
+static BOOL addAllowArgs(NSMutableArray *cli, NSDictionary *args) {
+    id hosts = args[@"allow_hosts"];
+    if (!hosts) return YES;
+    if (![hosts isKindOfClass:[NSArray class]]) return NO;
+    for (id host in hosts) {
+        if (![host isKindOfClass:[NSString class]]) return NO;
+        [cli addObjectsFromArray:@[ @"--allow-host", host ]];
+    }
+    return YES;
+}
+
+static NSString *workspaceFile(NSString *sandbox, NSString *relative, BOOL forWrite, NSString **problem) {
+    if (!sandbox || !validName(sandbox.UTF8String)) {
+        *problem = @"invalid sandbox name";
+        return nil;
+    }
+    char root[PATH_MAX];
+    NSString *workspace = [sandboxDir(sandbox) stringByAppendingPathComponent:@"workspace"];
+    if (!realpath(workspace.UTF8String, root)) {
+        *problem = [NSString stringWithFormat:@"no sandbox named '%@'", sandbox];
+        return nil;
+    }
+    NSString *rootPath = @(root);
+    if (!relative.length || [relative hasPrefix:@"/"]) {
+        *problem = @"path must be relative to the workspace";
+        return nil;
+    }
+    NSString *full = [rootPath stringByAppendingPathComponent:relative];
+    NSString *checked = forWrite ? full.stringByDeletingLastPathComponent : full;
+    char real[PATH_MAX];
+    if (!realpath(checked.UTF8String, real)) {
+        *problem = [NSString stringWithFormat:@"%@: %s", relative, strerror(errno)];
+        return nil;
+    }
+    NSString *realPath = @(real);
+    if (![realPath isEqualToString:rootPath] && ![realPath hasPrefix:[rootPath stringByAppendingString:@"/"]]) {
+        *problem = [NSString stringWithFormat:@"%@ resolves outside the workspace; refusing", relative];
+        return nil;
+    }
+    return forWrite ? [realPath stringByAppendingPathComponent:full.lastPathComponent] : realPath;
+}
+
+static NSDictionary *readWorkspaceFile(NSDictionary *args) {
+    NSString *problem = nil;
+    NSString *path = workspaceFile(stringArg(args, @"sandbox"), stringArg(args, @"path"), NO, &problem);
+    if (!path) return toolResult(problem, YES);
+    int fd = open(path.UTF8String, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        if (fd >= 0) close(fd);
+        return toolResult([NSString stringWithFormat:@"%@ is not a readable file", stringArg(args, @"path")], YES);
+    }
+    if (st.st_size > MCP_FILE_LIMIT) {
+        close(fd);
+        return toolResult([NSString stringWithFormat:@"file is %lld bytes; the limit is %d", (long long)st.st_size, MCP_FILE_LIMIT], YES);
+    }
+    NSData *data = [[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES] readDataToEndOfFile];
+    return toolResult(decodeText(data), NO);
+}
+
+static NSDictionary *writeWorkspaceFile(NSDictionary *args) {
+    NSString *content = stringArg(args, @"content");
+    if (!content) return toolResult(@"content must be a string", YES);
+    NSString *problem = nil;
+    NSString *path = workspaceFile(stringArg(args, @"sandbox"), stringArg(args, @"path"), YES, &problem);
+    if (!path) return toolResult(problem, YES);
+    int fd = open(path.UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return toolResult([NSString stringWithFormat:@"%@: %s", stringArg(args, @"path"), strerror(errno)], YES);
+    const char *bytes = content.UTF8String;
+    int rc = write_all(fd, bytes, strlen(bytes));
+    close(fd);
+    if (rc != 0) return toolResult(@"write failed", YES);
+    return toolResult([NSString stringWithFormat:@"wrote %lu bytes to %@", strlen(bytes), stringArg(args, @"path")], NO);
+}
+
+static NSArray *mcpTools(void) {
+    NSDictionary *nameProp = @{ @"type" : @"string", @"description" : @"Sandbox name" };
+    NSDictionary *hostsProp = @{ @"type" : @"array", @"items" : @{ @"type" : @"string" },
+                                 @"description" : @"Hosts the sandbox may reach over HTTPS (port 443). '*.example.com' matches subdomains." };
+    NSDictionary *(^tool)(NSString *, NSString *, NSDictionary *, NSArray *) =
+        ^(NSString *name, NSString *description, NSDictionary *props, NSArray *required) {
+            return @{ @"name" : name, @"description" : description,
+                      @"inputSchema" : @{ @"type" : @"object", @"properties" : props, @"required" : required } };
+        };
+    return @[
+        tool(@"forkd_list", @"List sandboxes (with where each came from) and snapshots.", @{}, @[]),
+        tool(@"forkd_init", @"Register a repository directory as a base that sandboxes can be created from.",
+             @{ @"path" : @{ @"type" : @"string", @"description" : @"Absolute path to the repository" },
+                @"name" : @{ @"type" : @"string", @"description" : @"Base name (defaults to the directory name)" } },
+             @[ @"path" ]),
+        tool(@"forkd_create", @"Create an isolated sandbox: an instant copy-on-write clone of a base or directory. Commands run in its own Linux VM with no network except allow_hosts.",
+             @{ @"source" : @{ @"type" : @"string", @"description" : @"Base name, or absolute path to a directory" },
+                @"name" : nameProp, @"allow_hosts" : hostsProp },
+             @[ @"source" ]),
+        tool(@"forkd_run", @"Run a shell command inside a sandbox's VM, in /workspace (the sandbox's copy of the repo). Each run gets a fresh VM; files in /workspace persist. Returns output and exit code.",
+             @{ @"sandbox" : nameProp,
+                @"command" : @{ @"type" : @"string", @"description" : @"Shell command, run with sh -c" },
+                @"allow_hosts" : hostsProp,
+                @"timeout_seconds" : @{ @"type" : @"integer", @"description" : @"Stop the command after this long (default 300, max 3600)" } },
+             @[ @"sandbox", @"command" ]),
+        tool(@"forkd_fork", @"Copy a sandbox (or a checkpoint) into N independent children named <sandbox>-1, -2, ... Use it to try several approaches in parallel.",
+             @{ @"source" : @{ @"type" : @"string", @"description" : @"Sandbox or checkpoint name" },
+                @"count" : @{ @"type" : @"integer", @"description" : @"Number of children (default 1, max 64)" } },
+             @[ @"source" ]),
+        tool(@"forkd_checkpoint", @"Freeze a sandbox's current state under a name, to fork from later.",
+             @{ @"sandbox" : nameProp, @"name" : @{ @"type" : @"string", @"description" : @"Checkpoint name (auto if omitted)" } },
+             @[ @"sandbox" ]),
+        tool(@"forkd_diff", @"Show what a sandbox changed since it was created or forked, as a unified diff. Ignored files (.gitignore) are left out.",
+             @{ @"sandbox" : nameProp }, @[ @"sandbox" ]),
+        tool(@"forkd_merge", @"Apply a sandbox's changes to its parent: the original repo for a created sandbox, the parent sandbox for a fork. All or nothing; reports conflicts.",
+             @{ @"sandbox" : nameProp, @"dry_run" : @{ @"type" : @"boolean", @"description" : @"Only check whether it would apply" } },
+             @[ @"sandbox" ]),
+        tool(@"forkd_rm", @"Delete sandboxes or checkpoints. Refuses while others depend on them unless force is true.",
+             @{ @"names" : @{ @"type" : @"array", @"items" : @{ @"type" : @"string" } },
+                @"force" : @{ @"type" : @"boolean" } },
+             @[ @"names" ]),
+        tool(@"forkd_read_file", @"Read a file from a sandbox's workspace (path relative to the workspace, max 1 MB).",
+             @{ @"sandbox" : nameProp, @"path" : @{ @"type" : @"string" } }, @[ @"sandbox", @"path" ]),
+        tool(@"forkd_write_file", @"Write a file into a sandbox's workspace (path relative to the workspace; the folder must exist).",
+             @{ @"sandbox" : nameProp, @"path" : @{ @"type" : @"string" }, @"content" : @{ @"type" : @"string" } },
+             @[ @"sandbox", @"path", @"content" ]),
+    ];
+}
+
+static NSDictionary *callTool(NSString *name, NSDictionary *args) {
+    BOOL (^nonZero)(int) = ^BOOL(int code) { return code != 0; };
+    NSMutableArray *cli = [NSMutableArray array];
+    if ([name isEqualToString:@"forkd_list"]) {
+        return commandResult(runSelf(@[ @"list" ], 60), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_init"]) {
+        NSString *path = stringArg(args, @"path");
+        if (![path hasPrefix:@"/"]) return toolResult(@"path must be absolute", YES);
+        [cli addObjectsFromArray:@[ @"init", path ]];
+        if (stringArg(args, @"name")) [cli addObjectsFromArray:@[ @"--name", stringArg(args, @"name") ]];
+        return commandResult(runSelf(cli, 60), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_create"]) {
+        NSString *source = stringArg(args, @"source");
+        if (!source || !([source hasPrefix:@"/"] || validName(source.UTF8String))) {
+            return toolResult(@"source must be a base name or an absolute path", YES);
+        }
+        [cli addObjectsFromArray:@[ @"create", source ]];
+        if (stringArg(args, @"name")) [cli addObjectsFromArray:@[ @"--name", stringArg(args, @"name") ]];
+        if (!addAllowArgs(cli, args)) return toolResult(@"allow_hosts must be a list of strings", YES);
+        return commandResult(runSelf(cli, 300), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_run"]) {
+        NSString *sandbox = stringArg(args, @"sandbox"), *command = stringArg(args, @"command");
+        if (!sandbox || !command) return toolResult(@"sandbox and command are required strings", YES);
+        int timeout = [args[@"timeout_seconds"] isKindOfClass:[NSNumber class]] ? [args[@"timeout_seconds"] intValue] : 300;
+        timeout = MAX(1, MIN(timeout, 3600));
+        [cli addObjectsFromArray:@[ @"run", sandbox ]];
+        if (!addAllowArgs(cli, args)) return toolResult(@"allow_hosts must be a list of strings", YES);
+        [cli addObjectsFromArray:@[ @"--", @"sh", @"-c", command ]];
+        NSDictionary *r = runSelf(cli, timeout);
+        if (!r) return toolResult(@"forkd: couldn't run the command", YES);
+        NSDictionary *result = commandResult(r, ^BOOL(int code) { return NO; });
+        NSString *text = [NSString stringWithFormat:@"exit code: %@\n%@", r[@"exit"], result[@"content"][0][@"text"]];
+        return toolResult(text, [r[@"timedOut"] boolValue] || [r[@"exit"] intValue] == 255);
+    }
+    if ([name isEqualToString:@"forkd_fork"]) {
+        NSString *source = stringArg(args, @"source");
+        int count = [args[@"count"] isKindOfClass:[NSNumber class]] ? [args[@"count"] intValue] : 1;
+        if (!source) return toolResult(@"source is required", YES);
+        return commandResult(runSelf(@[ @"fork", source, @"-n", [NSString stringWithFormat:@"%d", count] ], 300), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_checkpoint"]) {
+        NSString *sandbox = stringArg(args, @"sandbox");
+        if (!sandbox) return toolResult(@"sandbox is required", YES);
+        [cli addObjectsFromArray:@[ @"checkpoint", sandbox ]];
+        if (stringArg(args, @"name")) [cli addObjectsFromArray:@[ @"--name", stringArg(args, @"name") ]];
+        return commandResult(runSelf(cli, 300), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_diff"]) {
+        NSString *sandbox = stringArg(args, @"sandbox");
+        if (!sandbox) return toolResult(@"sandbox is required", YES);
+        NSDictionary *r = runSelf(@[ @"diff", sandbox ], 300);
+        if (r && [r[@"exit"] intValue] == 0) return toolResult(@"no changes", NO);
+        return commandResult(r, ^BOOL(int code) { return code > 1; });
+    }
+    if ([name isEqualToString:@"forkd_merge"]) {
+        NSString *sandbox = stringArg(args, @"sandbox");
+        if (!sandbox) return toolResult(@"sandbox is required", YES);
+        [cli addObjectsFromArray:@[ @"merge", sandbox ]];
+        if ([args[@"dry_run"] boolValue]) [cli addObject:@"--dry-run"];
+        return commandResult(runSelf(cli, 300), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_rm"]) {
+        id names = args[@"names"];
+        if (![names isKindOfClass:[NSArray class]] || [names count] == 0) return toolResult(@"names must be a non-empty list", YES);
+        [cli addObject:@"rm"];
+        if ([args[@"force"] boolValue]) [cli addObject:@"--force"];
+        for (id n in names) {
+            if (![n isKindOfClass:[NSString class]] || !validName([n UTF8String])) {
+                return toolResult([NSString stringWithFormat:@"invalid name: %@", n], YES);
+            }
+            [cli addObject:n];
+        }
+        return commandResult(runSelf(cli, 300), nonZero);
+    }
+    if ([name isEqualToString:@"forkd_read_file"]) return readWorkspaceFile(args);
+    if ([name isEqualToString:@"forkd_write_file"]) return writeWorkspaceFile(args);
+    return nil;
+}
+
+static void sendMessage(NSDictionary *message) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:message options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    fwrite(data.bytes, 1, data.length, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
+
+static void sendError(id requestId, int code, NSString *message) {
+    sendMessage(@{ @"jsonrpc" : @"2.0", @"id" : requestId ?: [NSNull null],
+                   @"error" : @{ @"code" : @(code), @"message" : message } });
+}
+
+static int cmdMcp(void) {
+    signal(SIGPIPE, SIG_IGN);
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t n;
+    while ((n = getline(&line, &cap, stdin)) > 0) {
+        @autoreleasepool {
+            NSData *data = [NSData dataWithBytes:line length:(NSUInteger)n];
+            id message = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if (![message isKindOfClass:[NSDictionary class]]) {
+                if ([[decodeText(data) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length]) {
+                    sendError(nil, -32700, @"parse error");
+                }
+                continue;
+            }
+            id requestId = message[@"id"];
+            NSString *method = [message[@"method"] isKindOfClass:[NSString class]] ? message[@"method"] : nil;
+            NSDictionary *params = [message[@"params"] isKindOfClass:[NSDictionary class]] ? message[@"params"] : @{};
+            if (!requestId) continue;
+            if (!method) {
+                sendError(requestId, -32600, @"invalid request");
+            } else if ([method isEqualToString:@"initialize"]) {
+                NSString *version = [params[@"protocolVersion"] isKindOfClass:[NSString class]] ? params[@"protocolVersion"] : @"2025-06-18";
+                sendMessage(@{ @"jsonrpc" : @"2.0", @"id" : requestId, @"result" : @{
+                    @"protocolVersion" : version,
+                    @"capabilities" : @{ @"tools" : @{} },
+                    @"serverInfo" : @{ @"name" : @"forkd", @"version" : @"0.1.0" },
+                    @"instructions" : @"forkd gives you isolated Linux sandboxes, each with its own copy-on-write copy of a repo. "
+                                      @"Typical flow: forkd_create (or forkd_fork to try several approaches), forkd_run commands, "
+                                      @"forkd_diff to review, forkd_merge to apply the result, forkd_rm to clean up. Sandboxes have "
+                                      @"no network except the hosts passed in allow_hosts.",
+                } });
+            } else if ([method isEqualToString:@"ping"]) {
+                sendMessage(@{ @"jsonrpc" : @"2.0", @"id" : requestId, @"result" : @{} });
+            } else if ([method isEqualToString:@"tools/list"]) {
+                sendMessage(@{ @"jsonrpc" : @"2.0", @"id" : requestId, @"result" : @{ @"tools" : mcpTools() } });
+            } else if ([method isEqualToString:@"tools/call"]) {
+                NSString *tool = [params[@"name"] isKindOfClass:[NSString class]] ? params[@"name"] : nil;
+                NSDictionary *args = [params[@"arguments"] isKindOfClass:[NSDictionary class]] ? params[@"arguments"] : @{};
+                NSDictionary *result = tool ? callTool(tool, args) : nil;
+                if (result) {
+                    sendMessage(@{ @"jsonrpc" : @"2.0", @"id" : requestId, @"result" : result });
+                } else {
+                    sendError(requestId, -32602, [NSString stringWithFormat:@"unknown tool: %@", tool ?: @"(none)"]);
+                }
+            } else {
+                sendError(requestId, -32601, [NSString stringWithFormat:@"method not found: %@", method]);
+            }
+        }
+    }
+    free(line);
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
     // block that releases temporary objects when it ends
     // compiler automatically adds cleanup for memory in heap
@@ -1536,6 +1912,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "daemon") == 0) return cmdDaemon(argc - 1, argv + 1);
+        if (strcmp(command, "mcp") == 0) return cmdMcp();
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
         if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
         return usage();

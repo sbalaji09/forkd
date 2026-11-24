@@ -101,6 +101,8 @@ Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. forkd substitutes the re
 claude mcp add forkd -- forkd mcp
 ```
 
+Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_diff`, `forkd_merge`, `forkd_rm`, `forkd_list`, `forkd_init`, plus `forkd_read_file` / `forkd_write_file` for working on a sandbox's files from outside (paths that resolve outside the workspace, including through symlinks the agent planted, are refused). Run `forkd daemon` alongside it so each `forkd_run` starts in milliseconds.
+
 **Local models.** Allowlist the host's model server (for example, mini-vLLM or an MLX server) and the sandbox can reach it and nothing else.
 
 ---
@@ -273,7 +275,7 @@ cmake -B build && cmake --build build
 - [x] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
 - [x] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`
 - [x] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
-- [ ] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
+- [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
 - [ ] **M7: `forkd race`.** N agents, test, rank, merge
 - [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
 - [ ] **M9: Secret substitution.** Placeholder tokens, TLS termination for allowlisted hosts
