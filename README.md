@@ -271,7 +271,7 @@ cmake -B build && cmake --build build
 - [ ] **M1: Baseline.** Reproducible benchmark of git worktree + Docker on the Mac
 - [x] **M2: One microVM.** Boot a minimal Linux guest from C++ with no NIC; run commands over vsock
 - [x] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
-- [ ] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`
+- [x] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`
 - [ ] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
 - [ ] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
 - [ ] **M7: `forkd race`.** N agents, test, rank, merge

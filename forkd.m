@@ -11,7 +11,9 @@
 #include <sys/ioctl.h>
 #include <sys/clonefile.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -60,6 +62,7 @@ static int usage(void) {
             "  forkd rm [--force] <sandbox-or-checkpoint>...\n"
             "  forkd gc [--dry-run]\n"
             "  forkd list\n"
+            "  forkd daemon [--pool <count>]\n"
             "  forkd run <sandbox> -- <command> [args...]\n"
             "  forkd shell <sandbox> [-- <command> [args...]]\n");
     return 2;
@@ -824,7 +827,12 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
     }];
 }
 
-static int runInVM(NSString *workspace) {
+static VZSingleDirectoryShare *workspaceShare(NSString *workspace) {
+    NSURL *url = [NSURL fileURLWithPath:workspace];
+    return [[VZSingleDirectoryShare alloc] initWithDirectory:[[VZSharedDirectory alloc] initWithURL:url readOnly:NO]];
+}
+
+static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString *logPath) {
     NSString *guest = guestDir();
 
     // framework takes file locations as NSURL objects (represents the location of a resource in Objective-C)
@@ -842,10 +850,10 @@ static int runInVM(NSString *workspace) {
     config.CPUCount = 1; // VM gets one virtual CPU core
     config.memorySize = 512ull * 1024 * 1024; // how much memory = 1024 x 1024 x 1024
 
-    int logFd = open(consoleLogPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int logFd = open(logPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (logFd < 0) {
-        fprintf(stderr, "forkd: %s: %s\n", consoleLogPath.UTF8String, strerror(errno));
-        return 255;
+        fprintf(stderr, "forkd: %s: %s\n", logPath.UTF8String, strerror(errno));
+        return nil;
     }
     NSFileHandle *out = [[NSFileHandle alloc] initWithFileDescriptor:logFd closeOnDealloc:YES];
 
@@ -869,24 +877,28 @@ static int runInVM(NSString *workspace) {
             [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:YES error:&diskError];
         if (!disk) {
             fprintf(stderr, "forkd: %s: %s\n", rootURL.path.UTF8String, diskError.localizedDescription.UTF8String);
-            return 255;
+            return nil;
         }
         config.storageDevices = @[ [[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk] ];
     }
 
-    NSURL *workspaceURL = [NSURL fileURLWithPath:workspace];
-    VZSharedDirectory *sharedDir = [[VZSharedDirectory alloc] initWithURL:workspaceURL readOnly:NO];
     VZVirtioFileSystemDeviceConfiguration *fs =
         [[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:@"workspace"];
-    fs.share = [[VZSingleDirectoryShare alloc] initWithDirectory:sharedDir];
+    if (workspace) fs.share = workspaceShare(workspace);
     config.directorySharingDevices = @[ fs ];
 
     // checks the whole configuration before anything runs like whether memory is within limits and the files exist
     NSError *error = nil;
     if (![config validateWithError:&error]) {
         fprintf(stderr, "forkd: invalid config: %s\n", error.localizedDescription.UTF8String);
-        return 255;
+        return nil;
     }
+    return config;
+}
+
+static int runInVM(NSString *workspace) {
+    VZVirtualMachineConfiguration *config = makeVMConfig(workspace, consoleLogPath);
+    if (!config) return 255;
 
     // actually creates the VM
     VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
@@ -905,6 +917,307 @@ static int runInVM(NSString *workspace) {
 
     // stops main returning and exiting the program before the VM starts up
     // hands the main thread to the system's event loop and never returns
+    dispatch_main();
+}
+
+static int daemonAddress(struct sockaddr_un *addr) {
+    memset(addr, 0, sizeof *addr);
+    addr->sun_family = AF_UNIX;
+    const char *path = [forkdHome() stringByAppendingPathComponent:@"daemon.sock"].UTF8String;
+    if (strlen(path) >= sizeof addr->sun_path) return -1;
+    strcpy(addr->sun_path, path);
+    return 0;
+}
+
+static int sendWithFd(int sock, const char *text, int fd) {
+    struct iovec iov = { .iov_base = (void *)text, .iov_len = strlen(text) };
+    char control[CMSG_SPACE(sizeof(int))];
+    struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1 };
+    if (fd >= 0) {
+        memset(control, 0, sizeof control);
+        msg.msg_control = control;
+        msg.msg_controllen = sizeof control;
+        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cmsg), &fd, sizeof fd);
+    }
+    return sendmsg(sock, &msg, 0) < 0 ? -1 : 0;
+}
+
+static ssize_t receiveWithFd(int sock, char *text, size_t cap, int *fd) {
+    struct iovec iov = { .iov_base = text, .iov_len = cap - 1 };
+    char control[CMSG_SPACE(sizeof(int))];
+    struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control };
+    *fd = -1;
+    ssize_t n = recvmsg(sock, &msg, 0);
+    text[n > 0 ? n : 0] = '\0';
+    struct cmsghdr *cmsg = n > 0 ? CMSG_FIRSTHDR(&msg) : NULL;
+    if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) memcpy(fd, CMSG_DATA(cmsg), sizeof *fd);
+    return n;
+}
+
+static int runViaDaemon(NSString *workspace) {
+    struct sockaddr_un addr;
+    if (daemonAddress(&addr) != 0) return -1;
+    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (sock < 0) return -1;
+    if (connect(sock, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        close(sock);
+        return -1;
+    }
+    NSString *request = [NSString stringWithFormat:@"run %@\n", workspace];
+    char reply[256];
+    int fd = -1;
+    if (write_all(sock, request.UTF8String, strlen(request.UTF8String)) != 0 ||
+        receiveWithFd(sock, reply, sizeof reply, &fd) <= 0 || fd < 0) {
+        fprintf(stderr, "forkd: daemon refused: %s\n", reply[0] ? reply : "no reply");
+        close(sock);
+        return 255;
+    }
+    int32_t exitCode = interactive ? streamShell(fd) : streamCommand(fd);
+    if (interactive) restoreTerminal();
+    if (exitCode < 0) {
+        fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
+        exitCode = 255;
+    }
+    return exitCode;
+}
+
+@interface WarmVM : NSObject
+@property(nonatomic, strong) VZVirtualMachine *vm;
+@property(nonatomic, strong) VZVirtioSocketConnection *connection;
+@property(nonatomic, strong) dispatch_source_t clientWatch;
+@end
+
+@implementation WarmVM
+@end
+
+static NSMutableArray<WarmVM *> *readyVMs;
+static NSMutableSet<WarmVM *> *busyVMs;
+static NSMutableSet<VZVirtualMachine *> *bootingVMs;
+static NSMutableArray<NSArray *> *waitingClients;
+static id<VZVirtualMachineDelegate> poolDelegate;
+static int poolSize = 2;
+static int vmCounter = 0;
+static void refillPool(void);
+
+static void finishVM(WarmVM *w) {
+    if (w.clientWatch) dispatch_source_cancel(w.clientWatch);
+    w.clientWatch = nil;
+    [w.connection close];
+    [w.vm stopWithCompletionHandler:^(NSError *error) {
+        [busyVMs removeObject:w];
+    }];
+}
+
+static void handOver(WarmVM *w, int client, NSString *workspace) {
+    VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
+    fs.share = workspaceShare(workspace);
+    [busyVMs addObject:w];
+    if (sendWithFd(client, "ok", w.connection.fileDescriptor) != 0) {
+        close(client);
+        finishVM(w);
+        return;
+    }
+    printf("daemon: handed a warm VM to %s\n", workspace.UTF8String);
+    dispatch_source_t watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, client, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(watch, ^{
+        char byte;
+        if (read(client, &byte, 1) <= 0) finishVM(w);
+    });
+    dispatch_source_set_cancel_handler(watch, ^{
+        close(client);
+    });
+    w.clientWatch = watch;
+    dispatch_resume(watch);
+}
+
+static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
+    VZVirtioSocketDevice *device = (VZVirtioSocketDevice *)vm.socketDevices.firstObject;
+    [device connectToPort:GUEST_PORT completionHandler:^(VZVirtioSocketConnection *connection, NSError *error) {
+        if (error) {
+            if (attemptsLeft > 0) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                    connectWarm(vm, attemptsLeft - 1);
+                });
+                return;
+            }
+            fprintf(stderr, "daemon: a VM booted but never answered: %s\n", error.localizedDescription.UTF8String);
+            [bootingVMs removeObject:vm];
+            [vm stopWithCompletionHandler:^(NSError *e) {}];
+            return;
+        }
+        [bootingVMs removeObject:vm];
+        WarmVM *w = [[WarmVM alloc] init];
+        w.vm = vm;
+        w.connection = connection;
+        if (waitingClients.count > 0) {
+            NSArray *waiting = waitingClients.firstObject;
+            [waitingClients removeObjectAtIndex:0];
+            handOver(w, [waiting[0] intValue], waiting[1]);
+            refillPool();
+        } else {
+            [readyVMs addObject:w];
+            printf("daemon: %lu warm VM%s ready\n", (unsigned long)readyVMs.count, readyVMs.count == 1 ? "" : "s");
+        }
+    }];
+}
+
+static BOOL bootWarm(void) {
+    NSString *log = [forkdHome() stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"pool/vm-%d.log", vmCounter++ % (poolSize * 4)]];
+    VZVirtualMachineConfiguration *config = makeVMConfig(nil, log);
+    if (!config) return NO;
+    VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
+    vm.delegate = poolDelegate;
+    [bootingVMs addObject:vm];
+    [vm startWithCompletionHandler:^(NSError *error) {
+        if (error) {
+            fprintf(stderr, "daemon: VM failed to start: %s\n", error.localizedDescription.UTF8String);
+            [bootingVMs removeObject:vm];
+            return;
+        }
+        connectWarm(vm, 100);
+    }];
+    return YES;
+}
+
+static void refillPool(void) {
+    while ((int)(readyVMs.count + bootingVMs.count) < poolSize) {
+        if (!bootWarm()) break;
+    }
+}
+
+static void retireVM(VZVirtualMachine *vm) {
+    for (WarmVM *w in [readyVMs copy]) {
+        if (w.vm == vm) [readyVMs removeObject:w];
+    }
+    for (WarmVM *w in [busyVMs copy]) {
+        if (w.vm == vm) {
+            if (w.clientWatch) dispatch_source_cancel(w.clientWatch);
+            [busyVMs removeObject:w];
+        }
+    }
+    [bootingVMs removeObject:vm];
+    refillPool();
+}
+
+@interface PoolDelegate : NSObject <VZVirtualMachineDelegate>
+@end
+
+@implementation PoolDelegate
+- (void)guestDidStopVirtualMachine:(VZVirtualMachine *)vm {
+    fprintf(stderr, "daemon: a VM shut itself down\n");
+    retireVM(vm);
+}
+
+- (void)virtualMachine:(VZVirtualMachine *)vm didStopWithError:(NSError *)error {
+    fprintf(stderr, "daemon: a VM stopped with error: %s\n", error.localizedDescription.UTF8String);
+    retireVM(vm);
+}
+@end
+
+static BOOL validWorkspaceRequest(NSString *path) {
+    NSString *prefix = [[forkdHome() stringByAppendingPathComponent:@"sandboxes"] stringByAppendingString:@"/"];
+    NSArray *parts = [[path substringFromIndex:MIN(prefix.length, path.length)] componentsSeparatedByString:@"/"];
+    return [path hasPrefix:prefix] && parts.count == 2 && validName([parts[0] UTF8String]) &&
+           [parts[1] isEqualToString:@"workspace"] && isDirectory(path.UTF8String);
+}
+
+static void acceptClient(int listener) {
+    int client = accept(listener, NULL, NULL);
+    if (client < 0) return;
+    fcntl(client, F_SETFD, FD_CLOEXEC);
+    char request[PATH_MAX + 16];
+    ssize_t n = read(client, request, sizeof request - 1);
+    request[n > 0 ? n : 0] = '\0';
+    char *newline = strchr(request, '\n');
+    if (newline) *newline = '\0';
+    NSString *workspace = strncmp(request, "run ", 4) == 0 ? @(request + 4) : nil;
+    if (!workspace || !validWorkspaceRequest(workspace)) {
+        sendWithFd(client, "bad request", -1);
+        close(client);
+        return;
+    }
+    if (readyVMs.count > 0) {
+        WarmVM *w = readyVMs.firstObject;
+        [readyVMs removeObjectAtIndex:0];
+        handOver(w, client, workspace);
+    } else {
+        [waitingClients addObject:@[ @(client), workspace ]];
+    }
+    refillPool();
+}
+
+static int cmdDaemon(int argc, char *argv[]) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--pool") == 0 && i + 1 < argc) {
+            poolSize = atoi(argv[++i]);
+        } else {
+            return usage();
+        }
+    }
+    if (poolSize < 1 || poolSize > 16) {
+        fprintf(stderr, "forkd: --pool must be between 1 and 16\n");
+        return 2;
+    }
+    struct sockaddr_un addr;
+    if (daemonAddress(&addr) != 0) {
+        fprintf(stderr, "forkd: socket path too long; use a shorter FORKD_HOME\n");
+        return 2;
+    }
+    [NSFileManager.defaultManager createDirectoryAtPath:[forkdHome() stringByAppendingPathComponent:@"pool"]
+                            withIntermediateDirectories:YES attributes:nil error:nil];
+
+    int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (connect(probe, (struct sockaddr *)&addr, sizeof addr) == 0) {
+        fprintf(stderr, "forkd: a daemon is already running (%s)\n", addr.sun_path);
+        return 1;
+    }
+    close(probe);
+    unlink(addr.sun_path);
+
+    int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    fcntl(listener, F_SETFD, FD_CLOEXEC);
+    mode_t oldMask = umask(077);
+    int bound = bind(listener, (struct sockaddr *)&addr, sizeof addr);
+    umask(oldMask);
+    if (bound != 0 || listen(listener, 16) != 0) {
+        fprintf(stderr, "forkd: %s: %s\n", addr.sun_path, strerror(errno));
+        return 1;
+    }
+
+    signal(SIGPIPE, SIG_IGN);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    readyVMs = [NSMutableArray array];
+    busyVMs = [NSMutableSet set];
+    bootingVMs = [NSMutableSet set];
+    waitingClients = [NSMutableArray array];
+    poolDelegate = [[PoolDelegate alloc] init];
+
+    dispatch_source_t acceptSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, listener, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(acceptSource, ^{
+        acceptClient(listener);
+    });
+    dispatch_resume(acceptSource);
+
+    static dispatch_source_t stopSources[2];
+    int stopSignals[2] = { SIGINT, SIGTERM };
+    for (int i = 0; i < 2; i++) {
+        signal(stopSignals[i], SIG_IGN);
+        stopSources[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, stopSignals[i], 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(stopSources[i], ^{
+            unlink(addr.sun_path);
+            printf("daemon: stopped\n");
+            exit(0);
+        });
+        dispatch_resume(stopSources[i]);
+    }
+
+    printf("daemon: listening on %s, keeping %d VM%s warm\n", addr.sun_path, poolSize, poolSize == 1 ? "" : "s");
+    refillPool();
     dispatch_main();
 }
 
@@ -938,6 +1251,8 @@ static int startSandbox(int argc, char *argv[], BOOL shell) {
     if (lockSandbox(@(argv[1]), shell ? "shell" : "run") < 0) return 1;
     consoleLogPath = [dir stringByAppendingPathComponent:@"console.log"];
     signal(SIGPIPE, SIG_IGN);
+    int viaDaemon = runViaDaemon(workspace);
+    if (viaDaemon >= 0) return viaDaemon;
     return runInVM(workspace);
 }
 
@@ -960,6 +1275,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);
         if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
+        if (strcmp(command, "daemon") == 0) return cmdDaemon(argc - 1, argv + 1);
         if (strcmp(command, "run") == 0) return startSandbox(argc - 1, argv + 1, NO);
         if (strcmp(command, "shell") == 0) return startSandbox(argc - 1, argv + 1, YES);
         return usage();

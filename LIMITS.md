@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: sandbox locking (Fix first #4). All of "Fix first" is done.
+Last updated: M4 step 6 (warm pool + daemon). All of "Fix first" is done.
 
 ## Fix first
 
@@ -70,8 +70,7 @@ These block real use or are already broken:
 
 ## Host and VM lifecycle (`forkd.m`, M2–M3)
 
-- [ ] **Every `run` cold-boots a fresh VM** (~0.22 s). No warm pool yet.
-  *Fix:* M4 step 6, warm pool + daemon.
+- [x] **Every `run` cold-boots a fresh VM.** Fixed when `forkd daemon` is running: it keeps booted VMs ready and hands one over per `run`/`shell` (30–60 ms end to end vs ~250 ms cold). Without a daemon, `run` still cold-boots.
 - [ ] **Fixed VM size:** 1 CPU, 512 MB, hard-coded.
   *Fix:* `--cpus` / `--memory` on `create`, stored in `meta`.
 - [ ] **Blocking I/O on the main thread.** `run`/`shell` block the main queue while streaming, so VM delegate callbacks can't fire until the stream ends.
@@ -82,6 +81,25 @@ These block real use or are already broken:
   *Fix:* per-run logs, or append with a run header.
 - [ ] **No network at all.** Agents can't reach their model API.
   *By design until M5* (egress allowlist).
+
+## Daemon and warm pool (M4)
+
+- [ ] **Started by hand.** `forkd daemon` runs in the foreground; nothing starts it at login or restarts it after a crash.
+  *Fix:* a launchd agent (`forkd daemon --install`).
+- [ ] **Warm VMs are single-use.** Every `run` gets a fresh VM that's destroyed afterwards, so a sandbox has no VM that lives across commands (nothing in `/tmp` survives, and two commands can't share one VM).
+  *Fix:* keep a VM per sandbox while it's active, run several commands in it (needs `init` to serve multiple connections).
+- [ ] **Idle memory cost:** about 150 MB per warm VM (measured: 2 idle VMs = 305 MB), and up to 512 MB each once busy.
+  *Fix:* shrink the guest (custom kernel, smaller RAM), memory balloon, or scale the pool down when idle.
+- [ ] **Fixed pool size.** A burst bigger than the pool waits for cold boots (4 runs at once on a pool of 2 took 318 ms total). The pool doesn't grow with demand.
+  *Fix:* grow on sustained demand, shrink when idle.
+- [ ] **Pooled VMs log to `~/.forkd/pool/vm-N.log`** (8 rotating files), not the sandbox's `console.log`. Error messages still point at `console.log`.
+  *Fix:* include the log path in the hand-off reply.
+- [ ] **Changing guest files needs a daemon restart.** Warm VMs were booted from the old `Image`/`initrd`/`rootfs.img`, so after `make guest` the pool serves stale VMs until restarted.
+  *Fix:* watch the guest files and recycle the pool when they change.
+- [ ] **A silent client can stall the daemon.** It reads each request with a blocking read on its only thread; a local process that connects and sends nothing freezes hand-offs. Only your own user can connect (socket is mode 0600).
+  *Fix:* non-blocking reads with a timeout.
+- [ ] **No retry when VMs fail to boot.** If a warm VM fails to start or never answers, it's logged and the pool simply has one fewer VM until the next hand-off triggers a refill.
+- [ ] **Socket path length.** Unix socket paths are limited to ~104 characters; a very long `FORKD_HOME` can't use the daemon (runs fall back to cold boots).
 
 ## `shell` (M3)
 

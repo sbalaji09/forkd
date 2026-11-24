@@ -69,6 +69,15 @@ static int switch_to_disk_root(void) {
     return 0;
 }
 
+static void ensure_workspace(void) {
+    static int mounted = 0;
+    if (mounted) return;
+    if (mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0) {
+        mounted = 1;
+        printf("init: mounted /workspace\n");
+    }
+}
+
 static void send_exit(int conn, int32_t code) {
     send_frame(conn, MSG_EXIT, &code, sizeof code);
 }
@@ -261,9 +270,6 @@ int main(void) {
     mount("devpts", "/dev/pts", "devpts", 0, NULL);
     mkdir("/workspace", 0755);
 
-    if (mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0) {
-        printf("init: mounted /workspace\n");
-    }
 
     // creates the server socket
     int server = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -285,6 +291,7 @@ int main(void) {
         if (conn < 0) continue;
         uint32_t type, length;
         while (recv_frame(conn, &type, payload, &length) == 0) {
+            if (type == MSG_EXEC || type == MSG_EXEC_PTY) ensure_workspace();
             if (type == MSG_EXEC) run_command(conn, payload, length);
             if (type == MSG_EXEC_PTY) run_pty(conn, payload, length);
         }
