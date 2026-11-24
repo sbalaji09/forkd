@@ -9,3 +9,8 @@ test: proto_test.c proto.h
 	clang -Wall proto_test.c -o proto_test && ./proto_test
 
 .PHONY: guest test
+
+escape-test: forkd
+	tests/escape/run.sh
+
+.PHONY: escape-test

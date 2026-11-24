@@ -15,9 +15,14 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <linux/vm_sockets.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include "../proto.h"
 
 #define PORT 1024
+#define PROXY_VSOCK_PORT 1025
+#define PROXY_LOCAL_PORT 3128
 #define MAX_ARGS 256
 
 static char payload[MAX_PAYLOAD];
@@ -75,6 +80,60 @@ static void ensure_workspace(void) {
     if (mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0) {
         mounted = 1;
         printf("init: mounted /workspace\n");
+    }
+}
+
+static void bring_up_loopback(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    struct ifreq ifr = { 0 };
+    strcpy(ifr.ifr_name, "lo");
+    if (fd >= 0 && ioctl(fd, SIOCGIFFLAGS, &ifr) == 0) {
+        ifr.ifr_flags |= IFF_UP;
+        ioctl(fd, SIOCSIFFLAGS, &ifr);
+    }
+    if (fd >= 0) close(fd);
+}
+
+static void relay(int a, int b) {
+    struct pollfd fds[2] = { { .fd = a, .events = POLLIN }, { .fd = b, .events = POLLIN } };
+    int open_dirs = 2;
+    char buf[16384];
+    while (open_dirs > 0 && poll(fds, 2, -1) >= 0) {
+        for (int i = 0; i < 2; i++) {
+            if (fds[i].fd < 0 || fds[i].revents == 0) continue;
+            ssize_t n = read(fds[i].fd, buf, sizeof buf);
+            int other = i == 0 ? b : a;
+            if (n > 0 && write_all(other, buf, (size_t)n) == 0) continue;
+            shutdown(other, SHUT_WR);
+            fds[i].fd = -1;
+            open_dirs--;
+        }
+    }
+}
+
+static void start_proxy_relay(void) {
+    if (fork() != 0) return;
+    signal(SIGCHLD, SIG_IGN);
+    int server = socket(AF_INET, SOCK_STREAM, 0);
+    int on = 1;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(PROXY_LOCAL_PORT) };
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(server, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(server, 64) != 0) {
+        perror("init: proxy relay");
+        _exit(1);
+    }
+    for (;;) {
+        int client = accept(server, NULL, NULL);
+        if (client < 0) continue;
+        if (fork() == 0) {
+            close(server);
+            int host = socket(AF_VSOCK, SOCK_STREAM, 0);
+            struct sockaddr_vm hostAddr = { .svm_family = AF_VSOCK, .svm_cid = VMADDR_CID_HOST, .svm_port = PROXY_VSOCK_PORT };
+            if (host >= 0 && connect(host, (struct sockaddr *)&hostAddr, sizeof hostAddr) == 0) relay(client, host);
+            _exit(0);
+        }
+        close(client);
     }
 }
 
@@ -266,6 +325,15 @@ int main(void) {
         printf("init: no root disk, using busybox from the initrd\n");
         setenv("PATH", "/bin", 1);
     }
+    bring_up_loopback();
+    start_proxy_relay();
+    setenv("HTTPS_PROXY", "http://127.0.0.1:3128", 1);
+    setenv("HTTP_PROXY", "http://127.0.0.1:3128", 1);
+    setenv("https_proxy", "http://127.0.0.1:3128", 1);
+    setenv("http_proxy", "http://127.0.0.1:3128", 1);
+    setenv("NO_PROXY", "localhost,127.0.0.1", 1);
+    setenv("no_proxy", "localhost,127.0.0.1", 1);
+    setenv("NODE_USE_ENV_PROXY", "1", 1);
     mkdir("/dev/pts", 0755);
     mount("devpts", "/dev/pts", "devpts", 0, NULL);
     mkdir("/workspace", 0755);

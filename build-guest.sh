@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 
 REPO=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64
 WORK=guest/work
-ROOTFS_PACKAGES="alpine-baselayout busybox busybox-binsh bash coreutils git nodejs npm python3 py3-pip make ca-certificates"
+ROOTFS_PACKAGES="alpine-baselayout busybox busybox-binsh bash coreutils curl git nodejs npm python3 py3-pip make ca-certificates"
 mkdir -p guest
 
 VERSION=${KERNEL_VERSION:-$(curl -fsSL "$REPO/APKINDEX.tar.gz" | tar -xzOf - APKINDEX 2>/dev/null \

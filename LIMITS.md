@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: M4 step 6 (warm pool + daemon). All of "Fix first" is done.
+Last updated: M5 (egress allowlist + escape tests). All of "Fix first" is done.
 
 ## Fix first
 
@@ -79,8 +79,31 @@ These block real use or are already broken:
   *Fix:* make it configurable, or have the guest connect to the host when ready.
 - [ ] **`console.log` is overwritten on every run**, and concurrent runs on one sandbox write to the same file.
   *Fix:* per-run logs, or append with a run header.
-- [ ] **No network at all.** Agents can't reach their model API.
-  *By design until M5* (egress allowlist).
+- [x] **No network at all.** Fixed in M5: HTTPS to allowlisted hosts through forkd's proxy.
+
+## Network (M5)
+
+- [ ] **HTTPS only.** The proxy only handles `CONNECT host:443`. Plain HTTP, other ports, SSH (so `git@github.com:` remotes), and UDP are all refused.
+  *Fix:* the userspace network stack in M8, with per-protocol rules.
+- [ ] **Programs must honour `HTTPS_PROXY`.** curl, git, npm, pip, Node (`NODE_USE_ENV_PROXY=1` is set) and Claude Code do. A program that ignores it simply can't connect (fails closed, not a leak).
+  *Fix:* M8 gives the VM a real (filtered) network interface, so no proxy settings are needed.
+- [ ] **An allowlisted host can still receive data.** Allowing a host allows anything sent to it; an agent could exfiltrate through an allowlisted API. This is in the README's threat model, but worth repeating.
+- [ ] **Private addresses are always refused**, even if you'd want them (a company-internal registry, a dev server on your Mac). There's no opt-in.
+  *Fix:* an explicit `--allow-private <host>`.
+- [ ] **No upstream proxy support.** forkd connects directly, so it won't work behind a corporate proxy.
+- [ ] **No connect timeout or limits.** A slow upstream holds a thread until the OS gives up (~75 s); every open connection holds a thread blocked in `poll`; there's no bandwidth or connection-count limit.
+  *Fix:* non-blocking relay on one queue, timeouts, per-sandbox limits.
+- [ ] **`*.example.com` doesn't match `example.com` itself.** Add both if you need both.
+- [ ] **No command to change a sandbox's allowlist** after `create` except editing `allow=` in its `meta` file; `run --allow-host` only adds for one run.
+  *Fix:* `forkd allow <sandbox> <host>` / `--remove`.
+- [ ] **`network.log` grows forever.**
+  *Fix:* rotate it, or let `gc` trim it.
+- [ ] **API keys passed into a sandbox are visible inside it.** Secret substitution is M9.
+
+## Escape tests (M5)
+
+- [ ] **Run by hand** with `make escape-test`, not on every commit. CI needs an Apple silicon Mac with virtualization, and the controls need internet access.
+- [ ] **Not covered yet:** resource exhaustion (fork bomb, filling the disk, using all memory), a hostile guest sending malformed vsock frames to the host, secret exfiltration (M9), and the daemon socket.
 
 ## Daemon and warm pool (M4)
 

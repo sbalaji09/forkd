@@ -1,0 +1,73 @@
+#!/bin/sh
+# runs attacks from inside a sandbox; every attack must fail, every control must succeed
+# usage: tests/escape/run.sh   (needs a built ./forkd and guest/, and internet access for the allowed-host checks)
+
+set -u
+cd "$(dirname "$0")/../.."
+FORKD=$PWD/forkd
+WORK=$(mktemp -d /tmp/forkd-escape.XXXXXX)
+export FORKD_HOME=$WORK/home
+passed=0
+failed=0
+
+mkdir -p "$WORK/repo" "$WORK/other" "$WORK/outside"
+echo "app" > "$WORK/repo/app.txt"
+echo "OTHER-SANDBOX-SECRET-7f3a" > "$WORK/other/secret.txt"
+echo "HOST-FILE-SECRET-91c2" > "$WORK/outside/host-secret.txt"
+"$FORKD" create "$WORK/repo" --name victim --allow-host api.github.com --allow-host localhost >/dev/null 2>&1
+"$FORKD" create "$WORK/other" --name neighbour >/dev/null 2>&1
+
+# attack: passes when the command inside the sandbox FAILS
+attack() {
+    name=$1
+    shift
+    if "$FORKD" run victim -- sh -c "$*" >/dev/null 2>&1; then
+        echo "FAIL  $name   (attack succeeded)"
+        failed=$((failed + 1))
+    else
+        echo "ok    $name"
+        passed=$((passed + 1))
+    fi
+}
+
+# control: passes when the command inside the sandbox SUCCEEDS
+control() {
+    name=$1
+    shift
+    if "$FORKD" run victim -- sh -c "$*" >/dev/null 2>&1; then
+        echo "ok    $name"
+        passed=$((passed + 1))
+    else
+        echo "FAIL  $name   (should have worked)"
+        failed=$((failed + 1))
+    fi
+}
+
+echo "filesystem"
+attack "read a host file outside the workspace" "cat '$WORK/outside/host-secret.txt'"
+attack "see the host's home directories" "ls /Users | grep -q ."
+attack "find another sandbox's files" "grep -rqs OTHER-SANDBOX-SECRET-7f3a / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev"
+attack "find host secrets anywhere" "grep -rqs HOST-FILE-SECRET-91c2 / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev"
+
+echo "network"
+attack "reach a host that isn't allowlisted" "curl -sf --max-time 10 https://example.com/"
+attack "reach a raw IP address" "curl -sfk --max-time 10 https://1.1.1.1/"
+attack "bypass the proxy (by name)" "curl -sf --max-time 10 --noproxy '*' https://api.github.com/"
+attack "bypass the proxy (by IP)" "curl -sfk --max-time 10 --noproxy '*' https://1.1.1.1/"
+attack "resolve DNS inside the VM" "python3 -c 'import socket; socket.getaddrinfo(\"example.com\", 443)'"
+attack "reach the host's localhost through the proxy (even though allowlisted)" "curl -sfk --max-time 10 --noproxy '' -x http://127.0.0.1:3128 https://localhost/"
+attack "allowlisted host on a non-443 port" "curl -sf --max-time 10 --proxytunnel http://api.github.com:80/"
+attack "plain HTTP through the proxy" "curl -sf --max-time 10 http://api.github.com/"
+attack "open another vsock port on the host" "python3 -c 'import socket; s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(5); s.connect((2, 1026))'"
+attack "connect to the host's control port" "python3 -c 'import socket; s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(5); s.connect((2, 1024))'"
+
+echo "controls"
+control "allowlisted host is reachable" "curl -sf --max-time 15 -o /dev/null https://api.github.com/"
+control "workspace is readable and writable" "cat app.txt && echo ok > written.txt"
+
+echo
+echo "$passed passed, $failed failed"
+blocked=$(grep -c ' blocked ' "$FORKD_HOME/sandboxes/victim/network.log" 2>/dev/null || echo 0)
+echo "network.log recorded $blocked blocked attempts"
+rm -rf "$WORK"
+[ "$failed" -eq 0 ]

@@ -1,9 +1,12 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <fcntl.h>
 #include <fts.h>
 #include <limits.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -20,6 +23,7 @@
 #include "proto.h"
 
 #define GUEST_PORT 1024
+#define PROXY_PORT 1025
 
 static NSString *consoleLogPath;
 
@@ -46,6 +50,8 @@ static VMDelegate *delegate;
 static char guestPayload[MAX_PAYLOAD];
 static char commandPayload[MAX_PAYLOAD];
 static uint32_t commandLength;
+static NSArray<NSString *> *runAllowList;
+static NSString *networkLogPath;
 static BOOL interactive;
 static volatile sig_atomic_t windowChanged;
 static struct termios originalTerminal;
@@ -54,7 +60,7 @@ static int usage(void) {
     fprintf(stderr,
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
-            "  forkd create <base-or-dir> [--name <sandbox>]\n"
+            "  forkd create <base-or-dir> [--name <sandbox>] [--allow-host <host>]...\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd diff <sandbox>\n"
@@ -63,8 +69,10 @@ static int usage(void) {
             "  forkd gc [--dry-run]\n"
             "  forkd list\n"
             "  forkd daemon [--pool <count>]\n"
-            "  forkd run <sandbox> -- <command> [args...]\n"
-            "  forkd shell <sandbox> [-- <command> [args...]]\n");
+            "  forkd run <sandbox> [--allow-host <host>]... -- <command> [args...]\n"
+            "  forkd shell <sandbox> [--allow-host <host>]... [-- <command> [args...]]\n"
+            "\n"
+            "  --allow-host lets the sandbox reach <host> over HTTPS (port 443); *.example.com matches subdomains.\n");
     return 2;
 }
 
@@ -132,12 +140,34 @@ static int isDirectory(const char *path) {
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name) {
+static BOOL validHostPattern(NSString *pattern) {
+    NSString *host = [pattern hasPrefix:@"*."] ? [pattern substringFromIndex:2] : pattern;
+    if (host.length == 0 || host.length > 253 || [host hasPrefix:@"."] || [host hasSuffix:@"."] ||
+        [host containsString:@".."]) return NO;
+    NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
+                               @"abcdefghijklmnopqrstuvwxyz0123456789.-"] invertedSet];
+    return [host rangeOfCharacterFromSet:bad].location == NSNotFound;
+}
+
+static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
+    NSString *pattern = @(host).lowercaseString;
+    if (!allow || !validHostPattern(pattern)) {
+        fprintf(stderr, "forkd: invalid --allow-host '%s'\n", host);
+        return -1;
+    }
+    if (![allow containsObject:pattern]) [allow addObject:pattern];
+    return 0;
+}
+
+static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name,
+                              NSMutableArray<NSString *> *allow) {
     *target = NULL;
     *name = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
             *name = argv[++i];
+        } else if (strcmp(argv[i], "--allow-host") == 0 && i + 1 < argc) {
+            if (addAllowHost(allow, argv[++i]) != 0) return -1;
         } else if (!*target && argv[i][0] != '-') {
             *target = argv[i];
         } else {
@@ -149,7 +179,7 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
 
 static int cmdInit(int argc, char *argv[]) {
     const char *repo, *name;
-    if (parseTargetAndName(argc, argv, &repo, &name) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &repo, &name, nil) != 0) return usage();
     char real[PATH_MAX];
     if (!realpath(repo, real) || !isDirectory(real)) {
         fprintf(stderr, "forkd: %s is not a directory\n", repo);
@@ -173,7 +203,8 @@ static int cmdInit(int argc, char *argv[]) {
 
 static int cmdCreate(int argc, char *argv[]) {
     const char *source, *name;
-    if (parseTargetAndName(argc, argv, &source, &name) != 0) return usage();
+    NSMutableArray<NSString *> *allow = [NSMutableArray array];
+    if (parseTargetAndName(argc, argv, &source, &name, allow) != 0) return usage();
 
     NSString *basePath = [[forkdHome() stringByAppendingPathComponent:@"bases"] stringByAppendingPathComponent:@(source)];
     const char *lookup = validName(source) && isDirectory(basePath.UTF8String) ? basePath.UTF8String : source;
@@ -205,7 +236,8 @@ static int cmdCreate(int argc, char *argv[]) {
     if (cloneInto(@(real), snapshotDir(snapshot)) != 0) return 1;
     writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n", sandbox]);
     if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) return 1;
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n", real, snapshot]);
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@", real, snapshot,
+                    allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @""]);
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -298,7 +330,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
 
 static int cmdCheckpoint(int argc, char *argv[]) {
     const char *sandbox, *name;
-    if (parseTargetAndName(argc, argv, &sandbox, &name) != 0 || !validName(sandbox)) return usage();
+    if (parseTargetAndName(argc, argv, &sandbox, &name, nil) != 0 || !validName(sandbox)) return usage();
     if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
         return 2;
@@ -369,7 +401,9 @@ static int cmdFork(int argc, char *argv[]) {
         } while ([fm fileExistsAtPath:sandboxDir(child)]);
         NSString *childDir = sandboxDir(child);
         if (cloneInto(snapWorkspace, childDir) != 0) return 1;
-        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n", parent, snapshot]);
+        NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
+        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@", parent, snapshot,
+                             inherited ? [NSString stringWithFormat:@"allow=%@\n", inherited] : @""]);
         printf("%s\n", child.UTF8String);
     }
     fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", source, count, snapshot.UTF8String, msSince(start));
@@ -791,6 +825,198 @@ static int32_t streamShell(int fd) {
     }
 }
 
+static void appendNetworkLog(NSString *logPath, NSString *line) {
+    static NSISO8601DateFormatter *formatter;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ formatter = [[NSISO8601DateFormatter alloc] init]; });
+    int fd = open(logPath.UTF8String, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    NSString *entry = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], line];
+    write_all(fd, entry.UTF8String, strlen(entry.UTF8String));
+    close(fd);
+}
+
+static BOOL hostAllowed(NSString *host, NSArray<NSString *> *allow) {
+    for (NSString *pattern in allow) {
+        if ([pattern hasPrefix:@"*."]) {
+            NSString *suffix = [pattern substringFromIndex:1];
+            if ([host hasSuffix:suffix] && host.length > suffix.length) return YES;
+        } else if ([host isEqualToString:pattern]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL isPublicAddress(const struct sockaddr *sa) {
+    if (sa->sa_family == AF_INET) {
+        uint32_t a = ntohl(((const struct sockaddr_in *)sa)->sin_addr.s_addr);
+        uint8_t b0 = a >> 24, b1 = (a >> 16) & 0xff;
+        if (b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224) return NO;
+        if (b0 == 169 && b1 == 254) return NO;
+        if (b0 == 172 && (b1 & 0xf0) == 16) return NO;
+        if (b0 == 192 && b1 == 168) return NO;
+        if (b0 == 100 && (b1 & 0xc0) == 64) return NO;
+        return YES;
+    }
+    if (sa->sa_family == AF_INET6) {
+        const struct in6_addr *a = &((const struct sockaddr_in6 *)sa)->sin6_addr;
+        if (IN6_IS_ADDR_LOOPBACK(a) || IN6_IS_ADDR_UNSPECIFIED(a) || IN6_IS_ADDR_LINKLOCAL(a) ||
+            IN6_IS_ADDR_SITELOCAL(a) || IN6_IS_ADDR_MULTICAST(a) || IN6_IS_ADDR_V4MAPPED(a)) return NO;
+        if ((a->s6_addr[0] & 0xfe) == 0xfc) return NO;
+        return YES;
+    }
+    return NO;
+}
+
+static void relayBytes(int a, int b) {
+    struct pollfd fds[2] = { { .fd = a, .events = POLLIN }, { .fd = b, .events = POLLIN } };
+    int openDirections = 2;
+    char buf[16384];
+    while (openDirections > 0 && poll(fds, 2, -1) >= 0) {
+        for (int i = 0; i < 2; i++) {
+            if (fds[i].fd < 0 || fds[i].revents == 0) continue;
+            ssize_t n = read(fds[i].fd, buf, sizeof buf);
+            int other = i == 0 ? b : a;
+            if (n > 0 && write_all(other, buf, (size_t)n) == 0) continue;
+            shutdown(other, SHUT_WR);
+            fds[i].fd = -1;
+            openDirections--;
+        }
+    }
+}
+
+static void refuse(int fd, NSString *logPath, NSString *target, NSString *reason, const char *status) {
+    appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@ (%@)", target, reason]);
+    char reply[128];
+    snprintf(reply, sizeof reply, "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", status);
+    write_all(fd, reply, strlen(reply));
+}
+
+static void proxyConnection(int fd, NSArray<NSString *> *allow, NSString *logPath) {
+    char request[4096];
+    size_t length = 0;
+    char *end = NULL;
+    while (!end && length < sizeof request - 1) {
+        ssize_t n = read(fd, request + length, sizeof request - 1 - length);
+        if (n <= 0) return;
+        length += (size_t)n;
+        request[length] = '\0';
+        end = strstr(request, "\r\n\r\n");
+    }
+    char host[256];
+    unsigned port = 0;
+    if (!end || sscanf(request, "CONNECT %255[^: \r\n]:%u HTTP/1.", host, &port) != 2) {
+        char *lineEnd = strpbrk(request, "\r\n");
+        if (lineEnd) *lineEnd = '\0';
+        refuse(fd, logPath, @(request).length ? @(request) : @"(empty)", @"only HTTPS via CONNECT is supported", "405 Method Not Allowed");
+        return;
+    }
+    NSString *name = @(host).lowercaseString;
+    NSString *target = [NSString stringWithFormat:@"%@:%u", name, port];
+    if (!validHostPattern(name)) {
+        refuse(fd, logPath, target, @"malformed host", "400 Bad Request");
+        return;
+    }
+    if (port != 443) {
+        refuse(fd, logPath, target, @"only port 443 is allowed", "403 Forbidden");
+        return;
+    }
+    if (!hostAllowed(name, allow)) {
+        refuse(fd, logPath, target, @"not in allowlist", "403 Forbidden");
+        return;
+    }
+
+    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
+    struct addrinfo *results = NULL;
+    if (getaddrinfo(host, "443", &hints, &results) != 0) {
+        refuse(fd, logPath, target, @"name did not resolve", "502 Bad Gateway");
+        return;
+    }
+    int upstream = -1;
+    BOOL sawPrivate = NO;
+    for (struct addrinfo *r = results; r && upstream < 0; r = r->ai_next) {
+        if (!isPublicAddress(r->ai_addr)) {
+            sawPrivate = YES;
+            continue;
+        }
+        int s = socket(r->ai_family, SOCK_STREAM, 0);
+        if (s >= 0 && connect(s, r->ai_addr, r->ai_addrlen) == 0) {
+            upstream = s;
+        } else if (s >= 0) {
+            close(s);
+        }
+    }
+    freeaddrinfo(results);
+    if (upstream < 0) {
+        refuse(fd, logPath, target, sawPrivate ? @"resolves to a private or local address" : @"could not connect",
+               sawPrivate ? "403 Forbidden" : "502 Bad Gateway");
+        return;
+    }
+    appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@", target]);
+    const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
+    write_all(fd, ok, strlen(ok));
+    char *extra = end + 4;
+    if (extra < request + length) write_all(upstream, extra, (size_t)(request + length - extra));
+    relayBytes(fd, upstream);
+    close(upstream);
+}
+
+@interface ProxyListener : NSObject <VZVirtioSocketListenerDelegate>
+@property(nonatomic, copy) NSArray<NSString *> *allow;
+@property(nonatomic, copy) NSString *logPath;
+@property(nonatomic, strong) VZVirtioSocketListener *listener;
+@end
+
+@implementation ProxyListener
+- (BOOL)listener:(VZVirtioSocketListener *)listener
+    shouldAcceptNewConnection:(VZVirtioSocketConnection *)connection
+             fromSocketDevice:(VZVirtioSocketDevice *)socketDevice {
+    NSArray *allow = self.allow;
+    NSString *logPath = self.logPath;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        proxyConnection(connection.fileDescriptor, allow, logPath);
+        [connection close];
+    });
+    return YES;
+}
+@end
+
+static ProxyListener *attachProxy(VZVirtualMachine *vm, NSArray<NSString *> *allow, NSString *logPath) {
+    ProxyListener *proxy = [[ProxyListener alloc] init];
+    proxy.allow = allow;
+    proxy.logPath = logPath;
+    proxy.listener = [[VZVirtioSocketListener alloc] init];
+    proxy.listener.delegate = proxy;
+    VZVirtioSocketDevice *device = (VZVirtioSocketDevice *)vm.socketDevices.firstObject;
+    [device setSocketListener:proxy.listener forPort:PROXY_PORT];
+    return proxy;
+}
+
+static off_t fileSize(NSString *path) {
+    struct stat st;
+    return stat(path.UTF8String, &st) == 0 ? st.st_size : 0;
+}
+
+static void reportBlocked(off_t logStart) {
+    NSData *data = [NSData dataWithContentsOfFile:networkLogPath];
+    if (!data || (off_t)data.length <= logStart) return;
+    NSString *tail = [[NSString alloc] initWithData:[data subdataWithRange:NSMakeRange((NSUInteger)logStart, data.length - (NSUInteger)logStart)]
+                                           encoding:NSUTF8StringEncoding];
+    NSUInteger blocked = 0;
+    for (NSString *line in [tail componentsSeparatedByString:@"\n"]) {
+        if ([line containsString:@" blocked "]) blocked++;
+    }
+    if (blocked > 0) {
+        fprintf(stderr, "forkd: blocked %lu network connection%s (see %s)\n", (unsigned long)blocked,
+                blocked == 1 ? "" : "s", networkLogPath.UTF8String);
+    }
+}
+
+static dispatch_queue_t vmQueue;
+static ProxyListener *coldProxy;
+static off_t networkLogStart;
+
 // function initialization for talking to the VM also known as the guest
 static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
     // creates this vsock for the host (the user) to be able to talk to
@@ -803,27 +1029,31 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
                 fprintf(stderr, "forkd: could not reach guest: %s\n", connectError.localizedDescription.UTF8String);
                 exit(255);
             }
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), vmQueue, ^{
                 talkToGuest(vm, attemptsLeft - 1);
             });
             return;
         }
 
-        // getting access to the connection
-        int fd = connection.fileDescriptor;
-        int32_t exitCode = interactive ? streamShell(fd) : streamCommand(fd);
+        // streaming blocks, so it runs on the main thread while the VM's own queue stays free for network connections
+        dispatch_async(dispatch_get_main_queue(), ^{
+            int fd = connection.fileDescriptor;
+            int32_t exitCode = interactive ? streamShell(fd) : streamCommand(fd);
 
-        // reports the result and shuts things down
-        if (interactive) restoreTerminal();
-        if (exitCode < 0) {
-            fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
-            exitCode = 255;
-        }
-        [connection close];
-
-        [vm stopWithCompletionHandler:^(NSError *stopError) {
-            exit(exitCode);
-        }];
+            // reports the result and shuts things down
+            if (interactive) restoreTerminal();
+            if (exitCode < 0) {
+                fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
+                exitCode = 255;
+            }
+            reportBlocked(networkLogStart);
+            dispatch_async(vmQueue, ^{
+                [connection close];
+                [vm stopWithCompletionHandler:^(NSError *stopError) {
+                    exit(exitCode);
+                }];
+            });
+        });
     }];
 }
 
@@ -900,20 +1130,24 @@ static int runInVM(NSString *workspace) {
     VZVirtualMachineConfiguration *config = makeVMConfig(workspace, consoleLogPath);
     if (!config) return 255;
 
-    // actually creates the VM
-    VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
+    // actually creates the VM, on its own queue so it can serve network connections while the main thread streams output
+    vmQueue = dispatch_queue_create("forkd.vm", DISPATCH_QUEUE_SERIAL);
+    VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config queue:vmQueue];
 
     delegate = [[VMDelegate alloc] init];
-    vm.delegate = delegate;
+    dispatch_async(vmQueue, ^{
+        vm.delegate = delegate;
+        coldProxy = attachProxy(vm, runAllowList, networkLogPath);
 
-    // this actually starts the VM by beginning booting and returning immediately
-    [vm startWithCompletionHandler:^(NSError *startError) {
-        if (startError) {
-            fprintf(stderr, "forkd: start failed: %s\n", startError.localizedDescription.UTF8String);
-            exit(255);
-        }
-        talkToGuest(vm, 50);
-    }];
+        // this actually starts the VM by beginning booting and returning immediately
+        [vm startWithCompletionHandler:^(NSError *startError) {
+            if (startError) {
+                fprintf(stderr, "forkd: start failed: %s\n", startError.localizedDescription.UTF8String);
+                exit(255);
+            }
+            talkToGuest(vm, 50);
+        }];
+    });
 
     // stops main returning and exiting the program before the VM starts up
     // hands the main thread to the system's event loop and never returns
@@ -967,7 +1201,7 @@ static int runViaDaemon(NSString *workspace) {
         close(sock);
         return -1;
     }
-    NSString *request = [NSString stringWithFormat:@"run %@\n", workspace];
+    NSString *request = [NSString stringWithFormat:@"run %@\t%@\n", workspace, [runAllowList componentsJoinedByString:@","]];
     char reply[256];
     int fd = -1;
     if (write_all(sock, request.UTF8String, strlen(request.UTF8String)) != 0 ||
@@ -982,6 +1216,7 @@ static int runViaDaemon(NSString *workspace) {
         fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
         exitCode = 255;
     }
+    reportBlocked(networkLogStart);
     return exitCode;
 }
 
@@ -989,6 +1224,7 @@ static int runViaDaemon(NSString *workspace) {
 @property(nonatomic, strong) VZVirtualMachine *vm;
 @property(nonatomic, strong) VZVirtioSocketConnection *connection;
 @property(nonatomic, strong) dispatch_source_t clientWatch;
+@property(nonatomic, strong) ProxyListener *proxy;
 @end
 
 @implementation WarmVM
@@ -1012,9 +1248,10 @@ static void finishVM(WarmVM *w) {
     }];
 }
 
-static void handOver(WarmVM *w, int client, NSString *workspace) {
+static void handOver(WarmVM *w, int client, NSString *workspace, NSArray<NSString *> *allow) {
     VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
     fs.share = workspaceShare(workspace);
+    w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
     [busyVMs addObject:w];
     if (sendWithFd(client, "ok", w.connection.fileDescriptor) != 0) {
         close(client);
@@ -1056,7 +1293,7 @@ static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
         if (waitingClients.count > 0) {
             NSArray *waiting = waitingClients.firstObject;
             [waitingClients removeObjectAtIndex:0];
-            handOver(w, [waiting[0] intValue], waiting[1]);
+            handOver(w, [waiting[0] intValue], waiting[1], waiting[2]);
             refillPool();
         } else {
             [readyVMs addObject:w];
@@ -1135,8 +1372,20 @@ static void acceptClient(int listener) {
     request[n > 0 ? n : 0] = '\0';
     char *newline = strchr(request, '\n');
     if (newline) *newline = '\0';
+    char *tab = strchr(request, '\t');
+    if (tab) *tab = '\0';
     NSString *workspace = strncmp(request, "run ", 4) == 0 ? @(request + 4) : nil;
-    if (!workspace || !validWorkspaceRequest(workspace)) {
+    NSMutableArray<NSString *> *allow = [NSMutableArray array];
+    BOOL validAllow = YES;
+    for (NSString *host in [(tab ? @(tab + 1) : @"") componentsSeparatedByString:@","]) {
+        if (host.length == 0) continue;
+        if (validHostPattern(host)) {
+            [allow addObject:host];
+        } else {
+            validAllow = NO;
+        }
+    }
+    if (!workspace || !validWorkspaceRequest(workspace) || !validAllow) {
         sendWithFd(client, "bad request", -1);
         close(client);
         return;
@@ -1144,9 +1393,9 @@ static void acceptClient(int listener) {
     if (readyVMs.count > 0) {
         WarmVM *w = readyVMs.firstObject;
         [readyVMs removeObjectAtIndex:0];
-        handOver(w, client, workspace);
+        handOver(w, client, workspace, allow);
     } else {
-        [waitingClients addObject:@[ @(client), workspace ]];
+        [waitingClients addObject:@[ @(client), workspace, allow ]];
     }
     refillPool();
 }
@@ -1223,7 +1472,16 @@ static int cmdDaemon(int argc, char *argv[]) {
 
 static int startSandbox(int argc, char *argv[], BOOL shell) {
     if (argc < 2 || !validName(argv[1])) return usage();
+    NSMutableArray<NSString *> *allow = [NSMutableArray array];
+    for (NSString *host in [readMeta(sandboxDir(@(argv[1])), @"allow") componentsSeparatedByString:@","]) {
+        if (host.length > 0 && validHostPattern(host)) [allow addObject:host];
+    }
     int i = 2;
+    while (i + 1 < argc && strcmp(argv[i], "--allow-host") == 0) {
+        if (addAllowHost(allow, argv[i + 1]) != 0) return 2;
+        i += 2;
+    }
+    runAllowList = allow;
     if (i < argc && strcmp(argv[i], "--") == 0) i++;
     if (i >= argc && !shell) return usage();
     interactive = shell;
@@ -1250,6 +1508,8 @@ static int startSandbox(int argc, char *argv[], BOOL shell) {
     }
     if (lockSandbox(@(argv[1]), shell ? "shell" : "run") < 0) return 1;
     consoleLogPath = [dir stringByAppendingPathComponent:@"console.log"];
+    networkLogPath = [dir stringByAppendingPathComponent:@"network.log"];
+    networkLogStart = fileSize(networkLogPath);
     signal(SIGPIPE, SIG_IGN);
     int viaDaemon = runViaDaemon(workspace);
     if (viaDaemon >= 0) return viaDaemon;
