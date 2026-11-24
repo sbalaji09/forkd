@@ -1,0 +1,108 @@
+{
+  "date": "2026-11-24",
+  "machine": "Apple M4",
+  "memory_gb": 32,
+  "macos": "26.2",
+  "docker": "28.0.4",
+  "page_cache": "warm (cold-cache runs need sudo purge; not measured)",
+  "repo": {
+    "node_modules_mb": 419,
+    "node_modules_files": 17846,
+    "next_version": "15.5.29"
+  },
+  "agents": 8,
+  "start": {
+    "worktree + copy + Docker": {
+      "reps": 5,
+      "p50_ms": 21918,
+      "p95_ms": 24093,
+      "files_p50_ms": 20407,
+      "start_p50_ms": 901,
+      "disk_mb_p50": 3328,
+      "times_ms": [
+        20265,
+        21918,
+        22219,
+        24093,
+        19375
+      ]
+    },
+    "worktree + APFS clone + Docker": {
+      "reps": 10,
+      "p50_ms": 19427,
+      "p95_ms": 19644,
+      "files_p50_ms": 18730,
+      "start_p50_ms": 655,
+      "disk_mb_p50": 64,
+      "times_ms": [
+        19443,
+        19444,
+        19357,
+        19411,
+        19211,
+        19466,
+        19207,
+        19346,
+        19644,
+        19608
+      ]
+    },
+    "forkd (cold boot)": {
+      "reps": 10,
+      "p50_ms": 3351,
+      "p95_ms": 3545,
+      "files_p50_ms": 2844,
+      "start_p50_ms": 507,
+      "disk_mb_p50": 83,
+      "times_ms": [
+        3535,
+        3325,
+        3369,
+        3367,
+        3307,
+        3332,
+        3335,
+        3290,
+        3545,
+        3368
+      ]
+    },
+    "forkd (warm pool)": {
+      "reps": 10,
+      "p50_ms": 2924,
+      "p95_ms": 3033,
+      "files_p50_ms": 2821,
+      "start_p50_ms": 92,
+      "disk_mb_p50": 83,
+      "times_ms": [
+        3033,
+        2936,
+        2938,
+        2970,
+        2872,
+        2906,
+        2836,
+        2939,
+        2912,
+        2894
+      ]
+    }
+  },
+  "memory": {
+    "forkd (cold boot)": {
+      "agents_mb": 1281,
+      "idle_pool_mb": 0,
+      "pool_refill_mb": 0
+    },
+    "forkd (warm pool)": {
+      "agents_mb": 1281,
+      "idle_pool_mb": 1225,
+      "pool_refill_mb": 1222
+    },
+    "Docker": {
+      "containers_mb": 6,
+      "docker_vm_growth_mb": 1406,
+      "docker_vm_rss_mb": 1429
+    }
+  }
+}

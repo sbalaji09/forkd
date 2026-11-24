@@ -206,23 +206,41 @@ The success metric is **environment throughput** (resets per second, rollouts pe
 
 ## Benchmarks
 
-Methodology: a real repo with heavy dependencies (a Next.js app, about 1 GB with `node_modules`) on an M4 MacBook Pro (32 GB), reported as p50 and p95 over repeated runs, cold and warm page cache separately.
+Measured 2026-11-24 on an M4 MacBook Pro (32 GB), macOS 26.2, Docker 28.0.4. Repo: a Next.js 15.5 app whose `node_modules` is 419 MB in 17,846 files. Each run starts 8 agents, each with its own copy of the repo and its dependencies, and runs one command in it that checks the dependencies are there. p50 and p95 over 10 runs (5 for the plain-copy baseline). Warm page cache only: cold-cache runs need `sudo purge` and haven't been done.
 
-| Start 8 isolated agents | Time | Extra disk | Extra RAM |
-|---|---|---|---|
-| git worktree + Docker | *to be measured* | *to be measured* | *to be measured* |
-| Apple `container` | *to be measured* | *to be measured* | *to be measured* |
-| **forkd (warm pool)** | *target: ~20 ms* | *target: ~15 MB* | *target: 8 × 256–512 MB* |
-| **forkd (cold boot)** | *target: ~400 ms* | *target: ~15 MB* | *target: 8 × 256–512 MB* |
+| Start 8 isolated agents | p50 | p95 | Copying files | Starting environments | Extra disk |
+|---|---|---|---|---|---|
+| git worktree + `cp -R node_modules` + Docker | 21.9 s | 24.1 s | 20.4 s | 0.90 s | 3,328 MB |
+| git worktree + `cp -c` (APFS clone) + Docker | 19.4 s | 19.6 s | 18.7 s | 0.66 s | 64 MB |
+| Apple `container` | *not measured (not installed)* | | | | |
+| **forkd (cold boot)** | **3.4 s** | 3.5 s | 2.8 s | 0.51 s | 83 MB |
+| **forkd (warm pool)** | **2.9 s** | 3.0 s | 2.8 s | 0.09 s | 83 MB |
 
-| Operation | forkd (target) |
+What the numbers say:
+
+- **Copying dependencies is the whole cost.** For every approach, most of the time goes to giving each agent its own `node_modules`, not to starting containers or VMs.
+- **forkd copies faster because it clones whole folders.** One `clonefile()` on the directory takes about 0.2 s for these 17,846 files; `cp -c` clones them one by one and takes about 2.3 s for the same tree. `forkd create` clones twice (the starting snapshot and the workspace), so creating 8 sandboxes takes 2.8 s.
+- **The warm pool removes VM startup** (0.51 s → 0.09 s for all 8), but with this repo that's a small share of the total.
+
+Memory with 8 agents running:
+
+| | RAM |
 |---|---|
-| Filesystem fork into 4 | milliseconds |
-| Full fork into 4 (512 MB VMs) | a few seconds |
-| gym `reset()` | ~10 ms |
+| forkd: 8 running VMs | 1.3 GB (about 160 MB each) |
+| forkd warm pool: 8 idle VMs kept ready (refilled while agents run) | 1.2 GB |
+| Docker: 8 containers | 6 MB, plus Docker Desktop's VM, which is always running (1.4–3.0 GB resident in our runs) |
+
+Containers are much lighter per agent than VMs: each forkd agent runs its own Linux kernel. That's the price of hardware-level isolation.
+
+| Operation | forkd |
+|---|---|
+| Filesystem fork into 4 (this repo) | 0.92 s p50, 1.08 s p95 (10 runs); scales with file count |
+| Run a command in a warm VM | ~30–60 ms |
+| Full fork into 4 (512 MB VMs) | *target: a few seconds (not built yet)* |
+| gym `reset()` | *target: ~10 ms (not built yet)* |
 | Rollouts/hour vs. Docker environments | *to be measured* |
 
-The harness lives in `bench/` so every number is reproducible with one command.
+Reproduce with `make bench` (sets up the repo with `npm install` in Docker on first run, then writes `bench/results/<date>.json`).
 
 ---
 
@@ -270,7 +288,7 @@ cmake -B build && cmake --build build
 
 ## Roadmap
 
-- [ ] **M1: Baseline.** Reproducible benchmark of git worktree + Docker on the Mac
+- [x] **M1: Baseline.** Reproducible benchmark of git worktree + Docker on the Mac
 - [x] **M2: One microVM.** Boot a minimal Linux guest from C++ with no NIC; run commands over vsock
 - [x] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
 - [x] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`

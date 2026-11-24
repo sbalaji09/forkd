@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: M6 (MCP server). All of "Fix first" is done.
+Last updated: M1 (benchmark). All of "Fix first" is done.
 
 ## Fix first
 
@@ -153,8 +153,8 @@ These block real use or are already broken:
   *Fix:* trash-then-delete-in-background for `rm` (see rm / gc).
 - [ ] **Locks only bind forkd.** They're advisory: editing `~/.forkd` by hand or with other tools ignores them. `flock` is also unreliable on network filesystems, so `~/.forkd` should stay on a local disk.
 - [x] **No `rm` or `gc`.** Fixed in M4 step 5.
-- [ ] **Clone time scales with file count, not size.** ~0.17 s per 20,000 files; a real `node_modules` (100k–300k files) may take 1–2 s per clone, and `fork -n N` makes N+1 clones.
-  *Fix:* pre-clone in the warm pool; share `node_modules` as a read-only base with an overlay in the guest.
+- [ ] **Clone time scales with file count, not size, and it dominates startup.** Measured on the benchmark repo (17,846 files): ~0.2 s per clone. `create` makes two clones (snapshot + workspace), so 8 creates take 2.8 s of the 2.9 s it takes to start 8 agents; `fork -n 4` takes 0.92 s. A bigger `node_modules` (100k–300k files) will be proportionally slower.
+  *Fix:* let creates run in parallel (the store lock only needs to cover picking names); `create --count N` sharing one snapshot; skip the separate snapshot clone by snapshotting lazily; pre-clone in the warm pool; share `node_modules` as a read-only base with an overlay in the guest.
 - [ ] **Repo and `~/.forkd` must be on the same APFS volume** (`clonefile` can't cross volumes). Repos on external drives fail with "Cross-device link".
   *Fix:* fall back to a real copy, or keep a `.forkd` store per volume.
 - [ ] **Can't fork or checkpoint a sandbox while its VM is running.** It's refused (sandbox busy) to avoid snapshotting half-written files, which blocks "fork the agent mid-task".
@@ -208,8 +208,12 @@ These block real use or are already broken:
 
 ## Benchmarks (M3)
 
-- [ ] **No Docker baseline yet (M1 skipped).** The README's headline comparison hasn't been measured.
-- [ ] **Thin methodology:** 3–5 runs, no p50/p95, no cold page cache, synthetic files instead of a real repo.
+- [x] **No Docker baseline yet.** Fixed in M1: `make bench` measures worktree + Docker (plain copy and APFS clone) against forkd cold and warm on a Next.js repo; results in the README and `bench/results/`.
+- [ ] **Warm page cache only.** Cold-cache runs need `sudo purge` between runs.
+- [ ] **One repo, one machine.** A Next.js app with 419 MB / 17,846 files of dependencies, on one M4. Bigger dependency trees and other Macs aren't covered.
+- [ ] **Docker's memory is hard to pin down.** Docker Desktop's VM resident memory varied from 1.4 to 3.0 GB between runs, so "extra RAM for Docker" is reported as the containers' own usage plus that range, not a single number.
+- [ ] **Apple `container` not measured** (not installed on the benchmark machine).
+- [ ] **The Docker baseline copies dependencies; it doesn't reinstall them** (`npm ci` per agent would be slower and depends on the network), so it's the favourable case for Docker.
 - [ ] **virtio-fs is slow for many small files.** Writing 5,000 small files into `/workspace` took 1.0 s vs 59 ms in VM memory (17×); reading them 489 ms vs 37 ms (13×). `npm install` into the workspace (tens of thousands of files) will feel this. `git status` on a small repo was fast (12 ms).
   *Fix:* keep `node_modules` and build output on a per-sandbox block device inside the VM instead of virtio-fs; or a shared read-only `node_modules` base with an overlay.
 - [ ] **Untested:** 8 VMs at once, memory use, `npm install` of a real project (needs network, M5).

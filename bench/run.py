@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Benchmark: start 8 isolated agents, each with its own copy of a Next.js repo and its node_modules.
+
+Compares git worktree + Docker (copying or APFS-cloning node_modules) against forkd (cold boot and warm pool).
+Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and Docker running)
+"""
+
+import json
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FORKD = os.path.join(ROOT, "forkd")
+BENCH = os.environ.get("BENCH_DIR", "/tmp/forkd-bench")
+REPO = os.path.join(BENCH, "repo")
+HOME = os.path.join(BENCH, "home")
+AGENTS = 8
+IMAGE = "node:24-alpine"
+CHECK = "test -d node_modules/next"
+ENV = dict(os.environ, FORKD_HOME=HOME)
+
+PACKAGE_JSON = {
+    "name": "bench-app",
+    "private": True,
+    "version": "1.0.0",
+    "scripts": {"dev": "next dev", "build": "next build", "lint": "eslint ."},
+    "dependencies": {"next": "^15", "react": "^19", "react-dom": "^19"},
+    "devDependencies": {
+        "typescript": "^5",
+        "@types/node": "^22",
+        "@types/react": "^19",
+        "@types/react-dom": "^19",
+        "eslint": "^9",
+        "eslint-config-next": "^15",
+    },
+}
+
+
+def sh(*args, check=True, quiet=True, **kwargs):
+    out = subprocess.DEVNULL if quiet else None
+    return subprocess.run(args, check=check, stdout=out, stderr=out, env=ENV, **kwargs)
+
+
+def free_mb():
+    st = os.statvfs(BENCH)
+    return st.f_bavail * st.f_frsize / 1024 / 1024
+
+
+def disk_used_since(before):
+    subprocess.run(["sync"])
+    return max(0.0, before - free_mb())
+
+
+def parallel(fn, items):
+    with ThreadPoolExecutor(max_workers=len(items)) as pool:
+        results = list(pool.map(fn, items))
+    if not all(results):
+        raise RuntimeError("an agent failed to start")
+
+
+def setup():
+    os.makedirs(BENCH, exist_ok=True)
+    if os.path.isdir(os.path.join(REPO, "node_modules")):
+        return
+    print("setting up the benchmark repo (npm install in Docker, needs network)...", flush=True)
+    os.makedirs(os.path.join(REPO, "app"), exist_ok=True)
+    with open(os.path.join(REPO, "package.json"), "w") as f:
+        json.dump(PACKAGE_JSON, f, indent=2)
+    with open(os.path.join(REPO, ".gitignore"), "w") as f:
+        f.write("node_modules/\n.next/\n")
+    with open(os.path.join(REPO, "app", "page.tsx"), "w") as f:
+        f.write("export default function Page() {\n  return <h1>bench</h1>;\n}\n")
+    with open(os.path.join(REPO, "app", "layout.tsx"), "w") as f:
+        f.write("export default function RootLayout({ children }: { children: React.ReactNode }) {\n"
+                "  return <html lang=\"en\"><body>{children}</body></html>;\n}\n")
+    sh("docker", "pull", "-q", IMAGE)
+    sh("docker", "run", "--rm", "-v", f"{REPO}:/app", "-w", "/app", IMAGE,
+       "npm", "install", "--no-audit", "--no-fund", quiet=False)
+    sh("git", "-C", REPO, "init", "-q")
+    sh("git", "-C", REPO, "add", "-A")
+    sh("git", "-C", REPO, "-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-qm", "bench app")
+
+
+def repo_facts():
+    size = subprocess.run(["du", "-sk", os.path.join(REPO, "node_modules")], capture_output=True, text=True)
+    files = subprocess.run(["find", os.path.join(REPO, "node_modules"), "-type", "f"], capture_output=True, text=True)
+    with open(os.path.join(REPO, "node_modules", "next", "package.json")) as f:
+        next_version = json.load(f)["version"]
+    return {
+        "node_modules_mb": round(int(size.stdout.split()[0]) / 1024),
+        "node_modules_files": len(files.stdout.splitlines()),
+        "next_version": next_version,
+    }
+
+
+# ---------- git worktree + Docker ----------
+
+def docker_agents(clone):
+    worktrees = [os.path.join(BENCH, "wt", f"agent{i}") for i in range(AGENTS)]
+    before = free_mb()
+    start = time.perf_counter()
+    for wt in worktrees:
+        sh("git", "-C", REPO, "worktree", "add", "-q", "--detach", wt)
+    cp = ["cp", "-c", "-R"] if clone else ["cp", "-R"]
+    parallel(lambda wt: sh(*cp, os.path.join(REPO, "node_modules"), os.path.join(wt, "node_modules")).returncode == 0,
+             worktrees)
+    prepared = time.perf_counter()
+    parallel(lambda wt: sh("docker", "run", "--rm", "-v", f"{wt}:/app", "-w", "/app", IMAGE, "sh", "-c", CHECK,
+                           check=False).returncode == 0, worktrees)
+    end = time.perf_counter()
+    disk = disk_used_since(before)
+    for wt in worktrees:
+        shutil.rmtree(wt, ignore_errors=True)
+    sh("git", "-C", REPO, "worktree", "prune")
+    return end - start, prepared - start, end - prepared, disk
+
+
+# ---------- forkd ----------
+
+def forkd_agents():
+    names = [f"agent{i}" for i in range(AGENTS)]
+    before = free_mb()
+    start = time.perf_counter()
+    for name in names:
+        sh(FORKD, "create", REPO, "--name", name)
+    prepared = time.perf_counter()
+    parallel(lambda n: sh(FORKD, "run", n, "--", "sh", "-c", CHECK, check=False).returncode == 0, names)
+    end = time.perf_counter()
+    disk = disk_used_since(before)
+    sh(FORKD, "rm", *names)
+    sh(FORKD, "gc")
+    return end - start, prepared - start, end - prepared, disk
+
+
+def start_daemon(pool):
+    log = open(os.path.join(BENCH, "daemon.log"), "w")
+    daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(pool)], stdout=log, stderr=log, env=ENV)
+    wait_for_pool(pool)
+    return daemon
+
+
+def wait_for_pool(pool, timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with open(os.path.join(BENCH, "daemon.log")) as f:
+            lines = [l for l in f if "warm VM" in l and "ready" in l]
+        if lines and lines[-1].split()[1] == str(pool):
+            return
+        time.sleep(0.2)
+    raise RuntimeError("warm pool never filled")
+
+
+# ---------- memory ----------
+
+def vm_processes():
+    out = subprocess.run(["ps", "-axo", "pid=,rss=,comm="], capture_output=True, text=True).stdout
+    procs = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[2].endswith("com.apple.Virtualization.VirtualMachine"):
+            procs[int(parts[0])] = int(parts[1]) / 1024
+    return procs
+
+
+def memory_forkd(warm):
+    names = [f"mem{i}" for i in range(AGENTS)]
+    for name in names:
+        sh(FORKD, "create", REPO, "--name", name)
+    baseline = set(vm_processes())
+    daemon = start_daemon(AGENTS) if warm else None
+    pool_pids = set(vm_processes()) - baseline
+    idle_pool = sum(vm_processes()[p] for p in pool_pids)
+    runners = [subprocess.Popen([FORKD, "run", n, "--", "sleep", "12"], env=ENV,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for n in names]
+    time.sleep(6)
+    now = vm_processes()
+    agent_pids = pool_pids if warm else set(now) - baseline
+    agents = sum(now.get(p, 0) for p in agent_pids)
+    refill = sum(rss for p, rss in now.items() if p not in baseline and p not in agent_pids)
+    for r in runners:
+        r.wait()
+    if daemon:
+        daemon.terminate()
+        daemon.wait()
+    sh(FORKD, "rm", *names)
+    sh(FORKD, "gc")
+    return {"agents_mb": round(agents), "idle_pool_mb": round(idle_pool), "pool_refill_mb": round(refill)}
+
+
+def memory_docker():
+    names = [f"forkd-bench-mem{i}" for i in range(AGENTS)]
+    before = sum(vm_processes().values())
+    for name in names:
+        sh("docker", "run", "-d", "--rm", "--name", name, "-v", f"{REPO}:/app:ro", IMAGE, "sleep", "30")
+    time.sleep(4)
+    stats = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", *names],
+                           capture_output=True, text=True).stdout.split("\n")
+    containers = 0.0
+    for line in filter(None, stats):
+        used = line.split("/")[0].strip()
+        value, unit = float(used[:-3]), used[-3:]
+        containers += value / 1024 if unit == "KiB" else value * 1024 if unit == "GiB" else value
+    vm_growth = sum(vm_processes().values()) - before
+    for name in names:
+        sh("docker", "rm", "-f", name, check=False)
+    docker_vm = max(vm_processes().values(), default=0)
+    return {"containers_mb": round(containers), "docker_vm_growth_mb": round(max(0, vm_growth)),
+            "docker_vm_rss_mb": round(docker_vm)}
+
+
+# ---------- main ----------
+
+def pct(values, q):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, max(0, round(q * len(ordered) + 0.5) - 1))]
+
+
+def measure(name, fn, reps):
+    times, preps, starts, disks = [], [], [], []
+    for i in range(reps):
+        t, p, s, d = fn()
+        times.append(t)
+        preps.append(p)
+        starts.append(s)
+        disks.append(d)
+        print(f"  {name} run {i + 1}/{reps}: {t * 1000:.0f} ms (files {p * 1000:.0f} + start {s * 1000:.0f}), {d:.0f} MB",
+              flush=True)
+    return {"reps": reps, "p50_ms": round(statistics.median(times) * 1000), "p95_ms": round(pct(times, 0.95) * 1000),
+            "files_p50_ms": round(statistics.median(preps) * 1000), "start_p50_ms": round(statistics.median(starts) * 1000),
+            "disk_mb_p50": round(statistics.median(disks)), "times_ms": [round(t * 1000) for t in times]}
+
+
+def main():
+    reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 10
+    if not os.access(FORKD, os.X_OK):
+        sys.exit("build forkd first: make && make guest")
+    setup()
+    shutil.rmtree(HOME, ignore_errors=True)
+    facts = repo_facts()
+    print(f"repo: Next.js {facts['next_version']}, node_modules {facts['node_modules_mb']} MB "
+          f"in {facts['node_modules_files']} files; {AGENTS} agents; {reps} reps (copy baseline: {max(3, reps // 2)})",
+          flush=True)
+
+    results = {}
+    results["worktree + copy + Docker"] = measure("docker-copy", lambda: docker_agents(clone=False), max(3, reps // 2))
+    results["worktree + APFS clone + Docker"] = measure("docker-clone", lambda: docker_agents(clone=True), reps)
+    results["forkd (cold boot)"] = measure("forkd-cold", forkd_agents, reps)
+    daemon = start_daemon(AGENTS)
+
+    def warm_run():
+        result = forkd_agents()
+        wait_for_pool(AGENTS)
+        return result
+
+    results["forkd (warm pool)"] = measure("forkd-warm", warm_run, reps)
+    daemon.terminate()
+    daemon.wait()
+
+    print("measuring memory with 8 agents alive...", flush=True)
+    memory = {
+        "forkd (cold boot)": memory_forkd(warm=False),
+        "forkd (warm pool)": memory_forkd(warm=True),
+        "Docker": memory_docker(),
+    }
+
+    report = {
+        "date": time.strftime("%Y-%m-%d"),
+        "machine": subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip(),
+        "memory_gb": round(int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout) / 2**30),
+        "macos": platform.mac_ver()[0],
+        "docker": subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"], capture_output=True, text=True).stdout.strip(),
+        "page_cache": "warm (cold-cache runs need sudo purge; not measured)",
+        "repo": facts,
+        "agents": AGENTS,
+        "start": results,
+        "memory": memory,
+    }
+    os.makedirs(os.path.join(ROOT, "bench", "results"), exist_ok=True)
+    path = os.path.join(ROOT, "bench", "results", f"{report['date']}.json")
+    with open(path, "w") as f:
+        json.dump(report, f, indent=2)
+
+    print(f"\nStart {AGENTS} isolated agents ({report['machine']}, {report['memory_gb']} GB, warm page cache)\n")
+    print("| Approach | p50 | p95 | of which: copying files | starting environments | Extra disk |")
+    print("|---|---|---|---|---|---|")
+    for name, r in results.items():
+        print(f"| {name} | {r['p50_ms']} ms | {r['p95_ms']} ms | {r['files_p50_ms']} ms | {r['start_p50_ms']} ms "
+              f"| {r['disk_mb_p50']} MB |")
+    print(f"\nmemory: {json.dumps(memory, indent=2)}")
+    print(f"\nwrote {os.path.relpath(path, ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

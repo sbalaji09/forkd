@@ -14,3 +14,8 @@ escape-test: forkd
 	tests/escape/run.sh
 
 .PHONY: escape-test
+
+bench: forkd
+	bench/run.py
+
+.PHONY: bench
