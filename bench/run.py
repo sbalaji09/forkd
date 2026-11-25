@@ -3,10 +3,11 @@
 
 Compares git worktree + Docker (copying or APFS-cloning node_modules) against forkd (cold boot and warm pool).
 Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and Docker running)
-       bench/run.py --latency [--runs N] [-- CMD...]   (per-step timing of `forkd run -- CMD`, default `true`,
-                                                       against a warm daemon; no Docker)
-       bench/run.py --burst [--runs N]   (N back-to-back `forkd run -- true`, default 40, without waiting for the
-                                          pool to refill: shows whether the pool keeps up; no Docker)
+       bench/run.py --latency [--runs N] [--gap S] [-- CMD...]   (per-step timing of `forkd run -- CMD`, default
+                                          `true`: N first runs, each on a new sandbox from the pool, and N repeat runs
+                                          on one sandbox's kept VM, sleeping S seconds (default 0) before each; no Docker)
+       bench/run.py --burst [--runs N] [--sandboxes K]   (N back-to-back `forkd run -- true`, default 40, spread
+                                          over K sandboxes, default 1, without waiting between runs; no Docker)
 """
 
 import json
@@ -259,9 +260,9 @@ def wait_for_ready_lines(log, count, timeout=60):
         time.sleep(0.01)
 
 
-def traced_run(env, command):
+def traced_run(env, command, sandbox="tiny"):
     spawn = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
-    r = subprocess.run([FORKD, "run", "tiny", "--", *command], env=dict(env, FORKD_TRACE=str(spawn)),
+    r = subprocess.run([FORKD, "run", sandbox, "--", *command], env=dict(env, FORKD_TRACE=str(spawn)),
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     end = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     line = next((l for l in r.stderr.splitlines() if l.startswith("forkd trace: ")), None)
@@ -281,7 +282,8 @@ def traced_run(env, command):
         "wait for a warm VM": t["handover"] - t["parsed"],
         "virtio-fs share swap": t["share"] - t["handover"],
         "proxy attach": t["proxy"] - t["share"],
-        "reply + vsock fd to client": t["fd"] - t["proxy"],
+        "vsock connect to guest": t["connected"] - t["proxy"],
+        "reply + vsock fd to client": t["fd"] - t["connected"],
         "client sends exec": t["sent"] - t["fd"],
         "guest: mount /workspace": g["mounted"],
         "guest: console printf (mounted)": g["mount_logged"] - g["mounted"],
@@ -296,7 +298,12 @@ def traced_run(env, command):
     }
 
 
-def start_tiny_daemon():
+def create_tiny(env, name):
+    subprocess.run([FORKD, "create", os.path.join(BENCH, "tiny"), "--name", name], check=True,
+                   stdout=subprocess.DEVNULL, env=env)
+
+
+def start_tiny_daemon(names=("tiny",)):
     home = os.path.join(BENCH, "latency-home")
     tiny = os.path.join(BENCH, "tiny")
     log = os.path.join(BENCH, "latency-daemon.log")
@@ -305,7 +312,8 @@ def start_tiny_daemon():
     os.makedirs(tiny, exist_ok=True)
     with open(os.path.join(tiny, "README"), "w") as f:
         f.write("one file\n")
-    subprocess.run([FORKD, "create", tiny, "--name", "tiny"], check=True, stdout=subprocess.DEVNULL, env=env)
+    for name in names:
+        create_tiny(env, name)
     with open(log, "w") as out:
         start = time.monotonic()
         daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(LATENCY_POOL)], stdout=out, stderr=out, env=env)
@@ -317,52 +325,64 @@ def start_tiny_daemon():
     return env, log, daemon, time.monotonic() - start
 
 
-def burst(runs):
-    env, log, daemon, fill = start_tiny_daemon()
+def burst(runs, sandboxes):
+    names = [f"tiny-{i}" for i in range(sandboxes)]
+    env, log, daemon, fill = start_tiny_daemon(names)
     try:
         start = time.monotonic()
-        samples = [traced_run(env, ["true"]) for _ in range(runs)]
+        samples = [traced_run(env, ["true"], names[i % sandboxes]) for i in range(runs)]
         elapsed = time.monotonic() - start
     finally:
         daemon.terminate()
         daemon.wait()
     ms = lambda key: [s[key] / 1e6 for s in samples]
     total, wait = ms("total"), ms("wait for a warm VM")
-    print(f"\n{runs} back-to-back `forkd run tiny -- true`, --pool {LATENCY_POOL} (filled in {fill:.2f} s)\n")
+    print(f"\n{runs} back-to-back `forkd run -- true` across {sandboxes} sandbox(es), --pool {LATENCY_POOL} "
+          f"(filled in {fill:.2f} s)\n")
     print(f"runs/s: {runs / elapsed:.1f} ({elapsed:.1f} s)")
     print(f"total ms: p50 {statistics.median(total):.1f}, max {max(total):.0f}")
     print(f"waited for a VM (> 1 ms): {sum(1 for w in wait if w > 1)} of {runs} runs, max {max(wait):.0f} ms")
 
 
-def latency(runs, command):
+def latency(runs, command, gap):
     env, log, daemon, _ = start_tiny_daemon()
     try:
-        samples = []
+        first = []
         for i in range(runs):
-            samples.append(traced_run(env, command))
-            # each run uses up one VM; wait for its replacement so every run gets a warm VM, not a booting one
+            name = f"first-{i}"
+            create_tiny(env, name)
+            # the same idle gap before every traced run in both series: launch and wake-up costs depend on it
+            time.sleep(gap)
+            first.append(traced_run(env, command, name))
+            subprocess.run([FORKD, "rm", name], check=True, stdout=subprocess.DEVNULL, env=env)
+            # each first run takes a pool VM; wait for its replacement so every first run gets a warm one
             wait_for_ready_lines(log, LATENCY_POOL + i + 1)
+        subprocess.run([FORKD, "run", "tiny", "--", *command], check=True, stdout=subprocess.DEVNULL, env=env)
+        time.sleep(1)
+        repeat = []
+        for _ in range(runs):
+            time.sleep(gap)
+            repeat.append(traced_run(env, command))
     finally:
         daemon.terminate()
         daemon.wait()
-    with open(log) as f:
-        finish = [int(l.split("=")[1]) for l in f if "trace finishVM call_us=" in l]
 
     us = lambda ns: f"{ns / 1000:,.0f}"
-    print(f"\n`forkd run tiny -- {' '.join(command)}`, {runs} runs, warm daemon (--pool {LATENCY_POOL}), "
-          f"times in µs, clock resolution 1 µs\n")
-    print("| Step | p50 | p99 |")
-    print("|---|---:|---:|")
-    p50_sum = 0
-    for step in samples[0]:
-        values = [s[step] for s in samples]
-        p50 = statistics.median(values)
-        if step != "total":
-            p50_sum += p50
-        print(f"| {'**total**' if step == 'total' else step} | {us(p50)} | {us(pct(values, 0.99))} |")
-    print(f"\nsum of step p50s: {us(p50_sum)} µs")
-    if finish:
-        print(f"after the client exits (off the critical path): finishVM call p50 {statistics.median(finish):,.0f} µs")
+    print(f"\n`forkd run <sandbox> -- {' '.join(command)}`, {runs} first runs (each on a new sandbox, from the pool) "
+          f"and {runs} repeat runs (one sandbox's kept VM), --pool {LATENCY_POOL}, {gap} s idle before each, times in µs, clock resolution 1 µs\n")
+    print("| Step | first p50 | first p99 | repeat p50 | repeat p99 |")
+    print("|---|---:|---:|---:|---:|")
+    sums = [0, 0]
+    for step in first[0]:
+        cells = []
+        for k, samples in enumerate((first, repeat)):
+            values = [s[step] for s in samples]
+            p50 = statistics.median(values)
+            if step != "total":
+                sums[k] += p50
+            cells += [us(p50), us(pct(values, 0.99))]
+        print(f"| {'**total**' if step == 'total' else step} | " + " | ".join(cells) + " |")
+    print(f"\nsum of step p50s: first {us(sums[0])} µs, repeat {us(sums[1])} µs")
 
 
 def main():
@@ -371,11 +391,14 @@ def main():
             sys.exit("build forkd first: make && make guest")
         runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 200
         command = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ["true"]
-        return latency(runs, command)
+        gap = float(sys.argv[sys.argv.index("--gap") + 1]) if "--gap" in sys.argv else 0
+        return latency(runs, command, gap)
     if "--burst" in sys.argv:
         if not os.access(FORKD, os.X_OK):
             sys.exit("build forkd first: make && make guest")
-        return burst(int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 40)
+        runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 40
+        sandboxes = int(sys.argv[sys.argv.index("--sandboxes") + 1]) if "--sandboxes" in sys.argv else 1
+        return burst(runs, sandboxes)
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 10
     if not os.access(FORKD, os.X_OK):
         sys.exit("build forkd first: make && make guest")

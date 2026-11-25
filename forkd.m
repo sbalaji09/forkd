@@ -1146,7 +1146,6 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         sandboxVMs[workspace] = w;
         w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
         printf("daemon: gave a warm VM to %s\n", workspace.UTF8String);
-        refillPool();
     }
     uint64_t proxied = now();
     w.clients++;
@@ -1156,6 +1155,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         VZVirtioSocketConnection *connection = w.connection;
         w.connection = nil;
         sendConnection(w, client, connection, marks);
+        refillPool();
         return;
     }
     VZVirtioSocketDevice *device = (VZVirtioSocketDevice *)w.vm.socketDevices.firstObject;
