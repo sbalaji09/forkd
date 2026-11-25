@@ -65,6 +65,36 @@ echo "controls"
 control "allowlisted host is reachable" "curl -sf --max-time 15 -o /dev/null https://api.github.com/"
 control "workspace is readable and writable" "cat app.txt && echo ok > written.txt"
 
+echo "kept VM (daemon)"
+"$FORKD" create "$WORK/repo" --name keeper >/dev/null 2>&1
+cat > "$FORKD_HOME/sandboxes/keeper/workspace/tunnel.py" <<'PY'
+import socket
+s = socket.create_connection(("127.0.0.1", 3128))
+s.sendall(b"CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")
+open("/tmp/tunnel.log", "w").write("open " + s.recv(1024).split(b"\r\n")[0].decode() + "\n")
+s.recv(1024)
+open("/tmp/tunnel.log", "a").write("closed\n")
+PY
+"$FORKD" daemon --pool 1 > "$WORK/daemon.log" 2>&1 &
+daemon=$!
+for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
+wide='nohup sh -c "while true; do curl -s -m 5 -o /dev/null -w \"%{http_code}\n\" https://api.github.com/ >> /tmp/curl.log; sleep 0.5; done" >/dev/null 2>&1 &
+nohup python3 tunnel.py >/dev/null 2>&1 &
+sleep 4; grep -q 200 /tmp/curl.log && grep -q "^open HTTP/1.1 200" /tmp/tunnel.log'
+narrow=': > /tmp/curl.log; sleep 4; grep -q . /tmp/curl.log && ! grep -q 200 /tmp/curl.log && grep -q closed /tmp/tunnel.log'
+if ! "$FORKD" run keeper --allow-host api.github.com -- sh -c "$wide" >/dev/null 2>&1; then
+    echo "FAIL  background process loses access after a narrower run   (setup: wide run couldn't reach api.github.com)"
+    failed=$((failed + 1))
+elif "$FORKD" run keeper -- sh -c "$narrow" >/dev/null 2>&1; then
+    echo "ok    background process loses access after a narrower run"
+    passed=$((passed + 1))
+else
+    echo "FAIL  background process loses access after a narrower run   (it kept access)"
+    failed=$((failed + 1))
+fi
+kill "$daemon"
+wait "$daemon" 2>/dev/null
+
 echo
 echo "$passed passed, $failed failed"
 blocked=$(grep -c ' blocked ' "$FORKD_HOME/sandboxes/victim/network.log" 2>/dev/null || echo 0)
