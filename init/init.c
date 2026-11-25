@@ -233,6 +233,7 @@ static void run_command(int conn, char *args, uint32_t length) {
 
     pid_t pid = fork();
     if (pid == 0) {
+        setpgid(0, 0);
         int devnull = open("/dev/null", O_RDONLY);
         dup2(devnull, 0);
         dup2(out[1], 1);
@@ -251,24 +252,33 @@ static void run_command(int conn, char *args, uint32_t length) {
         send_exit(conn, 127);
         return;
     }
+    setpgid(pid, pid);
 
-    struct pollfd fds[2] = {
+    struct pollfd fds[3] = {
         { .fd = out[0], .events = POLLIN },
         { .fd = err[0], .events = POLLIN },
+        { .fd = conn, .events = POLLIN },
     };
     const uint32_t types[2] = { MSG_STDOUT, MSG_STDERR };
     int open_pipes = 2;
+    int host_gone = 0;
     char chunk[4096];
-    while (open_pipes > 0) {
-        if (poll(fds, 2, -1) < 0) {
+    while (open_pipes > 0 && !host_gone) {
+        if (poll(fds, 3, -1) < 0) {
             if (errno == EINTR) continue;
             break;
         }
-        for (int i = 0; i < 2; i++) {
+        if (fds[2].revents) {
+            char byte;
+            ssize_t n = recv(conn, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) host_gone = 1;
+            else if (n > 0) fds[2].fd = -1;
+        }
+        for (int i = 0; i < 2 && !host_gone; i++) {
             if (fds[i].revents == 0) continue;
             ssize_t n = read(fds[i].fd, chunk, sizeof chunk);
             if (n > 0) {
-                if (send_frame(conn, types[i], chunk, (uint32_t)n) != 0) kill(pid, SIGKILL);
+                if (send_frame(conn, types[i], chunk, (uint32_t)n) != 0) host_gone = 1;
             } else if (n == 0 || errno != EINTR) {
                 close(fds[i].fd);
                 fds[i].fd = -1;
@@ -276,13 +286,17 @@ static void run_command(int conn, char *args, uint32_t length) {
             }
         }
     }
+    if (host_gone) killpg(pid, SIGKILL);
+    for (int i = 0; i < 2; i++) {
+        if (fds[i].fd >= 0) close(fds[i].fd);
+    }
 
     mark(G_DRAINED);
 
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     mark(G_REAPED);
-    send_exit(conn, exit_code(status));
+    if (!host_gone) send_exit(conn, exit_code(status));
 }
 
 static void run_pty(int conn, char *args, uint32_t length) {
@@ -436,5 +450,6 @@ int main(void) {
             }
         }
         close(conn);
+        while (waitpid(-1, NULL, WNOHANG) > 0) {}
     }
 }
