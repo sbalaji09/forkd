@@ -1118,6 +1118,7 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     config.serialPorts = @[ console ];
 
     config.socketDevices = @[ [[VZVirtioSocketDeviceConfiguration alloc] init] ];
+    config.entropyDevices = @[ [[VZVirtioEntropyDeviceConfiguration alloc] init] ];
 
     NSURL *rootURL = [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"rootfs.img"]];
     if ([NSFileManager.defaultManager fileExistsAtPath:rootURL.path]) {
