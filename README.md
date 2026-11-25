@@ -238,7 +238,8 @@ Containers are much lighter per agent than VMs: each forkd agent runs its own Li
 | Operation | forkd |
 |---|---|
 | Filesystem fork into 4 (this repo) | 0.92 s p50, 1.08 s p95 (10 runs); scales with file count |
-| Run a command in a warm VM | ~30–60 ms |
+| Run a command, `forkd run -- true` (VM kept between commands) | 2.5 ms p50 busy, 11.6 ms after 0.3 s idle |
+| Run a command over `forkd mcp` (held connection) | 274 µs p50 busy, 3.1 ms after 0.3 s idle |
 | Full fork into 4 (512 MB VMs) | *target: a few seconds (not built yet)* |
 | gym `reset()` | *target: ~10 ms (not built yet)* |
 | Rollouts/hour vs. Docker environments | *to be measured* |
