@@ -18,6 +18,7 @@
 
 uint64_t hostMarks[T_STEPS];
 int tracing;
+FILE *runErrors;
 
 static const char *hostMarkNames[T_STEPS] = { "main", "ready", "fd", "sent", "exit", "done" };
 static uint64_t guestMarks[16];
@@ -26,12 +27,16 @@ static char guestPayload[MAX_PAYLOAD];
 static volatile sig_atomic_t windowChanged;
 static struct termios originalTerminal;
 
+static FILE *errors(void) {
+    return runErrors ? runErrors : stderr;
+}
+
 uint64_t now(void) {
     return clock_gettime_nsec_np(CLOCK_MONOTONIC);
 }
 
 int usage(void) {
-    fprintf(stderr,
+    fprintf(errors(),
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
             "  forkd create <base-or-dir> [--name <sandbox>] [--allow-host <host>]...\n"
@@ -90,21 +95,31 @@ int isDirectory(const char *path) {
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+static int pausesSandbox(const char *command) {
+    return strcmp(command, "checkpoint") == 0 || strcmp(command, "fork") == 0 || strcmp(command, "merge") == 0;
+}
+
 int lockSandbox(const char *name, const char *command) {
     char path[PATH_MAX];
     snprintf(path, sizeof path, "%s/sandboxes/%s/lock", forkdHomePath(), name);
     int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) {
-        fprintf(stderr, "forkd: %s: %s\n", path, strerror(errno));
+        fprintf(errors(), "forkd: %s: %s\n", path, strerror(errno));
         return -1;
     }
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
         char holder[64] = "";
         ssize_t n = pread(fd, holder, sizeof holder - 1, 0);
         holder[n > 0 ? n : 0] = '\0';
-        fprintf(stderr, "forkd: sandbox '%s' is busy (%s)\n", name, holder[0] ? holder : "another forkd command");
-        close(fd);
-        return -1;
+        char holderCommand[16] = "";
+        sscanf(holder, "forkd %15[a-z]", holderCommand);
+        if (!pausesSandbox(command) && !pausesSandbox(holderCommand)) {
+            fprintf(errors(), "forkd: sandbox '%s' is busy (%s)\n", name, holder[0] ? holder : "another forkd command");
+            close(fd);
+            return -1;
+        }
+        fprintf(errors(), "forkd: waiting for %s to finish...\n", holder[0] ? holder : "another forkd command");
+        while (flock(fd, LOCK_EX) != 0 && errno == EINTR) {}
     }
     char holder[64];
     int len = snprintf(holder, sizeof holder, "forkd %s, pid %d", command, getpid());
@@ -131,7 +146,7 @@ static int addAllowHost(struct runRequest *r, const char *host) {
     if (!pattern) abort();
     for (char *p = pattern; *p; p++) *p = (char)tolower((unsigned char)*p);
     if (!validHostPattern(pattern)) {
-        fprintf(stderr, "forkd: invalid --allow-host '%s'\n", host);
+        fprintf(errors(), "forkd: invalid --allow-host '%s'\n", host);
         free(pattern);
         return -1;
     }
@@ -192,7 +207,7 @@ int prepareRun(int argc, char *argv[], int shell, struct runRequest *r) {
     for (; i < argc; i++) {
         size_t n = strlen(argv[i]) + 1;
         if (r->length + n > MAX_PAYLOAD) {
-            fprintf(stderr, "forkd: command is too long\n");
+            fprintf(errors(), "forkd: command is too long\n");
             return 2;
         }
         memcpy(r->payload + r->length, argv[i], n);
@@ -201,7 +216,7 @@ int prepareRun(int argc, char *argv[], int shell, struct runRequest *r) {
 
     snprintf(r->workspace, sizeof r->workspace, "%s/workspace", dir);
     if (!isDirectory(r->workspace)) {
-        fprintf(stderr, "forkd: no sandbox named '%s' (create it with: forkd create <base> --name %s)\n", argv[1], argv[1]);
+        fprintf(errors(), "forkd: no sandbox named '%s' (create it with: forkd create <base> --name %s)\n", argv[1], argv[1]);
         return 2;
     }
     r->lockFd = lockSandbox(argv[1], shell ? "shell" : "run");
@@ -246,30 +261,41 @@ static void printTrace(const char *daemonMarks) {
     fprintf(stderr, "\n");
 }
 
-int runOnDaemon(int sock, struct runRequest *r) {
+static int sendRequest(int sock, const char *verb, const struct runRequest *r, const char *extra) {
     size_t allowLength = 0;
     for (int i = 0; i < r->allowCount; i++) allowLength += strlen(r->allow[i]) + 1;
-    size_t cap = strlen(r->workspace) + allowLength + 32;
+    size_t cap = strlen(verb) + strlen(r->workspace) + allowLength + (extra ? strlen(extra) : 0) + 8;
     char *request = malloc(cap);
     if (!request) abort();
-    size_t len = (size_t)snprintf(request, cap, "run %s\t", r->workspace);
+    size_t len = (size_t)snprintf(request, cap, "%s %s\t", verb, r->workspace);
     for (int i = 0; i < r->allowCount; i++) len += (size_t)snprintf(request + len, cap - len, "%s%s", i ? "," : "", r->allow[i]);
-    len += (size_t)snprintf(request + len, cap - len, "%s\n", tracing ? "\ttrace" : "");
+    len += (size_t)snprintf(request + len, cap - len, "%s%s\n", extra ? "\t" : "", extra ? extra : "");
+    int rc = write_all(sock, request, len);
+    free(request);
+    return rc;
+}
 
+static void readGuestTrace(int fd) {
+    uint32_t type, length;
+    if (recv_frame(fd, &type, guestPayload, &length) == 0 && type == MSG_TRACE) {
+        guestMarkCount = (length < sizeof guestMarks ? length : sizeof guestMarks) / sizeof guestMarks[0];
+        memcpy(guestMarks, guestPayload, guestMarkCount * sizeof guestMarks[0]);
+    }
+}
+
+int runOnDaemon(int sock, struct runRequest *r) {
     char reply[512] = "";
     int fd = -1;
-    if (write_all(sock, request, len) != 0 || receiveWithFd(sock, reply, sizeof reply, &fd) <= 0 || fd < 0) {
-        fprintf(stderr, "forkd: daemon refused: %s\n", reply[0] ? reply : "no reply");
-        free(request);
+    if (sendRequest(sock, "run", r, tracing ? "trace" : NULL) != 0 || receiveWithFd(sock, reply, sizeof reply, &fd) <= 0 || fd < 0) {
+        fprintf(errors(), "forkd: daemon refused: %s\n", reply[0] ? reply : "no reply");
         close(sock);
         return 255;
     }
-    free(request);
     hostMarks[T_FD] = now();
     int32_t exitCode = r->shell ? streamShell(fd, r) : streamCommand(fd, r);
     if (r->shell) restoreTerminal();
     if (exitCode < 0) {
-        fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
+        fprintf(errors(), "forkd: lost connection to guest before the command finished\n");
         exitCode = 255;
     }
     reportBlocked(r);
@@ -319,10 +345,7 @@ int32_t streamCommand(int fd, const struct runRequest *r) {
             hostMarks[T_EXIT] = now();
             int32_t exitCode;
             memcpy(&exitCode, guestPayload, sizeof exitCode);
-            if (tracing && recv_frame(fd, &type, guestPayload, &length) == 0 && type == MSG_TRACE) {
-                guestMarkCount = (length < sizeof guestMarks ? length : sizeof guestMarks) / sizeof guestMarks[0];
-                memcpy(guestMarks, guestPayload, guestMarkCount * sizeof guestMarks[0]);
-            }
+            if (tracing) readGuestTrace(fd);
             return exitCode;
         }
     }
@@ -386,6 +409,158 @@ void reportBlocked(const struct runRequest *r) {
     }
     fclose(f);
     if (blocked > 0) {
-        fprintf(stderr, "forkd: blocked %lu network connection%s (see %s)\n", blocked, blocked == 1 ? "" : "s", r->networkLog);
+        fprintf(errors(), "forkd: blocked %lu network connection%s (see %s)\n", blocked, blocked == 1 ? "" : "s", r->networkLog);
     }
+}
+
+void releaseRun(struct runRequest *r) {
+    if (r->lockFd >= 0) close(r->lockFd);
+    r->lockFd = -1;
+    for (int i = 0; i < r->allowCount; i++) free(r->allow[i]);
+    free(r->allow);
+    r->allow = NULL;
+    r->allowCount = 0;
+}
+
+#define MAX_HELD 64
+
+struct heldConnection {
+    char sandbox[256];
+    int fd;
+    int vmId;
+    uint64_t lastUse;
+};
+
+static struct heldConnection held[MAX_HELD];
+
+static struct heldConnection *heldFor(const char *sandbox) {
+    struct heldConnection *slot = &held[0];
+    for (int i = 0; i < MAX_HELD; i++) {
+        if (held[i].lastUse && strcmp(held[i].sandbox, sandbox) == 0) return &held[i];
+        if (held[i].lastUse < slot->lastUse) slot = &held[i];
+    }
+    if (slot->lastUse && slot->fd >= 0) close(slot->fd);
+    snprintf(slot->sandbox, sizeof slot->sandbox, "%s", sandbox);
+    slot->fd = -1;
+    slot->lastUse = 1;
+    return slot;
+}
+
+static void dropHeld(struct heldConnection *h) {
+    if (h->fd >= 0) close(h->fd);
+    h->fd = -1;
+}
+
+static int stillOpen(int fd) {
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    if (poll(&p, 1, 0) == 0) return 1;
+    char byte;
+    ssize_t n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    return n < 0 && errno == EAGAIN;
+}
+
+static void capture(struct capturedRun *c, int stream, const char *bytes, size_t n) {
+    size_t room = c->limit > c->length[stream] ? c->limit - c->length[stream] : 0;
+    size_t take = n < room ? n : room;
+    if (take > 0) {
+        c->output[stream] = realloc(c->output[stream], c->length[stream] + take);
+        if (!c->output[stream]) abort();
+        memcpy(c->output[stream] + c->length[stream], bytes, take);
+        c->length[stream] += take;
+    }
+    if (n > room) c->truncated = 1;
+}
+
+static int connectHeld(struct heldConnection *h, const struct runRequest *r, int *sock) {
+    if (h->fd >= 0 && stillOpen(h->fd)) {
+        char id[16], reply[16] = "";
+        snprintf(id, sizeof id, "%d", h->vmId);
+        ssize_t n = sendRequest(*sock, "begin", r, id) == 0 ? read(*sock, reply, sizeof reply - 1) : -1;
+        if (n > 0 && strncmp(reply, "ok", 2) == 0) return 0;
+        close(*sock);
+        *sock = daemonConnect();
+    }
+    dropHeld(h);
+    char reply[512] = "";
+    int fd = -1;
+    if (sendRequest(*sock, "run", r, NULL) != 0 || receiveWithFd(*sock, reply, sizeof reply, &fd) <= 0 || fd < 0 ||
+        sscanf(reply, "ok vm=%d", &h->vmId) != 1) {
+        if (fd >= 0) close(fd);
+        fprintf(errors(), "forkd: daemon refused: %s\n", reply[0] ? reply : "no reply");
+        return -1;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    h->fd = fd;
+    return 0;
+}
+
+static int runPrepared(struct runRequest *r, const char *sandbox, int timeoutSeconds, struct capturedRun *c) {
+    static uint64_t uses;
+    struct heldConnection *h = heldFor(sandbox);
+    h->lastUse = ++uses + 1;
+    int sock = daemonConnect();
+    if (sock < 0) return -1;
+    if (connectHeld(h, r, &sock) != 0) {
+        if (sock >= 0) close(sock);
+        c->exitCode = 255;
+        return 0;
+    }
+    hostMarks[T_FD] = now();
+    if (tracing) send_frame(h->fd, MSG_TRACE, "", 0);
+    send_frame(h->fd, MSG_EXEC, r->payload, r->length);
+    hostMarks[T_SENT] = now();
+
+    uint64_t deadline = hostMarks[T_SENT] + (uint64_t)timeoutSeconds * 1000000000ull;
+    for (;;) {
+        uint64_t t = now();
+        if (t >= deadline) {
+            dropHeld(h);
+            c->timedOut = 1;
+            c->exitCode = 128 + SIGTERM;
+            break;
+        }
+        struct pollfd p = { .fd = h->fd, .events = POLLIN };
+        int ready = poll(&p, 1, (int)((deadline - t + 999999) / 1000000));
+        if (ready < 0 && errno != EINTR) ready = 1;
+        if (ready <= 0) continue;
+        uint32_t type, length;
+        if (recv_frame(h->fd, &type, guestPayload, &length) != 0) {
+            fprintf(errors(), "forkd: lost connection to guest before the command finished\n");
+            dropHeld(h);
+            c->exitCode = 255;
+            break;
+        }
+        if (type == MSG_STDOUT || type == MSG_STDERR) {
+            capture(c, type == MSG_STDOUT ? 0 : 1, guestPayload, length);
+        } else if (type == MSG_EXIT && length == sizeof(int32_t)) {
+            hostMarks[T_EXIT] = now();
+            int32_t exitCode;
+            memcpy(&exitCode, guestPayload, sizeof exitCode);
+            c->exitCode = exitCode & 0xff;
+            if (tracing) readGuestTrace(h->fd);
+            break;
+        }
+    }
+    reportBlocked(r);
+    hostMarks[T_DONE] = now();
+    if (tracing) printTrace("");
+    close(sock);
+    return 0;
+}
+
+int runHeld(int argc, char *argv[], int timeoutSeconds, struct capturedRun *c) {
+    static struct runRequest r = { .lockFd = -1 };
+    char *errorText = NULL;
+    size_t errorLength = 0;
+    runErrors = open_memstream(&errorText, &errorLength);
+    if (!runErrors) abort();
+    int handled = 0;
+    c->exitCode = prepareRun(argc, argv, 0, &r);
+    if (c->exitCode == 0) handled = runPrepared(&r, argv[1], timeoutSeconds, c);
+    releaseRun(&r);
+    fclose(runErrors);
+    runErrors = NULL;
+    if (handled == 0) capture(c, 1, errorText, errorLength);
+    free(errorText);
+    return handled;
 }

@@ -1060,6 +1060,7 @@ static int sendWithFd(int sock, const char *text, int fd) {
 @property(nonatomic, strong) VZVirtioSocketConnection *connection;
 @property(nonatomic, strong) ProxyListener *proxy;
 @property(nonatomic, copy) NSString *workspace;
+@property(nonatomic) int vmId;
 @property(nonatomic) int clients;
 @property(nonatomic) int idleGeneration;
 @property(nonatomic) BOOL paused;
@@ -1075,6 +1076,7 @@ static NSMutableArray<NSArray *> *waitingClients;
 static id<VZVirtualMachineDelegate> poolDelegate;
 static int poolSize = 2;
 static int vmCounter = 0;
+static int lastVMId = 0;
 static void refillPool(void);
 
 static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
@@ -1113,7 +1115,8 @@ static void clientDone(WarmVM *w) {
 }
 
 static void sendConnection(WarmVM *w, int client, VZVirtioSocketConnection *connection, NSString *trace) {
-    NSString *reply = trace.length ? [NSString stringWithFormat:@"ok %@ connected=%llu", trace, now()] : @"ok";
+    NSString *reply = trace.length ? [NSString stringWithFormat:@"ok vm=%d %@ connected=%llu", w.vmId, trace, now()]
+                                   : [NSString stringWithFormat:@"ok vm=%d", w.vmId];
     int sent = sendWithFd(client, reply.UTF8String, connection.fileDescriptor);
     [connection close];
     if (sent != 0) {
@@ -1143,6 +1146,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         fs.share = workspaceShare(workspace);
         shared = now();
         w.workspace = workspace;
+        w.vmId = ++lastVMId;
         sandboxVMs[workspace] = w;
         w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
         printf("daemon: gave a warm VM to %s\n", workspace.UTF8String);
@@ -1170,6 +1174,22 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         }
         sendConnection(w, client, connection, marks);
     }];
+}
+
+static void serveBegin(int client, NSString *workspace, NSArray<NSString *> *allow, int vmId) {
+    WarmVM *w = sandboxVMs[workspace];
+    if (!w || w.vmId != vmId) {
+        sendWithFd(client, "none", -1);
+        close(client);
+        return;
+    }
+    setProxyAllow(w.proxy, allow);
+    w.clients++;
+    w.idleGeneration++;
+    sendWithFd(client, "ok", -1);
+    whenClosed(client, ^{
+        clientDone(w);
+    });
 }
 
 static void serveStop(int client, NSString *workspace) {
@@ -1319,12 +1339,12 @@ static void acceptClient(int listener) {
     if (newline) *newline = '\0';
     char *tab = strchr(request, '\t');
     if (tab) *tab = '\0';
-    char *traceField = tab ? strchr(tab + 1, '\t') : NULL;
-    if (traceField) *traceField++ = '\0';
+    char *extra = tab ? strchr(tab + 1, '\t') : NULL;
+    if (extra) *extra++ = '\0';
     char *space = strchr(request, ' ');
     if (space) *space = '\0';
     NSString *workspace = space ? @(space + 1) : nil;
-    BOOL run = strcmp(request, "run") == 0;
+    BOOL run = strcmp(request, "run") == 0, begin = strcmp(request, "begin") == 0;
     NSMutableArray<NSString *> *allow = [NSMutableArray array];
     BOOL validAllow = YES;
     for (NSString *host in [(tab ? @(tab + 1) : @"") componentsSeparatedByString:@","]) {
@@ -1335,9 +1355,11 @@ static void acceptClient(int listener) {
             validAllow = NO;
         }
     }
-    BOOL validVerb = run || (!tab && (strcmp(request, "stop") == 0 || strcmp(request, "pause") == 0));
-    if (!validVerb || !workspace || !validWorkspaceRequest(workspace) || !validAllow ||
-        (traceField && strcmp(traceField, "trace") != 0)) {
+    BOOL validExtra = run ? (!extra || strcmp(extra, "trace") == 0)
+                    : begin ? (extra && extra[0] && strspn(extra, "0123456789") == strlen(extra) && strlen(extra) < 9)
+                            : !tab;
+    BOOL validVerb = run || begin || strcmp(request, "stop") == 0 || strcmp(request, "pause") == 0;
+    if (!validVerb || !validExtra || !workspace || !validWorkspaceRequest(workspace) || !validAllow) {
         sendWithFd(client, "bad request", -1);
         close(client);
         return;
@@ -1346,8 +1368,10 @@ static void acceptClient(int listener) {
         serveStop(client, workspace);
     } else if (strcmp(request, "pause") == 0) {
         servePause(client, workspace);
+    } else if (begin) {
+        serveBegin(client, workspace, allow, atoi(extra));
     } else {
-        serveRun(client, workspace, allow, traceField ? [NSString stringWithFormat:@"received=%llu parsed=%llu", received, now()] : @"");
+        serveRun(client, workspace, allow, extra ? [NSString stringWithFormat:@"received=%llu parsed=%llu", received, now()] : @"");
     }
 }
 
@@ -1510,6 +1534,24 @@ static NSDictionary *runSelf(NSArray<NSString *> *args, int timeoutSeconds) {
         @"timedOut" : @(timedOut),
         @"truncated" : @(truncated),
     };
+}
+
+static NSDictionary *runOverHeldConnection(NSArray<NSString *> *cli, int timeoutSeconds) {
+    char **argv = calloc(cli.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < cli.count; i++) argv[i] = (char *)cli[i].UTF8String;
+    struct capturedRun c = { .limit = MCP_OUTPUT_LIMIT };
+    int handled = runHeld((int)cli.count, argv, timeoutSeconds, &c);
+    free(argv);
+    NSDictionary *result = handled < 0 ? nil : @{
+        @"exit" : @(c.exitCode),
+        @"stdout" : decodeText([NSData dataWithBytes:c.output[0] length:c.length[0]]),
+        @"stderr" : decodeText([NSData dataWithBytes:c.output[1] length:c.length[1]]),
+        @"timedOut" : @(c.timedOut),
+        @"truncated" : @(c.truncated),
+    };
+    free(c.output[0]);
+    free(c.output[1]);
+    return result;
 }
 
 static NSDictionary *toolResult(NSString *text, BOOL isError) {
@@ -1689,7 +1731,7 @@ static NSDictionary *callTool(NSString *name, NSDictionary *args) {
         [cli addObjectsFromArray:@[ @"run", sandbox ]];
         if (!addAllowArgs(cli, args)) return toolResult(@"allow_hosts must be a list of strings", YES);
         [cli addObjectsFromArray:@[ @"--", @"sh", @"-c", command ]];
-        NSDictionary *r = runSelf(cli, timeout);
+        NSDictionary *r = runOverHeldConnection(cli, timeout) ?: runSelf(cli, timeout);
         if (!r) return toolResult(@"forkd: couldn't run the command", YES);
         NSDictionary *result = commandResult(r, ^BOOL(int code) { return NO; });
         NSString *text = [NSString stringWithFormat:@"exit code: %@\n%@", r[@"exit"], result[@"content"][0][@"text"]];
@@ -1758,6 +1800,7 @@ static int cmdMcp(void) {
     size_t cap = 0;
     ssize_t n;
     while ((n = getline(&line, &cap, stdin)) > 0) {
+        hostMarks[T_MAIN] = now();
         @autoreleasepool {
             NSData *data = [NSData dataWithBytes:line length:(NSUInteger)n];
             id message = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];

@@ -2,6 +2,7 @@
 #define FORKD_RUN_H
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -10,6 +11,7 @@
 enum { T_MAIN, T_READY, T_FD, T_SENT, T_EXIT, T_DONE, T_STEPS };
 extern uint64_t hostMarks[T_STEPS];
 extern int tracing;
+extern FILE *runErrors;
 
 struct runRequest {
     int shell;
@@ -40,5 +42,17 @@ int32_t streamCommand(int fd, const struct runRequest *r);
 int32_t streamShell(int fd, const struct runRequest *r);
 void restoreTerminal(void);
 void reportBlocked(const struct runRequest *r);
+void releaseRun(struct runRequest *r);
+
+struct capturedRun {
+    char *output[2];
+    size_t length[2];
+    size_t limit;
+    int truncated;
+    int timedOut;
+    int exitCode;
+};
+
+int runHeld(int argc, char *argv[], int timeoutSeconds, struct capturedRun *c);
 
 #endif
