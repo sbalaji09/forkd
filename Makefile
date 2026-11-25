@@ -18,4 +18,7 @@ escape-test: forkd
 bench: forkd
 	bench/run.py
 
-.PHONY: bench
+bench-latency: forkd
+	bench/run.py --latency
+
+.PHONY: bench bench-latency
