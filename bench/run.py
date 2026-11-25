@@ -6,6 +6,8 @@ Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and
        bench/run.py --latency [--runs N] [--gap S] [-- CMD...]   (per-step timing of `forkd run -- CMD`, default
                                           `true`: N first runs, each on a new sandbox from the pool, and N repeat runs
                                           on one sandbox's kept VM, sleeping S seconds (default 0) before each; no Docker)
+       bench/run.py --mcp [--runs N] [--gap S] [--trace]   (forkd_run `true` round trips through `forkd mcp` over
+                                          stdio: N first calls, each on a new sandbox, and N repeat calls on one; no Docker)
        bench/run.py --burst [--runs N] [--sandboxes K]   (N back-to-back `forkd run -- true`, default 40, spread
                                           over K sandboxes, default 1, without waiting between runs; no Docker)
 """
@@ -385,6 +387,111 @@ def latency(runs, command, gap):
     print(f"\nsum of step p50s: first {us(sums[0])} µs, repeat {us(sums[1])} µs")
 
 
+class McpServer:
+    def __init__(self, env):
+        self.proc = subprocess.Popen([FORKD, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, env=env, text=True, bufsize=1)
+        self.next_id = 0
+        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "bench", "version": "1"}})
+
+    def request(self, method, params):
+        self.next_id += 1
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}) + "\n")
+        self.proc.stdin.flush()
+        reply = json.loads(self.proc.stdout.readline())
+        if "result" not in reply:
+            raise RuntimeError(f"mcp error: {reply}")
+        return reply["result"]
+
+    def run(self, sandbox, command, **extra):
+        """Returns (result, sent_ns, answered_ns), both on CLOCK_MONOTONIC."""
+        sent = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+        result = self.request("tools/call", {"name": "forkd_run",
+                                             "arguments": {"sandbox": sandbox, "command": command, **extra}})
+        return result, sent, time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+    def trace(self):
+        line = self.proc.stderr.readline()
+        while not line.startswith("forkd trace: "):
+            line = self.proc.stderr.readline()
+        m = dict(kv.split("=", 1) for kv in line[len("forkd trace: "):].split())
+        return {k: int(v) for k, v in m.items() if k not in ("guest", "spawn")}, \
+            dict(zip(GUEST_STEPS, (int(v) for v in m["guest"].split(","))))
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait()
+
+
+def mcp_steps(sent, answered, t, g):
+    return {
+        "request reaches the server": t["main"] - sent,
+        "parse, args, meta, lock": t["ready"] - t["main"],
+        "daemon round trip (allow list, VM check)": t["fd"] - t["ready"],
+        "send exec": t["sent"] - t["fd"],
+        "guest: until fork": g["forked"],
+        "guest: child execs, runs, exits": g["drained"] - g["forked"],
+        "guest: waitpid": g["reaped"] - g["drained"],
+        "vsock transit, both ways": (t["exit"] - t["sent"]) - g["reaped"],
+        "after exit (trace frame, network log)": t["done"] - t["exit"],
+        "format and send the response": answered - t["done"],
+        "total": answered - sent,
+    }
+
+
+def mcp_bench(runs, gap, trace):
+    env, log, daemon, _ = start_tiny_daemon()
+    if trace:
+        env = dict(env, FORKD_TRACE="1")
+    server = McpServer(env)
+    series = {"first": [], "repeat": []}
+    try:
+        for i in range(runs):
+            name = f"first-{i}"
+            create_tiny(env, name)
+            time.sleep(gap)
+            series["first"].append(server.run(name, "true"))
+            if trace:
+                series["first"][-1] += server.trace()
+            subprocess.run([FORKD, "rm", name], check=True, stdout=subprocess.DEVNULL, env=env)
+            wait_for_ready_lines(log, LATENCY_POOL + i + 1)
+        server.run("tiny", "true")
+        if trace:
+            server.trace()
+        for _ in range(runs):
+            time.sleep(gap)
+            series["repeat"].append(server.run("tiny", "true"))
+            if trace:
+                series["repeat"][-1] += server.trace()
+    finally:
+        server.close()
+        daemon.terminate()
+        daemon.wait()
+    for name, calls in series.items():
+        bad = [c[0] for c in calls if c[0].get("isError") or not c[0]["content"][0]["text"].startswith("exit code: 0")]
+        if bad:
+            sys.exit(f"{len(bad)} {name} calls failed, e.g. {bad[0]}")
+
+    us = lambda ns: f"{ns / 1000:,.0f}"
+    print(f"\nforkd_run `true` through `forkd mcp` stdio, {runs} first calls (new sandbox each) and {runs} repeat calls "
+          f"(one sandbox), {gap} s idle before each, times in µs\n")
+    if not trace:
+        print("| | p50 | p99 |\n|---|---:|---:|")
+        for name, calls in series.items():
+            values = [c[2] - c[1] for c in calls]
+            print(f"| {name} | {us(statistics.median(values))} | {us(pct(values, 0.99))} |")
+        return
+    print("| Step | first p50 | first p99 | repeat p50 | repeat p99 |\n|---|---:|---:|---:|---:|")
+    steps = {name: [mcp_steps(c[1], c[2], c[3], c[4]) for c in calls] for name, calls in series.items()}
+    for step in steps["first"][0]:
+        cells = []
+        for name in series:
+            values = [s[step] for s in steps[name]]
+            cells += [us(statistics.median(values)), us(pct(values, 0.99))]
+        print(f"| {'**total**' if step == 'total' else step} | " + " | ".join(cells) + " |")
+
+
 def main():
     if "--latency" in sys.argv:
         if not os.access(FORKD, os.X_OK):
@@ -393,6 +500,12 @@ def main():
         command = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ["true"]
         gap = float(sys.argv[sys.argv.index("--gap") + 1]) if "--gap" in sys.argv else 0
         return latency(runs, command, gap)
+    if "--mcp" in sys.argv:
+        if not os.access(FORKD, os.X_OK):
+            sys.exit("build forkd first: make && make guest")
+        runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 200
+        gap = float(sys.argv[sys.argv.index("--gap") + 1]) if "--gap" in sys.argv else 0
+        return mcp_bench(runs, gap, "--trace" in sys.argv)
     if "--burst" in sys.argv:
         if not os.access(FORKD, os.X_OK):
             sys.exit("build forkd first: make && make guest")
