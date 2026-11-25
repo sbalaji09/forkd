@@ -24,6 +24,10 @@ int main(void) {
     assert(recv_frame(fds[1], &type, payload, &length) == 0);
     assert(type == MSG_EXIT && length == 4 && *(int32_t *)payload == 3);
 
+    assert(send_frame(fds[0], MSG_TRACE, "", 0) == 0);
+    assert(recv_frame(fds[1], &type, payload, &length) == 0);
+    assert(type == MSG_TRACE && length == 0);
+
     assert(send_frame(fds[0], MSG_STDOUT, payload, MAX_PAYLOAD + 1) == -1);
 
     struct frame_header huge = { MSG_STDOUT, MAX_PAYLOAD + 1 };

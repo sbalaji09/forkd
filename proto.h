@@ -15,6 +15,7 @@ enum {
     MSG_STDIN = 5,
     MSG_RESIZE = 6,
     MSG_EXEC_PTY = 7,
+    MSG_TRACE = 8,
 };
 
 #define MAX_PAYLOAD (64 * 1024)
@@ -66,7 +67,7 @@ static inline int send_frame(int fd, uint32_t type, const void *payload, uint32_
 static inline int recv_frame(int fd, uint32_t *type, char payload[MAX_PAYLOAD], uint32_t *length) {
     struct frame_header header;
     if (read_all(fd, &header, sizeof header) != 0) return -1;
-    if (header.type < MSG_EXEC || header.type > MSG_EXEC_PTY) return -1;
+    if (header.type < MSG_EXEC || header.type > MSG_TRACE) return -1;
     if (header.length > MAX_PAYLOAD) return -1;
     if (read_all(fd, payload, header.length) != 0) return -1;
     *type = header.type;

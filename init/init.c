@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <linux/vm_sockets.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -26,6 +27,21 @@
 #define MAX_ARGS 256
 
 static char payload[MAX_PAYLOAD];
+
+enum { G_MOUNTED, G_MOUNT_LOGGED, G_EXEC_LOGGED, G_FORKED, G_DRAINED, G_REAPED, G_STEPS };
+static struct timespec trace_start;
+static uint64_t trace_marks[G_STEPS];
+
+static void trace_begin(void) {
+    clock_gettime(CLOCK_MONOTONIC, &trace_start);
+    memset(trace_marks, 0, sizeof trace_marks);
+}
+
+static void mark(int step) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    trace_marks[step] = (uint64_t)(now.tv_sec - trace_start.tv_sec) * 1000000000ull + (uint64_t)now.tv_nsec - (uint64_t)trace_start.tv_nsec;
+}
 
 // this handles any fatal errors by printing a label and the reason for the most recent system error
 static void die(const char *what) {
@@ -76,8 +92,13 @@ static int switch_to_disk_root(void) {
 
 static void ensure_workspace(void) {
     static int mounted = 0;
-    if (mounted) return;
-    if (mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0) {
+    if (mounted) {
+        mark(G_MOUNTED);
+        return;
+    }
+    int ok = mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0;
+    mark(G_MOUNTED);
+    if (ok) {
         mounted = 1;
         printf("init: mounted /workspace\n");
     }
@@ -162,6 +183,7 @@ static void run_command(int conn, char *args, uint32_t length) {
         return;
     }
     printf("init: exec %s\n", argv[0]);
+    mark(G_EXEC_LOGGED);
 
     int out[2], err[2];
     if (pipe2(out, O_CLOEXEC) != 0) {
@@ -186,6 +208,7 @@ static void run_command(int conn, char *args, uint32_t length) {
         dprintf(2, "%s: %s\n", argv[0], strerror(errno));
         _exit(127);
     }
+    mark(G_FORKED);
     close(out[1]);
     close(err[1]);
     if (pid < 0) {
@@ -220,8 +243,11 @@ static void run_command(int conn, char *args, uint32_t length) {
         }
     }
 
+    mark(G_DRAINED);
+
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    mark(G_REAPED);
     send_exit(conn, exit_code(status));
 }
 
@@ -358,10 +384,20 @@ int main(void) {
         int conn = accept4(server, NULL, NULL, SOCK_CLOEXEC);
         if (conn < 0) continue;
         uint32_t type, length;
+        int tracing = 0;
         while (recv_frame(conn, &type, payload, &length) == 0) {
-            if (type == MSG_EXEC || type == MSG_EXEC_PTY) ensure_workspace();
+            if (type == MSG_TRACE) tracing = 1;
+            if (type == MSG_EXEC || type == MSG_EXEC_PTY) {
+                trace_begin();
+                ensure_workspace();
+                mark(G_MOUNT_LOGGED);
+            }
             if (type == MSG_EXEC) run_command(conn, payload, length);
             if (type == MSG_EXEC_PTY) run_pty(conn, payload, length);
+            if (tracing && type == MSG_EXEC) {
+                send_frame(conn, MSG_TRACE, trace_marks, sizeof trace_marks);
+                tracing = 0;
+            }
         }
         close(conn);
     }
