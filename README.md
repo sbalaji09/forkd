@@ -4,7 +4,7 @@
 
 forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a new isolated agent is ready in milliseconds, and any workspace can be **forked** into N branches that each try something different.
 
-It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C++ (with Objective-C++ for Apple's Virtualization.framework).
+It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C, with Objective-C for Apple's Virtualization.framework.
 
 > **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land. Known limitations are tracked in [LIMITS.md](LIMITS.md).
 
@@ -113,7 +113,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 
 ```
                        ┌───────────────────────────────────────┐
-  CLI / MCP / gym ────▶│ forkd daemon (C++, Unix socket)       │
+  CLI / MCP / gym ────▶│ forkd daemon (Obj-C, Unix socket)     │
                        │  • warm VM pool    • fork / GC        │
                        │  • network stack   • secret proxy     │
                        └───┬───────────────┬───────────────┬───┘
@@ -274,15 +274,16 @@ forkd's design point is strong isolation, copy-on-write workspaces, secret hidin
 ## Requirements
 
 - Apple silicon Mac, macOS 14+ (full fork uses VM save/restore, available from macOS 14)
-- Xcode command line tools, CMake 3.20+, C++20
-- forkd is signed with the `com.apple.security.virtualization` entitlement (ad-hoc signing works for local builds)
+- Xcode command line tools (clang, git)
+- Docker, only to build the guest image (`make guest` builds it in an Alpine container)
+- `forkd-core` is signed with the `com.apple.security.virtualization` entitlement (`make` signs it ad hoc)
 
 ```bash
 git clone https://github.com/sbalaji09/forkd.git
 cd forkd
-cmake -B build && cmake --build build
-./build/forkd doctor        # checks macOS version, entitlement, guest images
-./build/forkd image build   # builds the minimal guest kernel and root image
+make          # forkd (small C client) and forkd-core (everything else, Objective-C)
+make guest    # Linux kernel, initrd and root disk into guest/
+./forkd daemon &   # optional: warm VM pool, keeps each sandbox's VM between commands
 ```
 
 **Linux support** is planned with the same architecture on Firecracker or Cloud Hypervisor.
@@ -292,7 +293,7 @@ cmake -B build && cmake --build build
 ## Roadmap
 
 - [x] **M1: Baseline.** Reproducible benchmark of git worktree + Docker on the Mac
-- [x] **M2: One microVM.** Boot a minimal Linux guest from C++ with no NIC; run commands over vsock
+- [x] **M2: One microVM.** Boot a minimal Linux guest with no NIC; run commands over vsock
 - [x] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
 - [x] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`
 - [x] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
