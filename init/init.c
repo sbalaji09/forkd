@@ -180,13 +180,16 @@ static void warm_up(void) {
         { "bash", "-c", "true", NULL },
         { "git", "--version", NULL },
     };
-    struct timespec start, end;
+    struct timespec start, random_ready, end;
     clock_gettime(CLOCK_MONOTONIC, &start);
     char byte;
     while (getrandom(&byte, 1, 0) < 0 && errno == EINTR) {}
+    clock_gettime(CLOCK_MONOTONIC, &random_ready);
     for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) run_quietly(commands[i]);
     clock_gettime(CLOCK_MONOTONIC, &end);
-    printf("init: warmed up in %ld ms\n", (end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000);
+    printf("init: warmed up in %ld ms (getrandom %ld us)\n",
+           (end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000,
+           (random_ready.tv_sec - start.tv_sec) * 1000000 + (random_ready.tv_nsec - start.tv_nsec) / 1000);
 }
 
 static void send_exit(int conn, int32_t code) {

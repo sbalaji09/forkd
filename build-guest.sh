@@ -50,7 +50,7 @@ tail -c +$((OFFSET + 1)) "$ZBOOT" | head -c "$LENGTH" | gunzip > guest/Image
 
 MODDIR=$(echo "$WORK"/pkg/lib/modules/*)
 : > "$WORK/root/modules/order"
-for m in net/vmw_vsock/vmw_vsock_virtio_transport fs/fuse/virtiofs drivers/block/virtio_blk fs/ext4/ext4 fs/overlayfs/overlay; do
+for m in net/vmw_vsock/vmw_vsock_virtio_transport fs/fuse/virtiofs drivers/block/virtio_blk fs/ext4/ext4 fs/overlayfs/overlay drivers/char/hw_random/virtio-rng; do
     deps=$(awk -v want="kernel/$m.ko.gz:" '$1 == want { for (i = NF; i > 1; i--) print $i }' "$MODDIR/modules.dep")
     for dep in $deps "kernel/$m.ko.gz"; do
         name=$(basename "$dep" .ko.gz)
