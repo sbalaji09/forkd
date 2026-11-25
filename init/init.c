@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/random.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -156,6 +157,36 @@ static void start_proxy_relay(void) {
         }
         close(client);
     }
+}
+
+static void run_quietly(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        dup2(devnull, 0);
+        dup2(devnull, 1);
+        dup2(devnull, 2);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    int status;
+    if (pid > 0) while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+}
+
+static void warm_up(void) {
+    static char *const commands[][4] = {
+        { "true", NULL },
+        { "sh", "-c", "true", NULL },
+        { "bash", "-c", "true", NULL },
+        { "git", "--version", NULL },
+    };
+    struct timespec start, end;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    char byte;
+    while (getrandom(&byte, 1, 0) < 0 && errno == EINTR) {}
+    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) run_quietly(commands[i]);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    printf("init: warmed up in %ld ms\n", (end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000);
 }
 
 static void send_exit(int conn, int32_t code) {
@@ -364,6 +395,8 @@ int main(void) {
     mount("devpts", "/dev/pts", "devpts", 0, NULL);
     mkdir("/workspace", 0755);
 
+
+    warm_up();
 
     // creates the server socket
     int server = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
