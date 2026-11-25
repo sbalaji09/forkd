@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: C client (`forkd` + `forkd-core`). All of "Fix first" is done.
+Last updated: one VM per sandbox (PERF step 2). All of "Fix first" is done.
 
 ## Fix first
 
@@ -248,7 +248,22 @@ These block real use or are already broken:
 - [ ] **`forkd` needs `forkd-core` next to it.** It looks in the same directory as its own resolved path (symlinks are followed). Copying only `forkd` somewhere leaves `run`/`shell` working with a daemon and every other command failing with `forkd: .../forkd-core: No such file or directory`.
   *Fix:* an install target that puts both (and `guest/`) together.
 - [ ] **Every command except `run`/`shell` pays one extra exec:** +1.2 ms busy, +2.5 ms after idle (`forkd list` 4.96 → 6.17 ms).
-- [ ] **`forkd mcp`'s runs don't use the fast client.** It spawns `forkd-core run`, which still loads the frameworks before talking to the daemon.
-  *Fix:* spawn `forkd` instead; step 4's persistent connection removes the spawn.
+- [x] **`forkd mcp`'s runs didn't use the fast client.** Fixed: `forkd_run` spawns `forkd`.
 - [ ] **Launch timings depend on CPU idle state and power.** The same binary starts 4–5× slower after 300 ms of idle. These measurements were on battery; power source and idle state aren't controlled in `bench/run.py`.
 - [ ] **The C client finds `~/.forkd` through `getpwuid()`**, like Foundation's `NSHomeDirectory()` (both ignore `$HOME`). Trailing slashes in `FORKD_HOME` are stripped so client and daemon agree on paths.
+
+## One VM per sandbox (PERF step 2)
+
+With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` commands. Without the daemon, every command still gets a fresh VM.
+
+- [ ] **Network allow list: the latest run wins, for everything in the VM.** Each `run`/`shell` replaces the VM's allow list with that command's hosts (the sandbox's `allow` plus its `--allow-host`). Background processes started earlier are held to the new list too: new connections to hosts no longer listed are refused, and open tunnels to them are shut down (logged as `closed <host>:443 (no longer in allowlist)`). A process never keeps more access than the last command granted. The flip side: a background process that needs a host must have it granted on every later command, or it loses it. Escape test: "background process loses access after a narrower run".
+- [ ] **Background processes can write to `/workspace` between commands.** `checkpoint`, `fork` and `merge` pause the sandbox's VM (and the parent sandbox's, for `merge`) while they hold the lock, so they clone a still tree. A single write that was in progress when the VM paused can still be half-applied. `diff` doesn't lock or pause, so it can show half-written files.
+  *Fix:* if half-applied writes matter, `sync` inside the guest before pausing (needs a protocol message).
+- [ ] **The VM stops after 5 minutes with no command connected** (a constant, `VM_IDLE_SECONDS`). Running background processes don't count: a dev server left running is killed 5 minutes after the last command. Stopping is a hard power-off: nothing gets SIGTERM, and a background write to `/workspace` can be cut mid-file. `forkd rm` and daemon exit stop it the same way.
+- [ ] **Memory per kept sandbox:** 172 MB idle at least, growing to whatever the sandbox's programs touched, up to the VM's 512 MB plus overhead (604 MB measured after a 300 MB allocation). Freed guest memory isn't returned to the Mac until the VM stops. Anything installed outside `/workspace` lives in the guest's RAM-backed overlay and counts against the same 512 MB.
+  *Fix:* a virtio balloon device or free page reporting; a lower idle timeout under memory pressure.
+- [ ] **`shell` and `run` can't overlap on one sandbox.** The sandbox lock is held for the whole command, so a `run` while a `shell` is open fails with "sandbox is busy (forkd shell, pid N)". init serves one connection at a time.
+- [ ] **`run` waits for background processes that keep its output open,** like ssh. Start them with output redirected (`nohup cmd >log 2>&1 &`).
+- [ ] **If the client goes away mid-command** (Ctrl-C, killed, MCP timeout), the guest kills that command's process group. Background processes it started in other groups (`setsid`) keep running.
+- [ ] **Blocked-connection reports include background processes.** A run's "blocked N network connections" counts everything the VM tried during that run.
+- [ ] **Orphaned processes are reaped between commands,** so zombies from background processes linger while the sandbox is idle.
