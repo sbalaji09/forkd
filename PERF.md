@@ -155,15 +155,37 @@ Idle stop, checked with a 5 s test build: the VM stopped 5 s after a run; a seco
 
 `forkd mcp`'s `forkd_run` now spawns the C client instead of `forkd-core`, so MCP runs skip the framework launch too.
 
+### Returning kept-VM memory to the Mac (tried; nothing worked, so no policy was built)
+
+A kept VM's memory only grows: whatever its programs touched stays resident on the host after the guest frees it. Measured on one kept VM (512 MB guest), identifying the VM's process by the console log it holds open (Docker Desktop's VM also shows up as `com.apple.Virtualization.VirtualMachine`, so matching by name is wrong). Two numbers per step: `ps` RSS, and `phys_footprint` from `footprint`, which is what macOS charges the process (RSS drifts down as macOS compresses pages; footprint doesn't).
+
+| Step | RSS | footprint |
+|---|---:|---:|
+| kept VM at rest | 172 MB | 123 MB |
+| after a program allocated and freed 300 MB | 486 MB | 432 MB |
+| 20 s later | 439 MB | 432 MB |
+| after `drop_caches` + `compact_memory` in the guest | 443 MB | 432 MB |
+| virtio balloon inflated to a 128 MB target, after 3 s | 507 MB | **495 MB** |
+| same, after 23 s | 398 MB | 495 MB |
+| balloon deflated back to 512 MB | 398 MB | 495 MB |
+
+- **The balloon (`VZVirtioTraditionalMemoryBalloonDeviceConfiguration`, guest `virtio_balloon` module) doesn't give memory back.** The guest inflates it (its `free` shows the memory taken), but the host's footprint goes *up*, because inflating makes the guest hand over pages it had never touched, and the host never releases them. A 64 MB target in an earlier run gave the same result (607 MB RSS).
+- **Free page reporting isn't available.** The kernel has `CONFIG_PAGE_REPORTING=y`, but the device only offers `MUST_TELL_HOST` and `DEFLATE_ON_OOM` (feature bits 0 and 2; reporting is bit 5).
+- **A smaller VM caps growth but breaks real work.** With 256 MB: at rest 117 MB footprint, 276 MB after allocating and freeing 150 MB, and a 220 MB allocation failed with `MemoryError`.
+- **Guest memory after a balloon cycle still worked:** a 400 MB allocation right after deflating succeeded. That was the only part of the plan that behaved.
+
+Baseline for later work: 8 pool VMs with nothing run use 1,373 MB RSS / 984 MB footprint; the same 8 as kept sandboxes after each ran `node -e 1` use 2,419 MB RSS / 1,577 MB footprint.
+
 ### Candidates (not done; measure first, then change one)
 
 1. **Idle wake-up across the MCP path (2.3–3.1 ms after 0.3 s idle vs 0.3 ms busy).** Ideas to measure: a higher QoS class (user-interactive) for the MCP server and the daemon's main thread, so they're scheduled on a fast core sooner; skipping the `begin` round trip when the allow list and VM are unchanged (needs a cheap way to know no other command changed the list); fewer hops in the guest (no console printf before exec, `vfork`/`posix_spawn` instead of `fork`).
 2. **Launching a process after the CPU idles** (~7.5 ms of an 11.6 ms CLI repeat run with a 0.3 s gap). The MCP path avoids it; the CLI can't.
 3. **Open the next vsock connection ahead of time** for CLI runs (60 µs busy, 472 µs idle). MCP calls already skip it.
-4. **Return freed guest memory to the host.** A kept VM holds whatever its peak was (604 MB after a 300 MB allocation) until it stops.
-5. **node's first run in a sandbox (~110 ms).** Paid once per sandbox.
-6. **`/workspace` mount (0.4 ms)**, only on a sandbox's first run.
-7. **`shell` and `run` at the same time on one sandbox** are refused (the sandbox lock).
+4. **Return freed guest memory to the host.** The balloon and the other options above don't work (section above). Untried: booting the guest with `init_on_free=1` so freed pages are zeroed, which macOS's memory compressor may store almost for free under memory pressure (needs a way to create pressure reproducibly); stopping kept VMs sooner when the Mac is short of memory (stopping is the only reclaim that works today); saving an idle VM's state to disk and restoring it on the next command (macOS 14 save/restore, related to M12). Re-test the balloon on new macOS releases.
+5. **Measure memory as `phys_footprint`, not RSS.** RSS overstates a VM's cost and drifts as pages are compressed; the README memory table and earlier PERF numbers are RSS.
+6. **node's first run in a sandbox (~110 ms).** Paid once per sandbox.
+7. **`/workspace` mount (0.4 ms)**, only on a sandbox's first run.
+8. **`shell` and `run` at the same time on one sandbox** are refused (the sandbox lock).
 
 ### Persistent MCP connection (step 4, done; target met only on a busy CPU)
 
