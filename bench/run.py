@@ -3,7 +3,8 @@
 
 Compares git worktree + Docker (copying or APFS-cloning node_modules) against forkd (cold boot and warm pool).
 Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and Docker running)
-       bench/run.py --latency [--runs N]   (per-step timing of `forkd run -- true` against a warm daemon; no Docker)
+       bench/run.py --latency [--runs N] [-- CMD...]   (per-step timing of `forkd run -- CMD`, default `true`,
+                                                       against a warm daemon; no Docker)
 """
 
 import json
@@ -256,9 +257,9 @@ def wait_for_ready_lines(log, count, timeout=60):
         time.sleep(0.01)
 
 
-def traced_run(env):
+def traced_run(env, command):
     spawn = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
-    r = subprocess.run([FORKD, "run", "tiny", "--", "true"], env=dict(env, FORKD_TRACE=str(spawn)),
+    r = subprocess.run([FORKD, "run", "tiny", "--", *command], env=dict(env, FORKD_TRACE=str(spawn)),
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     end = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     line = next((l for l in r.stderr.splitlines() if l.startswith("forkd trace: ")), None)
@@ -284,7 +285,7 @@ def traced_run(env):
         "guest: console printf (mounted)": g["mount_logged"] - g["mounted"],
         "guest: console printf (exec)": g["exec_logged"] - g["mount_logged"],
         "guest: pipes + fork": g["forked"] - g["exec_logged"],
-        "guest: child execs and exits": g["drained"] - g["forked"],
+        "guest: child execs, runs, exits": g["drained"] - g["forked"],
         "guest: waitpid": g["reaped"] - g["drained"],
         "vsock transit, both ways": (t["exit"] - t["sent"]) - guest_total,
         "client wrap-up (trace frame, net log)": t["done"] - t["exit"],
@@ -293,7 +294,7 @@ def traced_run(env):
     }
 
 
-def latency(runs):
+def latency(runs, command):
     home = os.path.join(BENCH, "latency-home")
     tiny = os.path.join(BENCH, "tiny")
     log = os.path.join(BENCH, "latency-daemon.log")
@@ -309,7 +310,7 @@ def latency(runs):
         wait_for_ready_lines(log, LATENCY_POOL)
         samples = []
         for i in range(runs):
-            samples.append(traced_run(env))
+            samples.append(traced_run(env, command))
             # each run uses up one VM; wait for its replacement so every run gets a warm VM, not a booting one
             wait_for_ready_lines(log, LATENCY_POOL + i + 1)
     finally:
@@ -319,7 +320,7 @@ def latency(runs):
         finish = [int(l.split("=")[1]) for l in f if "trace finishVM call_us=" in l]
 
     us = lambda ns: f"{ns / 1000:,.0f}"
-    print(f"\n`forkd run tiny -- true`, {runs} runs, warm daemon (--pool {LATENCY_POOL}), "
+    print(f"\n`forkd run tiny -- {' '.join(command)}`, {runs} runs, warm daemon (--pool {LATENCY_POOL}), "
           f"times in µs, clock resolution 1 µs\n")
     print("| Step | p50 | p99 |")
     print("|---|---:|---:|")
@@ -340,7 +341,8 @@ def main():
         if not os.access(FORKD, os.X_OK):
             sys.exit("build forkd first: make && make guest")
         runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 200
-        return latency(runs)
+        command = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ["true"]
+        return latency(runs, command)
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 10
     if not os.access(FORKD, os.X_OK):
         sys.exit("build forkd first: make && make guest")
