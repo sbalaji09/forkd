@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: one VM per sandbox (PERF step 2). All of "Fix first" is done.
+Last updated: persistent MCP connection (PERF step 4). All of "Fix first" is done.
 
 ## Fix first
 
@@ -262,8 +262,19 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **The VM stops after 5 minutes with no command connected** (a constant, `VM_IDLE_SECONDS`). Running background processes don't count: a dev server left running is killed 5 minutes after the last command. Stopping is a hard power-off: nothing gets SIGTERM, and a background write to `/workspace` can be cut mid-file. `forkd rm` and daemon exit stop it the same way.
 - [ ] **Memory per kept sandbox:** 172 MB idle at least, growing to whatever the sandbox's programs touched, up to the VM's 512 MB plus overhead (604 MB measured after a 300 MB allocation). Freed guest memory isn't returned to the Mac until the VM stops. Anything installed outside `/workspace` lives in the guest's RAM-backed overlay and counts against the same 512 MB.
   *Fix:* a virtio balloon device or free page reporting; a lower idle timeout under memory pressure.
-- [ ] **`shell` and `run` can't overlap on one sandbox.** The sandbox lock is held for the whole command, so a `run` while a `shell` is open fails with "sandbox is busy (forkd shell, pid N)". init serves one connection at a time.
+- [ ] **`shell` and `run` can't overlap on one sandbox.** The sandbox lock is held for the whole command, so a `run` while a `shell` is open fails with "sandbox is busy (forkd shell, pid N)". init accepts many connections but runs one command at a time.
 - [ ] **`run` waits for background processes that keep its output open,** like ssh. Start them with output redirected (`nohup cmd >log 2>&1 &`).
 - [ ] **If the client goes away mid-command** (Ctrl-C, killed, MCP timeout), the guest kills that command's process group. Background processes it started in other groups (`setsid`) keep running.
 - [ ] **Blocked-connection reports include background processes.** A run's "blocked N network connections" counts everything the VM tried during that run.
 - [ ] **Orphaned processes are reaped between commands,** so zombies from background processes linger while the sandbox is idle.
+
+## Persistent MCP connection (PERF step 4)
+
+- [ ] **The 1 ms target holds only on a busy CPU.** A repeat `forkd_run` is 274 µs p50 back to back, 3.1 ms after 0.3 s of idle. See PERF.md for where it goes.
+- [ ] **`forkd mcp` holds one connection per sandbox it has used,** up to 64 (the least recently used is closed after that). A held connection doesn't keep the VM alive: the idle timer counts commands, and the VM stops 5 minutes after the last one as before. The next call then gets a new VM transparently, so `/tmp`, background processes and installed packages from before the stop are gone; `/workspace` stays.
+- [ ] **A guest accepts at most 32 connections at once.** Each `forkd mcp` process that used the sandbox holds one; a 33rd connection is closed straight away, and that command fails with "lost connection to guest". Only matters with many MCP servers on one sandbox.
+- [ ] **The sandbox lock is taken per command.** Between MCP calls the CLI can use the sandbox; during one it gets "busy (forkd run, pid N)", where N is the MCP server's pid.
+- [ ] **Waiting instead of failing on the lock.** `checkpoint`, `fork` and `merge` wait for any command holding the lock (including an open `shell`, which can be a long wait). `run`, `shell` and MCP commands wait when one of those three holds it and fail with "busy" otherwise. This changed the CLI too.
+- [ ] **Timeouts close the held connection.** The guest kills the command's process group, the result reports exit code 143 as before (it used to be the killed client's status), and the next call opens a new connection.
+- [ ] **Without the daemon, `forkd_run` still spawns `forkd run`** (a fresh VM per call). `tests/mcp/compare.py` (`make mcp-test`) checks both paths return identical results for stdout, stderr, non-zero exit, no output, truncation, timeout, a blocked connection, a missing sandbox and a bad name.
+- [ ] **Calls are handled one at a time.** Overlapping requests on stdin are answered in order.

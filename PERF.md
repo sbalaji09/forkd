@@ -11,6 +11,7 @@ Goal: the operations an agent loop repeats (create, fork, run) cost microseconds
 | `run`, tiny command, CPU busy | 4.3 ms first run on a sandbox, 2.5 ms after (was ~38) | Mostly starting and exiting the `forkd` client. Tables below. |
 | `run`, tiny command, after 0.3 s idle | 13.5 ms first, 11.6 ms after | Waking an idle CPU slows every step ~3×; launching the client alone is ~7.5 ms. |
 | Back-to-back runs | 369 runs/s on one sandbox, 229 across 4 (was 13.8) | A sandbox keeps its VM, so runs don't wait for boots. |
+| `forkd_run` through `forkd mcp`, repeat call | 274 µs busy, 3.1 ms after 0.3 s idle (was 1.5 / 8.3 ms) | No process per call; the MCP server keeps a connection to the sandbox's VM. Idle cost is spread over four processes waking up. |
 | Pool refill | ~0.32 s per VM | Boot plus a ~45 ms warm-up; only a sandbox's first command takes a pool VM. |
 
 Cloning one 1 GB disk image file took 2.4 ms against 121 ms for an 18k-file folder. Clone cost follows file count, not bytes.
@@ -156,21 +157,51 @@ Idle stop, checked with a 5 s test build: the VM stopped 5 s after a run; a seco
 
 ### Candidates (not done; measure first, then change one)
 
-1. **Launching a process after the CPU idles** (~7.5 ms of an 11.6 ms repeat run with a 0.3 s gap). Only not launching avoids it: step 4.
-2. **Open the next vsock connection ahead of time.** A kept VM could hold a spare connection so a repeat run skips `connectToPort` (60 µs busy, 472 µs idle).
-3. **Return freed guest memory to the host.** A kept VM holds whatever its peak was (604 MB after a 300 MB allocation) until it stops. A virtio balloon device, or free page reporting, would give it back.
-4. **node's first run in a sandbox (~110 ms).** Now paid once per sandbox rather than per run. V8 start-up and first-touch of guest memory are guesses; measure before choosing.
-5. **`/workspace` mount (0.4 ms)** is now paid only on a sandbox's first run.
-6. **`shell` and `run` at the same time on one sandbox** are refused (the sandbox lock). Allowing it needs init to serve connections concurrently (a process per connection) and a lock that only `checkpoint`/`fork`/`merge`/`rm` take exclusively.
+1. **Idle wake-up across the MCP path (2.3–3.1 ms after 0.3 s idle vs 0.3 ms busy).** Ideas to measure: a higher QoS class (user-interactive) for the MCP server and the daemon's main thread, so they're scheduled on a fast core sooner; skipping the `begin` round trip when the allow list and VM are unchanged (needs a cheap way to know no other command changed the list); fewer hops in the guest (no console printf before exec, `vfork`/`posix_spawn` instead of `fork`).
+2. **Launching a process after the CPU idles** (~7.5 ms of an 11.6 ms CLI repeat run with a 0.3 s gap). The MCP path avoids it; the CLI can't.
+3. **Open the next vsock connection ahead of time** for CLI runs (60 µs busy, 472 µs idle). MCP calls already skip it.
+4. **Return freed guest memory to the host.** A kept VM holds whatever its peak was (604 MB after a 300 MB allocation) until it stops.
+5. **node's first run in a sandbox (~110 ms).** Paid once per sandbox.
+6. **`/workspace` mount (0.4 ms)**, only on a sandbox's first run.
+7. **`shell` and `run` at the same time on one sandbox** are refused (the sandbox lock).
 
-### What step 4 (persistent connection) will need
+### Persistent MCP connection (step 4, done; target met only on a busy CPU)
 
-init already runs any number of `MSG_EXEC` frames one after another on one connection, so an MCP server could keep the vsock fd the daemon hands it and send every command over it. What has to change around that:
+`forkd mcp` keeps one vsock connection per sandbox it has used and sends each `forkd_run` command over it; no process is spawned per call. Per command it takes the sandbox lock (run.c's `prepareRun`, so the same argument checks and messages), sends the daemon a `begin` request, then `MSG_EXEC` over the held connection. Without a daemon it still spawns `forkd run`. How each of the four requirements was met:
 
-- **Allow list per command.** The proxy lives in the daemon, so the client must tell the daemon each command's hosts (a request that updates the list without handing over a new connection).
-- **Idle timer.** It counts connected clients, so a held connection would keep the VM up forever. It must count running commands instead.
-- **Sandbox lock.** Holding it for the connection's lifetime would lock the CLI out. Take it per command, or make the daemon the lock holder.
-- **Pause for checkpoint/fork/merge.** Must wait for the in-flight command (or refuse) on a held connection.
+1. **Allow list per command:** `begin` carries the command's hosts and the daemon replaces the VM's list before answering (latest command wins for the whole VM, enforced in the proxy as before).
+2. **Idle timer counts commands:** the `begin` socket stays open for the command's duration and the daemon counts it like a CLI client. A held vsock connection counts for nothing, so the VM stops 5 minutes after the last command. `begin` also carries the id of the VM the connection belongs to; if the sandbox's VM was stopped or replaced, the daemon answers `none` and the MCP server gets a fresh connection through the normal `run` request.
+3. **Lock per command:** taken by `prepareRun` and released when the command ends, so the CLI works between MCP calls and gets "busy" during one.
+4. **checkpoint/fork/merge** now wait for whatever holds the sandbox lock (printing "waiting for forkd run, pid N to finish..."), and `run`/`shell`/MCP commands wait instead of failing when one of those three holds it. A command sent while the VM is paused is simply delayed (measured: 1.5 s, the length of the pause).
+
+init needed one change: it served one connection until it closed, so a held MCP connection would have blocked every CLI run on the sandbox. It now polls up to 32 connections and runs a command from whichever sends one (commands still run one at a time).
+
+`bench/run.py --mcp` drives `forkd mcp` over stdio with `tools/call` requests and times from writing the request to reading the reply. 200 calls each; first calls are on a new sandbox each time (pool handover), repeat calls on one sandbox.
+
+| forkd_run `true` (µs) | before p50 | before p99 | after p50 | after p99 |
+|---|---:|---:|---:|---:|
+| repeat, busy | 1,484 | 2,214 | **274** | **475** |
+| first, busy | 2,806 | 3,977 | 1,670 | 2,457 |
+| repeat, 0.3 s idle before each | 8,302 | 11,079 | **3,126** | 3,502 |
+| first, 0.3 s idle before each | 9,806 | 12,862 | 4,590 | 7,205 |
+
+Where a repeat call goes (`--mcp --trace`, separate 200-call runs, so totals differ a little from the table):
+
+| Step (µs) | busy p50 | 0.3 s idle p50 |
+|---|---:|---:|
+| request reaches the server | 5 | 102 |
+| JSON parse, args, meta, lock | 47 | 466 |
+| daemon round trip (`begin`) | 26 | 162 |
+| send exec | 2 | 12 |
+| guest: until fork (incl. console printf) | 42 | 316 |
+| guest: `sh -c true` execs, runs, exits | 102 | 549 |
+| guest: waitpid | 2 | 14 |
+| vsock transit, both ways | 29 | 292 |
+| after exit (network log) | 4 | 26 |
+| format and send the response | 32 | 346 |
+| **total** | **295** | **2,352** |
+
+**Why idle misses 1 ms:** every hop gets slower together, from the MCP server's JSON parsing to the guest's exec: four processes (MCP server, daemon, the VM's vCPU thread, the guest command) each wake on an idle core. No single step is worth more than a quarter of it.
 
 ## Steps, in order
 
@@ -179,7 +210,7 @@ Each step: measure before, change one thing, measure after, record in README Ben
 1. ~~**Measure the 40 ms.**~~ Done: `make bench-latency`, table above.
 2. ~~**Keep a sandbox's VM alive between runs.**~~ Done: one VM per sandbox, stopped after 5 minutes idle (section above).
 3. **Cut the per-run fixed costs the profile shows.** Warm-up is done (38 → 8.8 ms). The entropy device is done too (refill back to 0.32 s), and `forkd` is a plain C client (5.3 ms total). What's left is mostly launching any process at all (~3 ms with an idle CPU) and the guest's mount and exec (~1.6 ms); step 2 and step 4 go after those. Console printfs measured ~0.1 ms and are not a priority. Target: `forkd run -- true` under 5 ms.
-4. **Persistent connection for agents.** `forkd mcp` (and later the gym API) holds one open connection per sandbox and sends commands over it, with no process spawn per call. Target: under 1 ms round trip; this is where microseconds become real.
+4. ~~**Persistent connection for agents.**~~ Done for `forkd mcp`: 274 µs per call on a busy CPU, 3.1 ms after 0.3 s idle (target under 1 ms met only when busy). The gym API will need the same.
 5. **Clone once, not twice, in `create`.** The sandbox records its base snapshot instead of cloning a fresh `.0` snapshot every time. Halves `create`.
 6. **Pre-cloned workspace pool.** The daemon keeps a few workspaces already cloned from each base; `create` becomes a `rename()` (tens of µs). Moves clone cost off the critical path; doesn't make the clone itself faster.
 7. **Dependencies on a disk image instead of virtio-fs** (design change, decide before building). `node_modules` and build output live in an ext4 image attached as a block device; forking clones one file (~ms regardless of file count), and fixes virtio-fs being 13–17× slower for small files. Cost: `diff`/`merge` can't see inside the image from the host, so it must stay limited to ignored/dependency folders.
