@@ -92,6 +92,27 @@ else
     echo "FAIL  background process loses access after a narrower run   (it kept access)"
     failed=$((failed + 1))
 fi
+"$FORKD" create "$WORK/repo" --name keeper-mcp >/dev/null 2>&1
+cp "$FORKD_HOME/sandboxes/keeper/workspace/tunnel.py" "$FORKD_HOME/sandboxes/keeper-mcp/workspace/"
+if WIDE=$wide NARROW=$narrow python3 - "$FORKD" <<'PY'
+import json, os, subprocess, sys
+calls = [{"sandbox": "keeper-mcp", "command": os.environ["WIDE"], "allow_hosts": ["api.github.com"]},
+         {"sandbox": "keeper-mcp", "command": os.environ["NARROW"]}]
+lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}]
+lines += [{"jsonrpc": "2.0", "id": i + 1, "method": "tools/call", "params": {"name": "forkd_run", "arguments": a}}
+          for i, a in enumerate(calls)]
+out = subprocess.run([sys.argv[1], "mcp"], input="".join(json.dumps(l) + "\n" for l in lines),
+                     capture_output=True, text=True, timeout=120).stdout
+texts = {r["id"]: r["result"]["content"][0]["text"] for r in map(json.loads, out.splitlines()) if r["id"]}
+sys.exit(0 if texts.get(1, "").startswith("exit code: 0") and texts.get(2, "").startswith("exit code: 0") else 1)
+PY
+then
+    echo "ok    background process loses access after a narrower run (through forkd mcp)"
+    passed=$((passed + 1))
+else
+    echo "FAIL  background process loses access after a narrower run (through forkd mcp)"
+    failed=$((failed + 1))
+fi
 kill "$daemon"
 wait "$daemon" 2>/dev/null
 
