@@ -237,6 +237,33 @@ static void lockStore(void) {
     }
 }
 
+static int askDaemon(const char *verb, const char *sandbox, char reply[16]) {
+    int sock = daemonConnect();
+    if (sock < 0) return -1;
+    char request[PATH_MAX + 16];
+    int len = snprintf(request, sizeof request, "%s %s/sandboxes/%s/workspace\n", verb, forkdHomePath(), sandbox);
+    ssize_t n = write_all(sock, request, (size_t)len) == 0 ? read(sock, reply, 15) : -1;
+    reply[n > 0 ? n : 0] = '\0';
+    if (n <= 0) {
+        close(sock);
+        return -1;
+    }
+    return sock;
+}
+
+static int lockAndPause(const char *sandbox, const char *command) {
+    int fd = lockSandbox(sandbox, command);
+    if (fd < 0) return -1;
+    char reply[16];
+    int sock = askDaemon("pause", sandbox, reply);
+    if (sock < 0 || strcmp(reply, "ok") == 0) return fd;
+    close(sock);
+    if (strcmp(reply, "none") != 0) {
+        fprintf(stderr, "forkd: couldn't pause %s's VM; files its background processes are writing may be half-written\n", sandbox);
+    }
+    return fd;
+}
+
 static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!name) {
@@ -271,7 +298,7 @@ static int cmdCheckpoint(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' is already a sandbox name; pick another checkpoint name\n", name);
         return 1;
     }
-    if (lockSandbox(sandbox, "checkpoint") < 0) return 1;
+    if (lockAndPause(sandbox, "checkpoint") < 0) return 1;
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     NSString *snapshot = makeSnapshot(@(sandbox), name ? @(name) : nil, YES);
@@ -305,7 +332,7 @@ static int cmdFork(int argc, char *argv[]) {
 
     NSString *snapshot;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
-        if (lockSandbox(source, "fork") < 0) return 1;
+        if (lockAndPause(source, "fork") < 0) return 1;
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
     } else if (isDirectory(snapshotDir(@(source)).UTF8String)) {
@@ -509,7 +536,7 @@ static int cmdMerge(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' has nowhere to merge into ('%s' no longer exists)\n", name, targetLabel.UTF8String);
         return 2;
     }
-    if (lockSandbox(name, "merge") < 0 || (parent && lockSandbox(parent.UTF8String, "merge") < 0)) return 1;
+    if (lockAndPause(name, "merge") < 0 || (parent && lockAndPause(parent.UTF8String, "merge") < 0)) return 1;
 
     NSString *tmpDir = [forkdHome() stringByAppendingPathComponent:@"tmp"];
     [NSFileManager.defaultManager createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -596,6 +623,9 @@ static int cmdRm(int argc, char *argv[]) {
             failed++;
             continue;
         }
+        char reply[16];
+        int sock = isSandbox ? askDaemon("stop", name, reply) : -1;
+        if (sock >= 0) close(sock);
         if (removeTree(isSandbox ? sandbox : snapshot) != 0) {
             failed++;
             continue;
@@ -730,7 +760,31 @@ static void refuse(int fd, NSString *logPath, NSString *target, NSString *reason
     write_all(fd, reply, strlen(reply));
 }
 
-static void proxyConnection(int fd, NSArray<NSString *> *allow, NSString *logPath) {
+@interface ProxyListener : NSObject <VZVirtioSocketListenerDelegate>
+@property(nonatomic, copy) NSArray<NSString *> *allow;
+@property(nonatomic, copy) NSString *logPath;
+@property(nonatomic, strong) VZVirtioSocketListener *listener;
+@property(nonatomic, strong) NSMutableArray<NSArray *> *tunnels;
+@end
+
+static void setProxyAllow(ProxyListener *proxy, NSArray<NSString *> *allow) {
+    @synchronized (proxy) {
+        proxy.allow = allow;
+        for (NSArray *tunnel in proxy.tunnels) {
+            if (hostAllowed(tunnel[0], allow)) continue;
+            shutdown([tunnel[1] intValue], SHUT_RDWR);
+            shutdown([tunnel[2] intValue], SHUT_RDWR);
+            appendNetworkLog(proxy.logPath, [NSString stringWithFormat:@"closed %@:443 (no longer in allowlist)", tunnel[0]]);
+        }
+    }
+}
+
+static void proxyConnection(int fd, ProxyListener *proxy) {
+    NSString *logPath = proxy.logPath;
+    NSArray<NSString *> *allow;
+    @synchronized (proxy) {
+        allow = proxy.allow;
+    }
     char request[4096];
     size_t length = 0;
     char *end = NULL;
@@ -790,29 +844,35 @@ static void proxyConnection(int fd, NSArray<NSString *> *allow, NSString *logPat
                sawPrivate ? "403 Forbidden" : "502 Bad Gateway");
         return;
     }
+    NSArray *tunnel = @[ name, @(fd), @(upstream) ];
+    BOOL stillAllowed;
+    @synchronized (proxy) {
+        stillAllowed = hostAllowed(name, proxy.allow);
+        if (stillAllowed) [proxy.tunnels addObject:tunnel];
+    }
+    if (!stillAllowed) {
+        close(upstream);
+        refuse(fd, logPath, target, @"not in allowlist", "403 Forbidden");
+        return;
+    }
     appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@", target]);
     const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
     write_all(fd, ok, strlen(ok));
     char *extra = end + 4;
     if (extra < request + length) write_all(upstream, extra, (size_t)(request + length - extra));
     relayBytes(fd, upstream);
+    @synchronized (proxy) {
+        [proxy.tunnels removeObjectIdenticalTo:tunnel];
+    }
     close(upstream);
 }
-
-@interface ProxyListener : NSObject <VZVirtioSocketListenerDelegate>
-@property(nonatomic, copy) NSArray<NSString *> *allow;
-@property(nonatomic, copy) NSString *logPath;
-@property(nonatomic, strong) VZVirtioSocketListener *listener;
-@end
 
 @implementation ProxyListener
 - (BOOL)listener:(VZVirtioSocketListener *)listener
     shouldAcceptNewConnection:(VZVirtioSocketConnection *)connection
              fromSocketDevice:(VZVirtioSocketDevice *)socketDevice {
-    NSArray *allow = self.allow;
-    NSString *logPath = self.logPath;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        proxyConnection(connection.fileDescriptor, allow, logPath);
+        proxyConnection(connection.fileDescriptor, self);
         [connection close];
     });
     return YES;
@@ -823,6 +883,7 @@ static ProxyListener *attachProxy(VZVirtualMachine *vm, NSArray<NSString *> *all
     ProxyListener *proxy = [[ProxyListener alloc] init];
     proxy.allow = allow;
     proxy.logPath = logPath;
+    proxy.tunnels = [NSMutableArray array];
     proxy.listener = [[VZVirtioSocketListener alloc] init];
     proxy.listener.delegate = proxy;
     VZVirtioSocketDevice *device = (VZVirtioSocketDevice *)vm.socketDevices.firstObject;
@@ -990,19 +1051,25 @@ static int sendWithFd(int sock, const char *text, int fd) {
     return sendmsg(sock, &msg, 0) < 0 ? -1 : 0;
 }
 
+#ifndef VM_IDLE_SECONDS
+#define VM_IDLE_SECONDS 300
+#endif
+
 @interface WarmVM : NSObject
 @property(nonatomic, strong) VZVirtualMachine *vm;
 @property(nonatomic, strong) VZVirtioSocketConnection *connection;
-@property(nonatomic, strong) dispatch_source_t clientWatch;
 @property(nonatomic, strong) ProxyListener *proxy;
-@property(nonatomic) BOOL traced;
+@property(nonatomic, copy) NSString *workspace;
+@property(nonatomic) int clients;
+@property(nonatomic) int idleGeneration;
+@property(nonatomic) BOOL paused;
 @end
 
 @implementation WarmVM
 @end
 
 static NSMutableArray<WarmVM *> *readyVMs;
-static NSMutableSet<WarmVM *> *busyVMs;
+static NSMutableDictionary<NSString *, WarmVM *> *sandboxVMs;
 static NSMutableSet<VZVirtualMachine *> *bootingVMs;
 static NSMutableArray<NSArray *> *waitingClients;
 static id<VZVirtualMachineDelegate> poolDelegate;
@@ -1010,45 +1077,144 @@ static int poolSize = 2;
 static int vmCounter = 0;
 static void refillPool(void);
 
-static void finishVM(WarmVM *w) {
-    uint64_t start = now();
-    if (w.clientWatch) dispatch_source_cancel(w.clientWatch);
-    w.clientWatch = nil;
-    [w.connection close];
+static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
+    w.idleGeneration++;
+    if (sandboxVMs[w.workspace] == w) [sandboxVMs removeObjectForKey:w.workspace];
     [w.vm stopWithCompletionHandler:^(NSError *error) {
-        [busyVMs removeObject:w];
-        if (w.traced) printf("daemon: trace finishVM stopped_us=%llu\n", (now() - start) / 1000);
+        if (stopped) stopped();
     }];
-    if (w.traced) printf("daemon: trace finishVM call_us=%llu\n", (now() - start) / 1000);
 }
 
-static void handOver(WarmVM *w, int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace) {
-    uint64_t handover = now();
-    VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
-    fs.share = workspaceShare(workspace);
-    uint64_t shared = now();
-    w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
-    uint64_t proxied = now();
-    [busyVMs addObject:w];
-    w.traced = trace.length > 0;
-    NSString *reply = w.traced ? [NSString stringWithFormat:@"ok %@ handover=%llu share=%llu proxy=%llu", trace, handover, shared, proxied]
-                               : @"ok";
-    if (sendWithFd(client, reply.UTF8String, w.connection.fileDescriptor) != 0) {
-        close(client);
-        finishVM(w);
-        return;
-    }
-    printf("daemon: handed a warm VM to %s\n", workspace.UTF8String);
-    dispatch_source_t watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, client, 0, dispatch_get_main_queue());
+static void startIdleTimer(WarmVM *w) {
+    int generation = ++w.idleGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, VM_IDLE_SECONDS * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (w.idleGeneration != generation) return;
+        printf("daemon: stopping the VM for %s after %d s idle\n", w.workspace.UTF8String, VM_IDLE_SECONDS);
+        stopSandboxVM(w, nil);
+    });
+}
+
+static void whenClosed(int fd, void (^closed)(void)) {
+    dispatch_source_t watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, fd, 0, dispatch_get_main_queue());
     dispatch_source_set_event_handler(watch, ^{
         char byte;
-        if (read(client, &byte, 1) <= 0) finishVM(w);
+        if (read(fd, &byte, 1) <= 0) dispatch_source_cancel(watch);
     });
     dispatch_source_set_cancel_handler(watch, ^{
+        close(fd);
+        closed();
+    });
+    dispatch_resume(watch);
+}
+
+static void clientDone(WarmVM *w) {
+    w.clients--;
+    if (w.clients == 0 && !w.paused && sandboxVMs[w.workspace] == w) startIdleTimer(w);
+}
+
+static void sendConnection(WarmVM *w, int client, VZVirtioSocketConnection *connection, NSString *trace) {
+    NSString *reply = trace.length ? [NSString stringWithFormat:@"ok %@ connected=%llu", trace, now()] : @"ok";
+    int sent = sendWithFd(client, reply.UTF8String, connection.fileDescriptor);
+    [connection close];
+    if (sent != 0) {
+        close(client);
+        clientDone(w);
+        return;
+    }
+    whenClosed(client, ^{
+        clientDone(w);
+    });
+}
+
+static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace) {
+    uint64_t handover = now();
+    WarmVM *w = sandboxVMs[workspace];
+    uint64_t shared = handover;
+    if (w) {
+        setProxyAllow(w.proxy, allow);
+    } else {
+        if (readyVMs.count == 0) {
+            [waitingClients addObject:@[ @(client), workspace, allow, trace ]];
+            return;
+        }
+        w = readyVMs.firstObject;
+        [readyVMs removeObjectAtIndex:0];
+        VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
+        fs.share = workspaceShare(workspace);
+        shared = now();
+        w.workspace = workspace;
+        sandboxVMs[workspace] = w;
+        w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
+        printf("daemon: gave a warm VM to %s\n", workspace.UTF8String);
+        refillPool();
+    }
+    uint64_t proxied = now();
+    w.clients++;
+    w.idleGeneration++;
+    NSString *marks = trace.length ? [NSString stringWithFormat:@"%@ handover=%llu share=%llu proxy=%llu", trace, handover, shared, proxied] : @"";
+    if (w.connection) {
+        VZVirtioSocketConnection *connection = w.connection;
+        w.connection = nil;
+        sendConnection(w, client, connection, marks);
+        return;
+    }
+    VZVirtioSocketDevice *device = (VZVirtioSocketDevice *)w.vm.socketDevices.firstObject;
+    [device connectToPort:GUEST_PORT completionHandler:^(VZVirtioSocketConnection *connection, NSError *error) {
+        if (error) {
+            fprintf(stderr, "daemon: the VM for %s stopped answering: %s\n", workspace.UTF8String, error.localizedDescription.UTF8String);
+            sendWithFd(client, "the sandbox's VM stopped answering; run again for a fresh one", -1);
+            close(client);
+            w.clients--;
+            stopSandboxVM(w, nil);
+            return;
+        }
+        sendConnection(w, client, connection, marks);
+    }];
+}
+
+static void serveStop(int client, NSString *workspace) {
+    WarmVM *w = sandboxVMs[workspace];
+    if (!w) {
+        sendWithFd(client, "none", -1);
+        close(client);
+        return;
+    }
+    stopSandboxVM(w, ^{
+        printf("daemon: stopped the VM for %s\n", workspace.UTF8String);
+        sendWithFd(client, "ok", -1);
         close(client);
     });
-    w.clientWatch = watch;
-    dispatch_resume(watch);
+}
+
+static void servePause(int client, NSString *workspace) {
+    WarmVM *w = sandboxVMs[workspace];
+    if (!w || w.vm.state != VZVirtualMachineStateRunning) {
+        sendWithFd(client, "none", -1);
+        close(client);
+        return;
+    }
+    w.paused = YES;
+    w.idleGeneration++;
+    [w.vm pauseWithCompletionHandler:^(NSError *error) {
+        if (error) {
+            w.paused = NO;
+            if (w.clients == 0) startIdleTimer(w);
+            sendWithFd(client, "error", -1);
+            close(client);
+            return;
+        }
+        sendWithFd(client, "ok", -1);
+        whenClosed(client, ^{
+            if (w.vm.state != VZVirtualMachineStatePaused) {
+                w.paused = NO;
+                return;
+            }
+            [w.vm resumeWithCompletionHandler:^(NSError *resumeError) {
+                w.paused = NO;
+                if (w.clients == 0 && sandboxVMs[w.workspace] == w) startIdleTimer(w);
+            }];
+        });
+    }];
 }
 
 static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
@@ -1070,14 +1236,12 @@ static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
         WarmVM *w = [[WarmVM alloc] init];
         w.vm = vm;
         w.connection = connection;
-        if (waitingClients.count > 0) {
+        [readyVMs addObject:w];
+        printf("daemon: %lu warm VM%s ready\n", (unsigned long)readyVMs.count, readyVMs.count == 1 ? "" : "s");
+        while (waitingClients.count > 0 && readyVMs.count > 0) {
             NSArray *waiting = waitingClients.firstObject;
             [waitingClients removeObjectAtIndex:0];
-            handOver(w, [waiting[0] intValue], waiting[1], waiting[2], waiting[3]);
-            refillPool();
-        } else {
-            [readyVMs addObject:w];
-            printf("daemon: %lu warm VM%s ready\n", (unsigned long)readyVMs.count, readyVMs.count == 1 ? "" : "s");
+            serveRun([waiting[0] intValue], waiting[1], waiting[2], waiting[3]);
         }
     }];
 }
@@ -1111,10 +1275,10 @@ static void retireVM(VZVirtualMachine *vm) {
     for (WarmVM *w in [readyVMs copy]) {
         if (w.vm == vm) [readyVMs removeObject:w];
     }
-    for (WarmVM *w in [busyVMs copy]) {
+    for (WarmVM *w in sandboxVMs.allValues) {
         if (w.vm == vm) {
-            if (w.clientWatch) dispatch_source_cancel(w.clientWatch);
-            [busyVMs removeObject:w];
+            w.idleGeneration++;
+            [sandboxVMs removeObjectForKey:w.workspace];
         }
     }
     [bootingVMs removeObject:vm];
@@ -1157,7 +1321,10 @@ static void acceptClient(int listener) {
     if (tab) *tab = '\0';
     char *traceField = tab ? strchr(tab + 1, '\t') : NULL;
     if (traceField) *traceField++ = '\0';
-    NSString *workspace = strncmp(request, "run ", 4) == 0 ? @(request + 4) : nil;
+    char *space = strchr(request, ' ');
+    if (space) *space = '\0';
+    NSString *workspace = space ? @(space + 1) : nil;
+    BOOL run = strcmp(request, "run") == 0;
     NSMutableArray<NSString *> *allow = [NSMutableArray array];
     BOOL validAllow = YES;
     for (NSString *host in [(tab ? @(tab + 1) : @"") componentsSeparatedByString:@","]) {
@@ -1168,20 +1335,20 @@ static void acceptClient(int listener) {
             validAllow = NO;
         }
     }
-    if (!workspace || !validWorkspaceRequest(workspace) || !validAllow || (traceField && strcmp(traceField, "trace") != 0)) {
+    BOOL validVerb = run || (!tab && (strcmp(request, "stop") == 0 || strcmp(request, "pause") == 0));
+    if (!validVerb || !workspace || !validWorkspaceRequest(workspace) || !validAllow ||
+        (traceField && strcmp(traceField, "trace") != 0)) {
         sendWithFd(client, "bad request", -1);
         close(client);
         return;
     }
-    NSString *trace = traceField ? [NSString stringWithFormat:@"received=%llu parsed=%llu", received, now()] : @"";
-    if (readyVMs.count > 0) {
-        WarmVM *w = readyVMs.firstObject;
-        [readyVMs removeObjectAtIndex:0];
-        handOver(w, client, workspace, allow, trace);
+    if (strcmp(request, "stop") == 0) {
+        serveStop(client, workspace);
+    } else if (strcmp(request, "pause") == 0) {
+        servePause(client, workspace);
     } else {
-        [waitingClients addObject:@[ @(client), workspace, allow, trace ]];
+        serveRun(client, workspace, allow, traceField ? [NSString stringWithFormat:@"received=%llu parsed=%llu", received, now()] : @"");
     }
-    refillPool();
 }
 
 static int cmdDaemon(int argc, char *argv[]) {
@@ -1225,7 +1392,7 @@ static int cmdDaemon(int argc, char *argv[]) {
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IOLBF, 0);
     readyVMs = [NSMutableArray array];
-    busyVMs = [NSMutableSet set];
+    sandboxVMs = [NSMutableDictionary dictionary];
     bootingVMs = [NSMutableSet set];
     waitingClients = [NSMutableArray array];
     poolDelegate = [[PoolDelegate alloc] init];
