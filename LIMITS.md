@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: PERF step 1 (per-step latency). All of "Fix first" is done.
+Last updated: PERF candidate 1 (VM warm-up). All of "Fix first" is done.
 
 ## Fix first
 
@@ -227,6 +227,15 @@ These block real use or are already broken:
 - [ ] **Guest and host clocks aren't compared.** Guest steps are relative to when init got the command, so the trip there and back is one lumped "vsock transit" figure; the two directions can't be split.
 - [ ] **"Process start" includes Python's own fork/exec** (the timestamp is taken in the bench driver before `subprocess.run`), so it slightly overstates forkd's own start-up.
 - [ ] **Tracing costs a little in traced runs only.** One extra empty frame to the guest and one trace frame back (counted in "client wrap-up"). Untraced runs send the same bytes as before, and the guest's few `clock_gettime` calls per command are always on.
-- [ ] **Only `true` on a 1-file sandbox.** Bigger commands are dominated by the guest's cold page cache (first `python3` took 1 s), which this table shows only for `true`.
-- [ ] **The cold-cache explanation is partly inferred.** Disk wait was measured for `git` (3 of 5 ms); the rest is attributed to first-touch guest memory faults without measuring them.
-  *Fix:* count stage-2/page faults per run, or compare against a VM that pre-ran the binary.
+- [ ] **The default table is `true` on a 1-file sandbox.** `bench/run.py --latency -- <cmd>` measures any other command; `git`, `node` and `python3` first runs are in PERF.md.
+- [x] **The cold-cache explanation was partly inferred.** Measured since: running a binary once at boot removes almost all of its first-run cost, and node/python's ~1 s was the random pool, not the cache. What's left of node's 109 ms first run is still unexplained.
+
+## VM warm-up (PERF candidate 1)
+
+- [ ] **Each VM takes ~1 s longer to become ready** (0.26 → 1.29 s), almost all of it `getrandom()` waiting for the kernel's random pool. With `--pool 4`, back-to-back runs drop from 16.4 to 3.3 runs/s and a run that finds the pool empty waits up to 1.3 s. Bursts (e.g. `fork -n 8` then a `run` in each) feel this.
+  *Fix:* a virtio entropy device so the pool is ready at boot (PERF step 3 candidate 1); or step 2, so most runs don't need a new VM.
+- [ ] **Only `true`, `sh`, `bash` and `git` are warmed.** Anything else pays its cold page cache on first use: `node -e 1` 109 ms (65 ms if warmed), `python3 -c 0` 19 ms (8 ms if warmed). Node and python are left out because caching them costs ~130 MB per VM.
+  *Fix:* add a line to `warm_up()` in init.c when the memory is worth it, or warm per base (e.g. the project's own toolchain).
+- [ ] **+19 MB per pooled VM** (153 → 172 MB RSS) for the warmed binaries and libraries.
+- [ ] **The daemon gives a booting VM 5 s to answer** (`connectWarm`: 100 tries × 50 ms). Warm-up uses ~1.3 s of that; a much slower machine or a longer warm list could hit the limit and the VM would be thrown away.
+- [ ] **The warm-up runs in the guest as root at boot, in `/`.** The four commands write nothing, but a command added later that writes files would leave them in the VM's overlay for the first run to see.
