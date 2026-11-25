@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: PERF candidate 1 (VM warm-up). All of "Fix first" is done.
+Last updated: entropy device for the guest. All of "Fix first" is done.
 
 ## Fix first
 
@@ -232,10 +232,13 @@ These block real use or are already broken:
 
 ## VM warm-up (PERF candidate 1)
 
-- [ ] **Each VM takes ~1 s longer to become ready** (0.26 → 1.29 s), almost all of it `getrandom()` waiting for the kernel's random pool. With `--pool 4`, back-to-back runs drop from 16.4 to 3.3 runs/s and a run that finds the pool empty waits up to 1.3 s. Bursts (e.g. `fork -n 8` then a `run` in each) feel this.
-  *Fix:* a virtio entropy device so the pool is ready at boot (PERF step 3 candidate 1); or step 2, so most runs don't need a new VM.
+- [x] **Each VM took ~1 s longer to become ready** (0.26 → 1.29 s) while `getrandom()` waited for the kernel's random pool. Fixed with a virtio entropy device: ready in 0.32 s, burst back to 13.8 runs/s.
+- [ ] **Bursts still outpace the pool.** 40 back-to-back runs with `--pool 4` manage 13.8 runs/s and the longest wait for a VM is ~0.3 s (16.4 runs/s before the warm-up). Bursts (e.g. `fork -n 8` then a `run` in each) still wait for boots.
+  *Fix:* step 2, so most runs don't need a new VM; or a bigger pool.
 - [ ] **Only `true`, `sh`, `bash` and `git` are warmed.** Anything else pays its cold page cache on first use: `node -e 1` 109 ms (65 ms if warmed), `python3 -c 0` 19 ms (8 ms if warmed). Node and python are left out because caching them costs ~130 MB per VM.
   *Fix:* add a line to `warm_up()` in init.c when the memory is worth it, or warm per base (e.g. the project's own toolchain).
 - [ ] **+19 MB per pooled VM** (153 → 172 MB RSS) for the warmed binaries and libraries.
-- [ ] **The daemon gives a booting VM 5 s to answer** (`connectWarm`: 100 tries × 50 ms). Warm-up uses ~1.3 s of that; a much slower machine or a longer warm list could hit the limit and the VM would be thrown away.
+- [ ] **The daemon gives a booting VM 5 s to answer** (`connectWarm`: 100 tries × 50 ms). Boot plus warm-up uses ~0.3 s of that; a much slower machine or a longer warm list could hit the limit and the VM would be thrown away.
 - [ ] **The warm-up runs in the guest as root at boot, in `/`.** The four commands write nothing, but a command added later that writes files would leave them in the VM's overlay for the first run to see.
+- [ ] **The guest's randomness comes from the host.** The virtio entropy device feeds the guest from macOS's random source, and the guest kernel trusts it fully to initialise its pool. That's the normal setup for VMs; it means a guest is only as random as the host.
+- [ ] **If virtio-rng doesn't load, nothing fails.** The guest just falls back to the ~1 s jitter wait at boot. The `init: warmed up in N ms (getrandom N us)` line in the VM's console log is where that shows.
