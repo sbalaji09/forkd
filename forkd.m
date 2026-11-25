@@ -1441,6 +1441,7 @@ static NSString *decodeText(NSData *data) {
 static NSDictionary *runSelf(NSArray<NSString *> *args, int timeoutSeconds) {
     char exe[PATH_MAX];
     if (!realpath(NSBundle.mainBundle.executablePath.UTF8String, exe)) return nil;
+    if ([args.firstObject isEqualToString:@"run"]) strcpy(strrchr(exe, '/') + 1, "forkd");
     char **argv = calloc(args.count + 2, sizeof(char *));
     argv[0] = exe;
     for (NSUInteger i = 0; i < args.count; i++) argv[i + 1] = (char *)args[i].UTF8String;
@@ -1627,7 +1628,7 @@ static NSArray *mcpTools(void) {
              @{ @"source" : @{ @"type" : @"string", @"description" : @"Base name, or absolute path to a directory" },
                 @"name" : nameProp, @"allow_hosts" : hostsProp },
              @[ @"source" ]),
-        tool(@"forkd_run", @"Run a shell command inside a sandbox's VM, in /workspace (the sandbox's copy of the repo). Each run gets a fresh VM; files in /workspace persist. Returns output and exit code.",
+        tool(@"forkd_run", @"Run a shell command inside a sandbox's VM, in /workspace (the sandbox's copy of the repo). The sandbox keeps one VM between runs (stopped after 5 minutes without commands), so background processes, /tmp and installed packages persist; /workspace always persists. Returns output and exit code.",
              @{ @"sandbox" : nameProp,
                 @"command" : @{ @"type" : @"string", @"description" : @"Shell command, run with sh -c" },
                 @"allow_hosts" : hostsProp,
