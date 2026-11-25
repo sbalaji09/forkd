@@ -1,0 +1,44 @@
+#ifndef FORKD_RUN_H
+#define FORKD_RUN_H
+
+#include <limits.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include "proto.h"
+
+enum { T_MAIN, T_READY, T_FD, T_SENT, T_EXIT, T_DONE, T_STEPS };
+extern uint64_t hostMarks[T_STEPS];
+extern int tracing;
+
+struct runRequest {
+    int shell;
+    int lockFd;
+    char **allow;
+    int allowCount;
+    char payload[MAX_PAYLOAD];
+    uint32_t length;
+    char workspace[PATH_MAX];
+    char consoleLog[PATH_MAX];
+    char networkLog[PATH_MAX];
+    off_t networkLogStart;
+};
+
+uint64_t now(void);
+int usage(void);
+const char *forkdHomePath(void);
+int validName(const char *s);
+int validHostPattern(const char *pattern);
+int isDirectory(const char *path);
+int lockSandbox(const char *name, const char *command);
+int daemonAddress(struct sockaddr_un *addr);
+
+int prepareRun(int argc, char *argv[], int shell, struct runRequest *r);
+int daemonConnect(void);
+int runOnDaemon(int sock, struct runRequest *r);
+int32_t streamCommand(int fd, const struct runRequest *r);
+int32_t streamShell(int fd, const struct runRequest *r);
+void restoreTerminal(void);
+void reportBlocked(const struct runRequest *r);
+
+#endif

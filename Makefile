@@ -1,6 +1,11 @@
-forkd: forkd.m proto.h forkd.entitlements
-	clang -fobjc-arc -Wall -framework Foundation -framework Virtualization forkd.m -o forkd
-	codesign -s - --entitlements forkd.entitlements -f forkd
+all: forkd forkd-core
+
+forkd: forkd.c run.c run.h proto.h
+	clang -O2 -Wall forkd.c run.c -o forkd
+
+forkd-core: forkd.m run.c run.h proto.h forkd.entitlements
+	clang -fobjc-arc -Wall -framework Foundation -framework Virtualization forkd.m run.c -o forkd-core
+	codesign -s - --entitlements forkd.entitlements -f forkd-core
 
 guest:
 	./build-guest.sh
@@ -8,17 +13,17 @@ guest:
 test: proto_test.c proto.h
 	clang -Wall proto_test.c -o proto_test && ./proto_test
 
-.PHONY: guest test
+.PHONY: all guest test
 
-escape-test: forkd
+escape-test: forkd forkd-core
 	tests/escape/run.sh
 
 .PHONY: escape-test
 
-bench: forkd
+bench: forkd forkd-core
 	bench/run.py
 
-bench-latency: forkd
+bench-latency: forkd forkd-core
 	bench/run.py --latency
 
 .PHONY: bench bench-latency

@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# host: forkd.m compiles with no warnings
+# host: the C client and forkd-core (forkd.m) compile with no warnings
+clang -Wall -Werror -fsyntax-only forkd.c run.c
 clang -fobjc-arc -Wall -Werror -fsyntax-only forkd.m
 
 # guest: init.c compiles for Linux with no warnings (needs the headers that make guest copies out of Docker)
