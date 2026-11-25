@@ -56,6 +56,17 @@ static BOOL interactive;
 static volatile sig_atomic_t windowChanged;
 static struct termios originalTerminal;
 
+enum { T_MAIN, T_READY, T_FD, T_SENT, T_EXIT, T_DONE, T_STEPS };
+static const char *hostMarkNames[T_STEPS] = { "main", "ready", "fd", "sent", "exit", "done" };
+static uint64_t hostMarks[T_STEPS];
+static uint64_t guestMarks[16];
+static uint32_t guestMarkCount;
+static BOOL tracing;
+
+static uint64_t now(void) {
+    return clock_gettime_nsec_np(CLOCK_MONOTONIC);
+}
+
 static int usage(void) {
     fprintf(stderr,
             "usage:\n"
@@ -763,7 +774,9 @@ static void sendWindowSize(int fd) {
 }
 
 static int32_t streamCommand(int fd) {
+    if (tracing) send_frame(fd, MSG_TRACE, "", 0);
     send_frame(fd, MSG_EXEC, commandPayload, commandLength);
+    hostMarks[T_SENT] = now();
 
     // waits for the command's results and then displays the guest's output
     uint32_t type, length;
@@ -775,8 +788,13 @@ static int32_t streamCommand(int fd) {
             fwrite(guestPayload, 1, length, stderr);
         // detects when the command has finished
         } else if (type == MSG_EXIT && length == sizeof(int32_t)) {
+            hostMarks[T_EXIT] = now();
             int32_t exitCode;
             memcpy(&exitCode, guestPayload, sizeof exitCode);
+            if (tracing && recv_frame(fd, &type, guestPayload, &length) == 0 && type == MSG_TRACE) {
+                guestMarkCount = MIN(length, sizeof guestMarks) / sizeof guestMarks[0];
+                memcpy(guestMarks, guestPayload, guestMarkCount * sizeof guestMarks[0]);
+            }
             return exitCode;
         }
     }
@@ -1193,7 +1211,16 @@ static ssize_t receiveWithFd(int sock, char *text, size_t cap, int *fd) {
     return n;
 }
 
+static void printTrace(const char *daemonMarks) {
+    fprintf(stderr, "forkd trace: spawn=%s", getenv("FORKD_TRACE"));
+    for (int i = 0; i < T_STEPS; i++) fprintf(stderr, " %s=%llu", hostMarkNames[i], hostMarks[i]);
+    fprintf(stderr, " %s guest=", daemonMarks);
+    for (uint32_t i = 0; i < guestMarkCount; i++) fprintf(stderr, "%s%llu", i ? "," : "", guestMarks[i]);
+    fprintf(stderr, "\n");
+}
+
 static int runViaDaemon(NSString *workspace) {
+    hostMarks[T_READY] = now();
     struct sockaddr_un addr;
     if (daemonAddress(&addr) != 0) return -1;
     int sock = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -1202,8 +1229,9 @@ static int runViaDaemon(NSString *workspace) {
         close(sock);
         return -1;
     }
-    NSString *request = [NSString stringWithFormat:@"run %@\t%@\n", workspace, [runAllowList componentsJoinedByString:@","]];
-    char reply[256];
+    NSString *request = [NSString stringWithFormat:@"run %@\t%@%s\n", workspace, [runAllowList componentsJoinedByString:@","],
+                                                    tracing ? "\ttrace" : ""];
+    char reply[512];
     int fd = -1;
     if (write_all(sock, request.UTF8String, strlen(request.UTF8String)) != 0 ||
         receiveWithFd(sock, reply, sizeof reply, &fd) <= 0 || fd < 0) {
@@ -1211,6 +1239,7 @@ static int runViaDaemon(NSString *workspace) {
         close(sock);
         return 255;
     }
+    hostMarks[T_FD] = now();
     int32_t exitCode = interactive ? streamShell(fd) : streamCommand(fd);
     if (interactive) restoreTerminal();
     if (exitCode < 0) {
@@ -1218,6 +1247,8 @@ static int runViaDaemon(NSString *workspace) {
         exitCode = 255;
     }
     reportBlocked(networkLogStart);
+    hostMarks[T_DONE] = now();
+    if (tracing) printTrace(reply + 2);
     return exitCode;
 }
 
@@ -1226,6 +1257,7 @@ static int runViaDaemon(NSString *workspace) {
 @property(nonatomic, strong) VZVirtioSocketConnection *connection;
 @property(nonatomic, strong) dispatch_source_t clientWatch;
 @property(nonatomic, strong) ProxyListener *proxy;
+@property(nonatomic) BOOL traced;
 @end
 
 @implementation WarmVM
@@ -1241,20 +1273,29 @@ static int vmCounter = 0;
 static void refillPool(void);
 
 static void finishVM(WarmVM *w) {
+    uint64_t start = now();
     if (w.clientWatch) dispatch_source_cancel(w.clientWatch);
     w.clientWatch = nil;
     [w.connection close];
     [w.vm stopWithCompletionHandler:^(NSError *error) {
         [busyVMs removeObject:w];
+        if (w.traced) printf("daemon: trace finishVM stopped_us=%llu\n", (now() - start) / 1000);
     }];
+    if (w.traced) printf("daemon: trace finishVM call_us=%llu\n", (now() - start) / 1000);
 }
 
-static void handOver(WarmVM *w, int client, NSString *workspace, NSArray<NSString *> *allow) {
+static void handOver(WarmVM *w, int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace) {
+    uint64_t handover = now();
     VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
     fs.share = workspaceShare(workspace);
+    uint64_t shared = now();
     w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
+    uint64_t proxied = now();
     [busyVMs addObject:w];
-    if (sendWithFd(client, "ok", w.connection.fileDescriptor) != 0) {
+    w.traced = trace.length > 0;
+    NSString *reply = w.traced ? [NSString stringWithFormat:@"ok %@ handover=%llu share=%llu proxy=%llu", trace, handover, shared, proxied]
+                               : @"ok";
+    if (sendWithFd(client, reply.UTF8String, w.connection.fileDescriptor) != 0) {
         close(client);
         finishVM(w);
         return;
@@ -1294,7 +1335,7 @@ static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
         if (waitingClients.count > 0) {
             NSArray *waiting = waitingClients.firstObject;
             [waitingClients removeObjectAtIndex:0];
-            handOver(w, [waiting[0] intValue], waiting[1], waiting[2]);
+            handOver(w, [waiting[0] intValue], waiting[1], waiting[2], waiting[3]);
             refillPool();
         } else {
             [readyVMs addObject:w];
@@ -1370,11 +1411,14 @@ static void acceptClient(int listener) {
     fcntl(client, F_SETFD, FD_CLOEXEC);
     char request[PATH_MAX + 16];
     ssize_t n = read(client, request, sizeof request - 1);
+    uint64_t received = now();
     request[n > 0 ? n : 0] = '\0';
     char *newline = strchr(request, '\n');
     if (newline) *newline = '\0';
     char *tab = strchr(request, '\t');
     if (tab) *tab = '\0';
+    char *traceField = tab ? strchr(tab + 1, '\t') : NULL;
+    if (traceField) *traceField++ = '\0';
     NSString *workspace = strncmp(request, "run ", 4) == 0 ? @(request + 4) : nil;
     NSMutableArray<NSString *> *allow = [NSMutableArray array];
     BOOL validAllow = YES;
@@ -1386,17 +1430,18 @@ static void acceptClient(int listener) {
             validAllow = NO;
         }
     }
-    if (!workspace || !validWorkspaceRequest(workspace) || !validAllow) {
+    if (!workspace || !validWorkspaceRequest(workspace) || !validAllow || (traceField && strcmp(traceField, "trace") != 0)) {
         sendWithFd(client, "bad request", -1);
         close(client);
         return;
     }
+    NSString *trace = traceField ? [NSString stringWithFormat:@"received=%llu parsed=%llu", received, now()] : @"";
     if (readyVMs.count > 0) {
         WarmVM *w = readyVMs.firstObject;
         [readyVMs removeObjectAtIndex:0];
-        handOver(w, client, workspace, allow);
+        handOver(w, client, workspace, allow, trace);
     } else {
-        [waitingClients addObject:@[ @(client), workspace, allow ]];
+        [waitingClients addObject:@[ @(client), workspace, allow, trace ]];
     }
     refillPool();
 }
@@ -1895,6 +1940,8 @@ static int cmdMcp(void) {
 int main(int argc, char *argv[]) {
     // block that releases temporary objects when it ends
     // compiler automatically adds cleanup for memory in heap
+    hostMarks[T_MAIN] = now();
+    tracing = getenv("FORKD_TRACE") != NULL;
     @autoreleasepool {
         if (argc < 2) return usage();
         const char *command = argv[1];
