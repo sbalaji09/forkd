@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: M1 (benchmark). All of "Fix first" is done.
+Last updated: PERF step 1 (per-step latency). All of "Fix first" is done.
 
 ## Fix first
 
@@ -218,3 +218,15 @@ These block real use or are already broken:
   *Fix:* keep `node_modules` and build output on a per-sandbox block device inside the VM instead of virtio-fs; or a shared read-only `node_modules` base with an overlay.
 - [ ] **Untested:** 8 VMs at once, memory use, `npm install` of a real project (needs network, M5).
 - [x] **File ownership through virtio-fs:** checked. Files appear as root (uid 0) inside the VM and as your user on the Mac, including files the VM creates.
+
+## Per-step latency (`make bench-latency`, PERF step 1)
+
+- [ ] **Waits for the pool to refill between runs.** Every run gets a warm VM, so the numbers are best-case per run. Back-to-back runs faster than a VM boots would drain the pool and show up as "wait for a warm VM"; sustained throughput isn't measured.
+  *Fix:* a second mode that runs without waiting and reports the wait step.
+- [ ] **Host clock has 1 µs resolution** (`CLOCK_MONOTONIC` on macOS). Steps under ~5 µs are mostly noise.
+- [ ] **Guest and host clocks aren't compared.** Guest steps are relative to when init got the command, so the trip there and back is one lumped "vsock transit" figure; the two directions can't be split.
+- [ ] **"Process start" includes Python's own fork/exec** (the timestamp is taken in the bench driver before `subprocess.run`), so it slightly overstates forkd's own start-up.
+- [ ] **Tracing costs a little in traced runs only.** One extra empty frame to the guest and one trace frame back (counted in "client wrap-up"). Untraced runs send the same bytes as before, and the guest's few `clock_gettime` calls per command are always on.
+- [ ] **Only `true` on a 1-file sandbox.** Bigger commands are dominated by the guest's cold page cache (first `python3` took 1 s), which this table shows only for `true`.
+- [ ] **The cold-cache explanation is partly inferred.** Disk wait was measured for `git` (3 of 5 ms); the rest is attributed to first-touch guest memory faults without measuring them.
+  *Fix:* count stage-2/page faults per run, or compare against a VM that pre-ran the binary.
