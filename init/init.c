@@ -26,6 +26,7 @@
 #define PROXY_VSOCK_PORT 1025
 #define PROXY_LOCAL_PORT 3128
 #define MAX_ARGS 256
+#define MAX_CONNS 32
 
 static char payload[MAX_PAYLOAD];
 
@@ -429,14 +430,35 @@ int main(void) {
     if (listen(server, 1) != 0) die("listen"); // socket is now listening
     printf("init: listening on vsock port %d\n", PORT);
 
-    // waits for connections forever
+    // serves every open connection: a held one (forkd mcp) must not block a new one (forkd run)
+    struct pollfd fds[1 + MAX_CONNS] = { { .fd = server, .events = POLLIN } };
+    int tracing[1 + MAX_CONNS] = { 0 };
+    int conns = 0;
     for (;;) {
-        int conn = accept4(server, NULL, NULL, SOCK_CLOEXEC);
-        if (conn < 0) continue;
-        uint32_t type, length;
-        int tracing = 0;
-        while (recv_frame(conn, &type, payload, &length) == 0) {
-            if (type == MSG_TRACE) tracing = 1;
+        while (waitpid(-1, NULL, WNOHANG) > 0) {}
+        if (poll(fds, 1 + conns, -1) < 0) continue;
+        if (fds[0].revents) {
+            int conn = accept4(server, NULL, NULL, SOCK_CLOEXEC);
+            if (conn >= 0 && conns == MAX_CONNS) {
+                close(conn);
+            } else if (conn >= 0) {
+                conns++;
+                fds[conns] = (struct pollfd){ .fd = conn, .events = POLLIN };
+                tracing[conns] = 0;
+            }
+        }
+        for (int i = conns; i >= 1; i--) {
+            if (fds[i].revents == 0) continue;
+            int conn = fds[i].fd;
+            uint32_t type, length;
+            if (recv_frame(conn, &type, payload, &length) != 0) {
+                close(conn);
+                fds[i] = fds[conns];
+                tracing[i] = tracing[conns];
+                conns--;
+                continue;
+            }
+            if (type == MSG_TRACE) tracing[i] = 1;
             if (type == MSG_EXEC || type == MSG_EXEC_PTY) {
                 trace_begin();
                 ensure_workspace();
@@ -444,12 +466,10 @@ int main(void) {
             }
             if (type == MSG_EXEC) run_command(conn, payload, length);
             if (type == MSG_EXEC_PTY) run_pty(conn, payload, length);
-            if (tracing && type == MSG_EXEC) {
+            if (tracing[i] && type == MSG_EXEC) {
                 send_frame(conn, MSG_TRACE, trace_marks, sizeof trace_marks);
-                tracing = 0;
+                tracing[i] = 0;
             }
         }
-        close(conn);
-        while (waitpid(-1, NULL, WNOHANG) > 0) {}
     }
 }
