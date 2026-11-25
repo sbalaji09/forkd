@@ -18,7 +18,10 @@ test: proto_test.c proto.h
 escape-test: forkd forkd-core
 	tests/escape/run.sh
 
-.PHONY: escape-test
+mcp-test: forkd forkd-core
+	tests/mcp/compare.py
+
+.PHONY: escape-test mcp-test
 
 bench: forkd forkd-core
 	bench/run.py
