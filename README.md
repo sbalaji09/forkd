@@ -53,7 +53,9 @@ forkd init ~/code/my-app
 forkd create my-app --name feature-auth
 forkd shell feature-auth
 
-# Run a command inside it
+# Run a command inside it (the sandbox's VM stays up between commands while `forkd daemon` runs;
+# start long-lived processes with their output redirected, e.g. `nohup npm run dev >dev.log 2>&1 &`,
+# or `run` waits for them like ssh does)
 forkd run feature-auth -- npm test
 
 # Checkpoint, then fork into 4 copies
@@ -134,6 +136,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 - **Tiny guest:** small read-only root image plus a single static init binary that runs the vsock agent. No systemd.
 - **Small by default:** 1 vCPU and 256–512 MB per agent. Limits are fixed at boot, so they're hard ceilings.
 - **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
+- **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes, `/tmp` and anything installed outside `/workspace` carry over between commands. The VM stops after 5 minutes with no commands, or on `forkd rm`. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
 - **Cheap resets:** `race` and `gym` reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
 
 ### Isolation model: secure by construction
