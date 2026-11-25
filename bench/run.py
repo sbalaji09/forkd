@@ -5,6 +5,8 @@ Compares git worktree + Docker (copying or APFS-cloning node_modules) against fo
 Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and Docker running)
        bench/run.py --latency [--runs N] [-- CMD...]   (per-step timing of `forkd run -- CMD`, default `true`,
                                                        against a warm daemon; no Docker)
+       bench/run.py --burst [--runs N]   (N back-to-back `forkd run -- true`, default 40, without waiting for the
+                                          pool to refill: shows whether the pool keeps up; no Docker)
 """
 
 import json
@@ -294,7 +296,7 @@ def traced_run(env, command):
     }
 
 
-def latency(runs, command):
+def start_tiny_daemon():
     home = os.path.join(BENCH, "latency-home")
     tiny = os.path.join(BENCH, "tiny")
     log = os.path.join(BENCH, "latency-daemon.log")
@@ -305,9 +307,36 @@ def latency(runs, command):
         f.write("one file\n")
     subprocess.run([FORKD, "create", tiny, "--name", "tiny"], check=True, stdout=subprocess.DEVNULL, env=env)
     with open(log, "w") as out:
+        start = time.monotonic()
         daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(LATENCY_POOL)], stdout=out, stderr=out, env=env)
     try:
         wait_for_ready_lines(log, LATENCY_POOL)
+    except BaseException:
+        daemon.terminate()
+        raise
+    return env, log, daemon, time.monotonic() - start
+
+
+def burst(runs):
+    env, log, daemon, fill = start_tiny_daemon()
+    try:
+        start = time.monotonic()
+        samples = [traced_run(env, ["true"]) for _ in range(runs)]
+        elapsed = time.monotonic() - start
+    finally:
+        daemon.terminate()
+        daemon.wait()
+    ms = lambda key: [s[key] / 1e6 for s in samples]
+    total, wait = ms("total"), ms("wait for a warm VM")
+    print(f"\n{runs} back-to-back `forkd run tiny -- true`, --pool {LATENCY_POOL} (filled in {fill:.2f} s)\n")
+    print(f"runs/s: {runs / elapsed:.1f} ({elapsed:.1f} s)")
+    print(f"total ms: p50 {statistics.median(total):.1f}, max {max(total):.0f}")
+    print(f"waited for a VM (> 1 ms): {sum(1 for w in wait if w > 1)} of {runs} runs, max {max(wait):.0f} ms")
+
+
+def latency(runs, command):
+    env, log, daemon, _ = start_tiny_daemon()
+    try:
         samples = []
         for i in range(runs):
             samples.append(traced_run(env, command))
@@ -343,6 +372,10 @@ def main():
         runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 200
         command = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ["true"]
         return latency(runs, command)
+    if "--burst" in sys.argv:
+        if not os.access(FORKD, os.X_OK):
+            sys.exit("build forkd first: make && make guest")
+        return burst(int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 40)
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 10
     if not os.access(FORKD, os.X_OK):
         sys.exit("build forkd first: make && make guest")
