@@ -16,6 +16,7 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <termios.h>
 #include <time.h>
@@ -1063,6 +1064,7 @@ static int sendWithFd(int sock, const char *text, int fd) {
 @property(nonatomic) int vmId;
 @property(nonatomic) int clients;
 @property(nonatomic) int idleGeneration;
+@property(nonatomic) uint64_t idleSince;
 @property(nonatomic) BOOL paused;
 @end
 
@@ -1089,11 +1091,65 @@ static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
 
 static void startIdleTimer(WarmVM *w) {
     int generation = ++w.idleGeneration;
+    w.idleSince = now();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, VM_IDLE_SECONDS * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (w.idleGeneration != generation) return;
         printf("daemon: stopping the VM for %s after %d s idle\n", w.workspace.UTF8String, VM_IDLE_SECONDS);
         stopSandboxVM(w, nil);
     });
+}
+
+#ifndef PRESSURE_RECHECK_SECONDS
+#define PRESSURE_RECHECK_SECONDS 10
+#endif
+
+static int pressureGeneration = 0;
+
+static NSArray<WarmVM *> *idleSandboxVMs(void) {
+    NSMutableArray<WarmVM *> *idle = [NSMutableArray array];
+    for (WarmVM *w in sandboxVMs.allValues) {
+        if (w.clients == 0 && !w.paused) [idle addObject:w];
+    }
+    [idle sortUsingComparator:^NSComparisonResult(WarmVM *a, WarmVM *b) {
+        return a.idleSince < b.idleSince ? NSOrderedAscending : a.idleSince > b.idleSince ? NSOrderedDescending : NSOrderedSame;
+    }];
+    return idle;
+}
+
+static void stopForPressure(WarmVM *w, const char *level) {
+    printf("daemon: memory pressure %s, stopping the VM for %s (idle %.0f s)\n", level, w.workspace.UTF8String,
+           (now() - w.idleSince) / 1e9);
+    stopSandboxVM(w, nil);
+}
+
+static unsigned long pressureNow(void) {
+    int level = DISPATCH_MEMORYPRESSURE_NORMAL;
+    size_t size = sizeof level;
+    sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, NULL, 0);
+    return (unsigned long)level;
+}
+
+static void relieveWarning(int generation, BOOL first) {
+    if (generation != pressureGeneration) return;
+    if (!first && pressureNow() == DISPATCH_MEMORYPRESSURE_NORMAL) {
+        printf("daemon: memory pressure back to normal\n");
+        return;
+    }
+    WarmVM *w = idleSandboxVMs().firstObject;
+    if (!w) return;
+    stopForPressure(w, "warning");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, PRESSURE_RECHECK_SECONDS * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        relieveWarning(generation, NO);
+    });
+}
+
+static void memoryPressure(unsigned long level) {
+    int generation = ++pressureGeneration;
+    if (level & DISPATCH_MEMORYPRESSURE_CRITICAL) {
+        for (WarmVM *w in idleSandboxVMs()) stopForPressure(w, "critical");
+    } else if (level & DISPATCH_MEMORYPRESSURE_WARN) {
+        relieveWarning(generation, YES);
+    }
 }
 
 static void whenClosed(int fd, void (^closed)(void)) {
@@ -1426,6 +1482,13 @@ static int cmdDaemon(int argc, char *argv[]) {
         acceptClient(listener);
     });
     dispatch_resume(acceptSource);
+
+    dispatch_source_t pressureSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(pressureSource, ^{
+        memoryPressure(dispatch_source_get_data(pressureSource));
+    });
+    dispatch_resume(pressureSource);
 
     static dispatch_source_t stopSources[2];
     int stopSignals[2] = { SIGINT, SIGTERM };
