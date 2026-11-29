@@ -176,12 +176,29 @@ A kept VM's memory only grows: whatever its programs touched stays resident on t
 
 Baseline for later work: 8 pool VMs with nothing run use 1,373 MB RSS / 984 MB footprint; the same 8 as kept sandboxes after each ran `node -e 1` use 2,419 MB RSS / 1,577 MB footprint.
 
+### Stopping idle kept VMs under memory pressure (candidate 4, done)
+
+The daemon watches macOS memory pressure (a `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` source, plus reading `kern.memorystatus_vm_pressure_level` every 10 s while any kept VM is idle). On "warning" it stops the longest-idle kept VM, then one more each 10 s while the level is still warning; on "critical" it stops every idle kept VM at once. VMs running a command, paused for checkpoint/fork/merge, or unclaimed in the pool are left alone. The 5-minute idle stop is unchanged.
+
+Test (scratch harness, `--pool 2`, 512 MB VMs, simulated with `sudo memory_pressure -S -l <level> -s <seconds>`): kept sandboxes `m` (used through `forkd mcp`, 123 MB footprint), `a`, `b`, `c` (431 MB each after allocating and freeing 300 MB), idle in that order; `busy` mid-command; two pool VMs. VMs found by the console log file they hold open, footprint from `footprint`.
+
+| Level | Stopped, in order (idle when stopped) | Left running |
+|---|---|---|
+| warning, 60 s | m (91 s), a (98 s), b (108 s), c (117 s) | busy, 2 pool VMs |
+| critical, 30 s | m, a, b, c in the same second | busy, 2 pool VMs |
+
+About 1.4 GB of footprint came back each time. `busy` was still running afterwards and finished with exit 0. The next `forkd run` on `a`, `b`, `c` and the next `forkd_run` on `m` through the same `forkd mcp` process all succeeded, each taking a fresh pool VM (4 handed out per phase); the MCP server's held connection had closed with the VM, so it went straight to a normal `run` request.
+
+- **The notification alone isn't enough.** A small listener process never received a single notification across a 60 s warning and a 30 s critical, and the daemon missed a 30 s critical entirely before the 10 s poll was added (the system level read 4 the whole time). macOS appears to notify processes largest first; the daemon is ~4 MB among ~600 processes, because the VMs' memory is charged to their own processes.
+- **Simulation needs root and holds the level only for `-s` seconds** (default 1 s, too short for the daemon to be notified).
+- **Real pressure wasn't reached.** `memory_pressure -l warn` allocated for 240 s on this 32 GB Mac without the system reaching warning (its pages compress). Filling ~20 GB with incompressible data would have pushed everything else into swap, so it wasn't tried.
+
 ### Candidates (not done; measure first, then change one)
 
 1. **Idle wake-up across the MCP path (2.3–3.1 ms after 0.3 s idle vs 0.3 ms busy).** Ideas to measure: a higher QoS class (user-interactive) for the MCP server and the daemon's main thread, so they're scheduled on a fast core sooner; skipping the `begin` round trip when the allow list and VM are unchanged (needs a cheap way to know no other command changed the list); fewer hops in the guest (no console printf before exec, `vfork`/`posix_spawn` instead of `fork`).
 2. **Launching a process after the CPU idles** (~7.5 ms of an 11.6 ms CLI repeat run with a 0.3 s gap). The MCP path avoids it; the CLI can't.
 3. **Open the next vsock connection ahead of time** for CLI runs (60 µs busy, 472 µs idle). MCP calls already skip it.
-4. **Return freed guest memory to the host.** Decided 2026-11-25: stop idle kept VMs when macOS reports memory pressure; nothing else for now. The balloon and the other options above don't work (section above). Untried: booting the guest with `init_on_free=1` so freed pages are zeroed, which macOS's memory compressor may store almost for free under memory pressure (needs a way to create pressure reproducibly); stopping kept VMs sooner when the Mac is short of memory (stopping is the only reclaim that works today); saving an idle VM's state to disk and restoring it on the next command (macOS 14 save/restore, related to M12). Re-test the balloon on new macOS releases.
+4. **Return freed guest memory to the host.** Done 2026-11-28: idle kept VMs stop under memory pressure (section above). The balloon and the other options above don't work (section above). Untried: booting the guest with `init_on_free=1` so freed pages are zeroed, which macOS's memory compressor may store almost for free under memory pressure (needs a way to create pressure reproducibly); stopping kept VMs sooner when the Mac is short of memory (stopping is the only reclaim that works today); saving an idle VM's state to disk and restoring it on the next command (macOS 14 save/restore, related to M12). Re-test the balloon on new macOS releases.
 5. **Measure memory as `phys_footprint`, not RSS.** RSS overstates a VM's cost and drifts as pages are compressed; the README memory table and earlier PERF numbers are RSS.
 6. **node's first run in a sandbox (~110 ms).** Paid once per sandbox.
 7. **`/workspace` mount (0.4 ms)**, only on a sandbox's first run.
