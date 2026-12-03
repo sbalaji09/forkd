@@ -2,7 +2,7 @@
 
 Goal: run a public agent benchmark with forkd as the sandbox and show, on the same Mac, that it finishes more trials per hour than the harness's default Docker environment, with the same pass rate.
 
-Status: step 1 done (2026-12-02). Read against Harbor 0.27.0 (commit `b394b04`, 2026-12-02) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). No forkd code written yet.
+Status: steps 1 and 2 done (2026-12-02). Read against Harbor 0.27.0 (commit `b394b04`, 2026-12-02) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). Docker baseline measured (below). No forkd code written yet.
 
 ## Why Terminal-Bench through Harbor
 
@@ -88,15 +88,48 @@ The warm pool doesn't help here: its VMs are booted from the fixed Alpine image.
 
 Per trial, forkd can only shorten environment start and stop, file copies and per-`exec` overhead. The verifier's `apt-get update`, `uv` install and Python/pytest download happen on both sides and take the same network time, and so does the work in `solve.sh`. If those dominate an oracle trial, trials/hour will barely move on oracle runs even if forkd's start is 10× faster. Step 2 measures the phase split first, so the target is known before forkd code is written. Model-driven runs (Terminus-2: many short `exec`s, minutes of agent time) are where per-command latency counts, but there the model's response time dominates.
 
+## Docker baseline (step 2, measured 2026-12-02)
+
+M4 MacBook Pro, 10 cores, 32 GB, macOS 26.2, Docker Desktop 28.0.4 (VM: 10 CPUs, 8 GB). Harbor 0.27.0, oracle agent, `--force-build` with images already built (so `environment_setup` is a cached `compose build` plus `compose up`). Tasks: `regex-log`, `sparql-university`, `cancel-async-tasks`, `code-from-image`, `sqlite-db-truncate`, `schemelike-metacircular-eval`, `merge-diff-arc-agi-task`, `dna-insert`, `openssl-selfsigned-cert`, `sqlite-with-gcov` (small images, light test dependencies). Scripts: `bench/harbor/run_docker_baseline.sh`, `bench/harbor/summarize.py`; raw output in `bench/harbor/results/2026-12-02-docker.txt`; job directories in `~/forkd-bench/jobs`.
+
+**All 182 trials passed** (oracle; every job above plus a warm-up job and two single-trial smoke runs), so the pass-rate half of the claim is "forkd also passes all of them".
+
+**Docker as Harbor ships it wastes 10 s per trial on stop.** The container's PID 1 is `sh -c "sleep infinity"`, which ignores SIGTERM, so `compose down` waits for Docker's 10 s timeout and then kills it. Confirmed outside Harbor: `docker stop` takes 10.13 s, and 0.09 s with `--init`. One compose override (`bench/harbor/docker-init.yaml`, `init: true`, passed with `--extra-docker-compose`) removes it. Beating the shipped Docker would mostly mean beating that timeout, so **the claim is made against Docker with `init: true`**, with the shipped numbers reported next to it.
+
+| Docker, 10 tasks | Trials | Wall | Trials/hour | p50 trial | Start p50 | Stop p50 |
+|---|---|---|---|---|---|---|
+| as shipped, `-n 1` (3 jobs) | 10 each | 305 / 397 / 444 s | 118 / 91 / 81 | 22.5–26.5 s | 1.5–1.7 s | 10.8–10.9 s |
+| as shipped, `-n 4` (3 jobs) | 10 each | 111 / 139 / 113 s | 323 / 260 / 318 | 24–34 s | 1.8–2.0 s | 11.0–11.1 s |
+| `init: true`, `-n 1` | 10 | 265 s | 136 | 17.5 s | 1.7 s | 0.9 s |
+| `init: true`, `-n 4` | 10 | 132 s | 272 | 22.2 s | 1.9 s | 1.2 s |
+| `init: true`, `-n 4`, `-k 3` | 30 | 266 s | 406 | 24.1 s | 1.8 s | 1.1 s |
+| `init: true`, `-n 8`, `-k 3` | 30 | 443 s | 244 | 30.4 s | 2.5 s | 1.8 s |
+| `init: true`, `-n 16`, `-k 3` | 30 | 214 s | 504 | 41.1 s | 3.8 s | 2.2 s |
+
+What the numbers say:
+
+- **Docker's fixed cost per trial is ~2.5 s at low concurrency and ~6 s at 16 concurrent** (start + stop p50 with `init: true`). That is everything forkd can save on an oracle run. The rest is `solve.sh` and `test.sh`, which cost the same in both.
+- **Per-task times (`-n 1`, 4 jobs):** start 1.3–2.2 s for every task; solution 0.3 s for six tasks, 5–28 s for `merge-diff-arc-agi-task` and `dna-insert`, 25–106 s for `sqlite-with-gcov`; verifier 4–10 s for most, 18 s for `cancel-async-tasks`, 53 s for `schemelike-metacircular-eval` (CPU-bound tests).
+- **The network is the main source of noise, and it's larger than forkd's likely gain.** Every `test.sh` runs `apt-get update` and installs `uv` and Python, and `sqlite-with-gcov` and `dna-insert` also `apt-get install` packages in their solutions. Identical `-n 1` jobs ranged from 305 to 444 s, one `regex-log` verifier took 68 s instead of ~10 s, and the `-n 8` job (443 s) was slower than the `-n 4` one (266 s) only because one `sqlite-with-gcov` solution spent 354 s in `apt-get`. The wall clock of a 30-trial job is set by its slowest trial.
+- **Trial time grows with concurrency.** The same 27 trials (excluding `sqlite-with-gcov`) summed to 808 s at `-n 4`, 974 s at `-n 8` and 1,670 s at `-n 16`. Start and stop roughly double from 4 to 16; the rest is CPU and mirror contention. This hasn't been split further.
+- **Memory:** Docker's VM process (`com.apple.Virtualization.VirtualMachine` with `Docker.raw` open) grew from 3,955 MB to 5,733 MB `phys_footprint` over the sweep and didn't shrink afterwards.
+
+What this changes for step 5:
+
+- At `-n 1` forkd can win at most ~2 s of a ~17.5 s p50 trial (~10%), less than run-to-run noise. A trials/hour claim needs either many interleaved repetitions (Docker, forkd, Docker, forkd...) or the network noise removed from both sides.
+- The cleanest fix is one caching HTTP proxy on the Mac (e.g. apt-cacher-ng for `apt`, plus a shared `uv` cache or a PyPI mirror) used by both sides, so package downloads hit a local cache. That needs forkd's host proxy to forward to it, which ties into the plain-HTTP change in step 4. Decide before step 5.
+- Where forkd may actually win is concurrency: start + stop grows to ~6 s per trial at 16 concurrent in Docker's single 8 GB VM, while forkd boots a separate VM per trial. Measure forkd's start/stop at 4, 8 and 16 first, since that's the number that matters.
+- Swap `sqlite-with-gcov` and `dna-insert` for tasks whose solutions don't download, so `agent_execution` stays fixed and only the verifier's downloads remain.
+
 ## Steps
 
 Each step ends in something checkable. Revise this file if a step's result changes the plan.
 
 1. ~~**Read Harbor's source.**~~ Done: interface, trial flow, the forkd changes above, and the arm64 build count (86 of 89).
-2. **Measure the baseline.** Pick 10 tasks from the 86 that build on arm64, small images first and whose solution doesn't need x86 binaries; build their images once first so image build time is excluded from both sides (report it separately). Run `harbor run -d terminal-bench@2.0 -a oracle --env docker --force-build -t <task> ... -n <k>` at `-n 1` and a few higher values. Record per-phase timings from `result.json`, trials/hour, pass rate, and Docker Desktop's VM CPU and memory settings. Done when the oracle passes all 10 on Docker three runs in a row and the phase split is in this file.
+2. ~~**Measure the baseline.**~~ Done: see "Docker baseline" above. 182 of 182 oracle trials passed; the tuned Docker baseline (`init: true`) is the one to beat.
 3. **Per-task root images.** A script that turns a built task image into an ext4 image plus its saved `ENV`/`WORKDIR`, and `forkd create --image <path>` that boots a per-sandbox clone read-write. Done when one task's image boots in a forkd VM and `bash -c 'cd /app && python3 --version'` runs with the image's environment.
 4. **forkd changes, then the Harbor environment.** exec cwd/env, `--cpus`/`--memory`, plain HTTP and allow-all in the proxy (each with its own test), then a `BaseEnvironment` subclass that calls the `forkd` CLI, modelled on `apple_container.py`. Done when the oracle passes the step-2 subset on forkd.
-5. **Compare**: same subset, same oracle agent, Docker vs forkd, 3 runs each, p50/p95 per trial and per phase, trials/hour at the step-2 concurrency levels, pass rate, peak memory (`phys_footprint`). Then Terminus-2 with one model on the same subset for a realistic mix of commands.
+5. **Compare**: same subset (with the two download-heavy solutions swapped out), same oracle agent, Docker with `init: true` vs forkd (and shipped Docker for reference), runs interleaved, at least 3 each and more at `-n 1`, p50/p95 per trial and per phase, trials/hour at the step-2 concurrency levels, pass rate, peak memory (`phys_footprint`). Then Terminus-2 with one model on the same subset for a realistic mix of commands.
 6. **Write up** in README Benchmarks and PERF.md, with what was measured, on what machine, which tasks were excluded and why. Add the new limits to LIMITS.md.
 
 ## forkd numbers to have in mind (PERF.md, README)

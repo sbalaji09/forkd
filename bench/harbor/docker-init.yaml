@@ -1,0 +1,6 @@
+# Harbor's Docker environment runs `sh -c "sleep infinity"` as PID 1, which ignores
+# SIGTERM, so every `compose down` waits Docker's 10 s stop timeout. An init process
+# forwards the signal and the container stops in ~0.1 s.
+services:
+  main:
+    init: true
