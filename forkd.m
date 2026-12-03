@@ -111,12 +111,14 @@ static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
 }
 
 static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name,
-                              NSMutableArray<NSString *> *allow) {
+                              NSMutableArray<NSString *> *allow, const char **image) {
     *target = NULL;
     *name = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
             *name = argv[++i];
+        } else if (image && strcmp(argv[i], "--image") == 0 && i + 1 < argc) {
+            *image = argv[++i];
         } else if (strcmp(argv[i], "--allow-host") == 0 && i + 1 < argc) {
             if (addAllowHost(allow, argv[++i]) != 0) return -1;
         } else if (!*target && argv[i][0] != '-') {
@@ -130,7 +132,7 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
 
 static int cmdInit(int argc, char *argv[]) {
     const char *repo, *name;
-    if (parseTargetAndName(argc, argv, &repo, &name, nil) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil) != 0) return usage();
     char real[PATH_MAX];
     if (!realpath(repo, real) || !isDirectory(real)) {
         fprintf(stderr, "forkd: %s is not a directory\n", repo);
@@ -152,10 +154,12 @@ static int cmdInit(int argc, char *argv[]) {
     return 0;
 }
 
+static int removeTree(NSString *path);
+
 static int cmdCreate(int argc, char *argv[]) {
-    const char *source, *name;
+    const char *source, *name, *image = NULL;
     NSMutableArray<NSString *> *allow = [NSMutableArray array];
-    if (parseTargetAndName(argc, argv, &source, &name, allow) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &source, &name, allow, &image) != 0) return usage();
 
     NSString *basePath = [[forkdHome() stringByAppendingPathComponent:@"bases"] stringByAppendingPathComponent:@(source)];
     const char *lookup = validName(source) && isDirectory(basePath.UTF8String) ? basePath.UTF8String : source;
@@ -168,6 +172,12 @@ static int cmdCreate(int argc, char *argv[]) {
     NSString *sandbox = name ? @(name) : @(real).lastPathComponent;
     if (!validName(sandbox.UTF8String)) {
         fprintf(stderr, "forkd: invalid name '%s' (use letters, digits, - _ .)\n", sandbox.UTF8String);
+        return 2;
+    }
+    char imageReal[PATH_MAX];
+    struct stat imageStat;
+    if (image && (!realpath(image, imageReal) || stat(imageReal, &imageStat) != 0 || !S_ISREG(imageStat.st_mode))) {
+        fprintf(stderr, "forkd: --image %s is not a regular file\n", image);
         return 2;
     }
     NSString *dir = sandboxDir(sandbox);
@@ -187,8 +197,14 @@ static int cmdCreate(int argc, char *argv[]) {
     if (cloneInto(@(real), snapshotDir(snapshot)) != 0) return 1;
     writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n", sandbox]);
     if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) return 1;
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@", real, snapshot,
-                    allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @""]);
+    if (image && clonefile(imageReal, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", imageReal, strerror(errno));
+        removeTree(dir);
+        return 1;
+    }
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@", real, snapshot,
+                    allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
+                    image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @""]);
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -265,6 +281,15 @@ static int lockAndPause(const char *sandbox, const char *command) {
     return fd;
 }
 
+static BOOL hasRootImage(NSString *sandbox) {
+    return access([sandboxDir(sandbox) stringByAppendingPathComponent:@"root.img"].UTF8String, F_OK) == 0;
+}
+
+static int refuseRootImage(const char *verb) {
+    fprintf(stderr, "forkd: can't %s a sandbox created with --image; snapshots don't carry its root disk yet\n", verb);
+    return 1;
+}
+
 static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!name) {
@@ -286,7 +311,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
 
 static int cmdCheckpoint(int argc, char *argv[]) {
     const char *sandbox, *name;
-    if (parseTargetAndName(argc, argv, &sandbox, &name, nil) != 0 || !validName(sandbox)) return usage();
+    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil) != 0 || !validName(sandbox)) return usage();
     if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
         return 2;
@@ -299,6 +324,7 @@ static int cmdCheckpoint(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' is already a sandbox name; pick another checkpoint name\n", name);
         return 1;
     }
+    if (hasRootImage(@(sandbox))) return refuseRootImage("checkpoint");
     if (lockAndPause(sandbox, "checkpoint") < 0) return 1;
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
@@ -333,6 +359,7 @@ static int cmdFork(int argc, char *argv[]) {
 
     NSString *snapshot;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
+        if (hasRootImage(@(source))) return refuseRootImage("fork");
         if (lockAndPause(source, "fork") < 0) return 1;
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
@@ -979,11 +1006,14 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     config.socketDevices = @[ [[VZVirtioSocketDeviceConfiguration alloc] init] ];
     config.entropyDevices = @[ [[VZVirtioEntropyDeviceConfiguration alloc] init] ];
 
-    NSURL *rootURL = [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"rootfs.img"]];
+    NSString *taskImage = workspace ? [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"root.img"] : nil;
+    BOOL ownRoot = taskImage && [NSFileManager.defaultManager fileExistsAtPath:taskImage];
+    NSURL *rootURL = ownRoot ? [NSURL fileURLWithPath:taskImage]
+                             : [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"rootfs.img"]];
     if ([NSFileManager.defaultManager fileExistsAtPath:rootURL.path]) {
         NSError *diskError = nil;
         VZDiskImageStorageDeviceAttachment *disk =
-            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:YES error:&diskError];
+            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:!ownRoot error:&diskError];
         if (!disk) {
             fprintf(stderr, "forkd: %s: %s\n", rootURL.path.UTF8String, diskError.localizedDescription.UTF8String);
             return nil;
@@ -1186,12 +1216,78 @@ static void sendConnection(WarmVM *w, int client, VZVirtioSocketConnection *conn
     });
 }
 
+static NSMutableDictionary<NSString *, NSMutableArray<NSArray *> *> *bootingSandboxes;
+
+static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace);
+static void connectWithRetry(VZVirtualMachine *vm, int attemptsLeft,
+                             void (^done)(VZVirtioSocketConnection *connection, NSError *error));
+
+// pool VMs carry the Alpine disk, so a sandbox with its own root.img boots its own VM
+static void bootSandboxVM(int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace) {
+    NSMutableArray<NSArray *> *queued = bootingSandboxes[workspace];
+    if (queued) {
+        [queued addObject:@[ @(client), workspace, allow, trace ]];
+        return;
+    }
+    NSString *dir = workspace.stringByDeletingLastPathComponent;
+    VZVirtualMachineConfiguration *config = makeVMConfig(workspace, [dir stringByAppendingPathComponent:@"console.log"]);
+    if (!config) {
+        sendWithFd(client, "couldn't configure the sandbox's VM", -1);
+        close(client);
+        return;
+    }
+    bootingSandboxes[workspace] = [NSMutableArray arrayWithObject:@[ @(client), workspace, allow, trace ]];
+    VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
+    vm.delegate = poolDelegate;
+    [bootingVMs addObject:vm];
+    void (^finish)(WarmVM *) = ^(WarmVM *w) {
+        [bootingVMs removeObject:vm];
+        NSArray<NSArray *> *waiting = bootingSandboxes[workspace];
+        [bootingSandboxes removeObjectForKey:workspace];
+        for (NSArray *request in waiting) {
+            if (w) {
+                serveRun([request[0] intValue], request[1], request[2], request[3]);
+            } else {
+                sendWithFd([request[0] intValue], "the sandbox's VM didn't start", -1);
+                close([request[0] intValue]);
+            }
+        }
+    };
+    [vm startWithCompletionHandler:^(NSError *startError) {
+        if (startError) {
+            fprintf(stderr, "daemon: VM for %s failed to start: %s\n", workspace.UTF8String, startError.localizedDescription.UTF8String);
+            finish(nil);
+            return;
+        }
+        connectWithRetry(vm, 100, ^(VZVirtioSocketConnection *connection, NSError *error) {
+            if (error) {
+                fprintf(stderr, "daemon: the VM for %s never answered: %s\n", workspace.UTF8String, error.localizedDescription.UTF8String);
+                [vm stopWithCompletionHandler:^(NSError *e) {}];
+                finish(nil);
+                return;
+            }
+            WarmVM *w = [[WarmVM alloc] init];
+            w.vm = vm;
+            w.connection = connection;
+            w.workspace = workspace;
+            w.vmId = ++lastVMId;
+            w.proxy = attachProxy(vm, allow, [dir stringByAppendingPathComponent:@"network.log"]);
+            sandboxVMs[workspace] = w;
+            printf("daemon: booted a VM for %s\n", workspace.UTF8String);
+            finish(w);
+        });
+    }];
+}
+
 static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace) {
     uint64_t handover = now();
     WarmVM *w = sandboxVMs[workspace];
     uint64_t shared = handover;
     if (w) {
         setProxyAllow(w.proxy, allow);
+    } else if (access([workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"root.img"].UTF8String, F_OK) == 0) {
+        bootSandboxVM(client, workspace, allow, trace);
+        return;
     } else {
         if (readyVMs.count == 0) {
             [waitingClients addObject:@[ @(client), workspace, allow, trace ]];
@@ -1294,16 +1390,23 @@ static void servePause(int client, NSString *workspace) {
     }];
 }
 
-static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
+static void connectWithRetry(VZVirtualMachine *vm, int attemptsLeft,
+                             void (^done)(VZVirtioSocketConnection *connection, NSError *error)) {
     VZVirtioSocketDevice *device = (VZVirtioSocketDevice *)vm.socketDevices.firstObject;
     [device connectToPort:GUEST_PORT completionHandler:^(VZVirtioSocketConnection *connection, NSError *error) {
+        if (error && attemptsLeft > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                connectWithRetry(vm, attemptsLeft - 1, done);
+            });
+            return;
+        }
+        done(connection, error);
+    }];
+}
+
+static void connectWarm(VZVirtualMachine *vm) {
+    connectWithRetry(vm, 100, ^(VZVirtioSocketConnection *connection, NSError *error) {
         if (error) {
-            if (attemptsLeft > 0) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-                    connectWarm(vm, attemptsLeft - 1);
-                });
-                return;
-            }
             fprintf(stderr, "daemon: a VM booted but never answered: %s\n", error.localizedDescription.UTF8String);
             [bootingVMs removeObject:vm];
             [vm stopWithCompletionHandler:^(NSError *e) {}];
@@ -1320,7 +1423,7 @@ static void connectWarm(VZVirtualMachine *vm, int attemptsLeft) {
             [waitingClients removeObjectAtIndex:0];
             serveRun([waiting[0] intValue], waiting[1], waiting[2], waiting[3]);
         }
-    }];
+    });
 }
 
 static BOOL bootWarm(void) {
@@ -1337,7 +1440,7 @@ static BOOL bootWarm(void) {
             [bootingVMs removeObject:vm];
             return;
         }
-        connectWarm(vm, 100);
+        connectWarm(vm);
     }];
     return YES;
 }
@@ -1476,6 +1579,7 @@ static int cmdDaemon(int argc, char *argv[]) {
     sandboxVMs = [NSMutableDictionary dictionary];
     bootingVMs = [NSMutableSet set];
     waitingClients = [NSMutableArray array];
+    bootingSandboxes = [NSMutableDictionary dictionary];
     poolDelegate = [[PoolDelegate alloc] init];
 
     dispatch_source_t acceptSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, listener, 0, dispatch_get_main_queue());

@@ -39,7 +39,7 @@ int usage(void) {
     fprintf(errors(),
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
-            "  forkd create <base-or-dir> [--name <sandbox>] [--allow-host <host>]...\n"
+            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]...\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd diff <sandbox>\n"
