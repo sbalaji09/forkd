@@ -8,6 +8,9 @@ Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and
                                           on one sandbox's kept VM, sleeping S seconds (default 0) before each; no Docker)
        bench/run.py --mcp [--runs N] [--gap S] [--trace]   (forkd_run `true` round trips through `forkd mcp` over
                                           stdio: N first calls, each on a new sandbox, and N repeat calls on one; no Docker)
+       bench/run.py --memory [--pressure]   (phys_footprint of 8 kept sandboxes at rest and after loading the repo's
+                                          dependencies in node; with --pressure, also simulates memory pressure with
+                                          `sudo memory_pressure -S` (asks for a password) and times the stops; no Docker)
        bench/run.py --burst [--runs N] [--sandboxes K]   (N back-to-back `forkd run -- true`, default 40, spread
                                           over K sandboxes, default 1, without waiting between runs; no Docker)
 """
@@ -73,8 +76,10 @@ def parallel(fn, items):
 
 def setup():
     os.makedirs(BENCH, exist_ok=True)
-    if os.path.isdir(os.path.join(REPO, "node_modules")):
+    if os.path.isfile(os.path.join(REPO, "package.json")) and os.path.isfile(os.path.join(REPO, "node_modules", "next", "package.json")):
         return
+    # macOS deletes old files under /tmp but leaves the folders, so a half-deleted repo is rebuilt from scratch
+    shutil.rmtree(REPO, ignore_errors=True)
     print("setting up the benchmark repo (npm install in Docker, needs network)...", flush=True)
     os.makedirs(os.path.join(REPO, "app"), exist_ok=True)
     with open(os.path.join(REPO, "package.json"), "w") as f:
@@ -492,6 +497,113 @@ def mcp_bench(runs, gap, trace):
         print(f"| {'**total**' if step == 'total' else step} | " + " | ".join(cells) + " |")
 
 
+# ---------- memory of kept sandboxes ----------
+
+WORKLOAD = "node -e \"require('typescript'); require('eslint'); require('next/dist/server/next'); require('react-dom/server')\""
+
+
+def footprint_mb(pid):
+    out = subprocess.run(["footprint", "-p", str(pid)], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if "Footprint:" in line:
+            value, unit = line.split("Footprint:")[1].split()[:2]
+            return float(value) / (1024 if unit == "KB" else 1) * (1024 if unit == "GB" else 1)
+    return 0.0
+
+
+def kept_vms(home):
+    """pid -> sandbox name for each VM process holding a console log that a bench command tagged.
+
+    Found by the log file, not the process name: Docker Desktop's VM has the same name."""
+    vms = {}
+    for log in os.listdir(os.path.join(home, "pool")):
+        path = os.path.join(home, "pool", log)
+        with open(path, errors="replace") as f:
+            tags = [l.split("forkd-bench-agent=")[1].split()[0] for l in f if "forkd-bench-agent=" in l]
+        pids = subprocess.run(["lsof", "-t", path], capture_output=True, text=True).stdout.split()
+        for pid in pids:
+            comm = subprocess.run(["ps", "-o", "comm=", "-p", pid], capture_output=True, text=True).stdout
+            if tags and comm.strip().endswith("com.apple.Virtualization.VirtualMachine"):
+                vms[int(pid)] = tags[-1]
+    return vms
+
+
+def memory_bench(pressure):
+    setup()
+    home = os.path.join(BENCH, "memory-home")
+    env = dict(os.environ, FORKD_HOME=home)
+    shutil.rmtree(home, ignore_errors=True)
+    names = [f"agent{i}" for i in range(AGENTS)]
+    for name in names:
+        subprocess.run([FORKD, "create", REPO, "--name", name], check=True, stdout=subprocess.DEVNULL, env=env)
+    log = os.path.join(BENCH, "memory-daemon.log")
+    with open(log, "w") as out:
+        daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(AGENTS)], stdout=out, stderr=out, env=env)
+    rows = {}
+    try:
+        wait_for_ready_lines(log, AGENTS)
+
+        def run_all(command):
+            for name in names:
+                r = subprocess.run([FORKD, "run", name, "--", "sh", "-c", f"echo forkd-bench-agent={name} > /dev/console; {command}"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
+                if r.returncode != 0:
+                    sys.exit(f"{name}: `{command}` failed (exit {r.returncode}): {r.stderr.strip()}")
+
+        def sample():
+            time.sleep(5)
+            vms = kept_vms(home)
+            if sorted(vms.values()) != sorted(names):
+                sys.exit(f"expected one VM per agent, found {sorted(vms.values())}")
+            return [footprint_mb(pid) for pid in vms]
+
+        run_all("true")
+        rows["at rest, after one `true`"] = sample()
+        run_all(WORKLOAD)
+        rows["after loading typescript, eslint, next, react-dom in node"] = sample()
+
+        stops = None
+        if pressure:
+            seconds = 10 * AGENTS + 30
+            print(f"simulating a memory pressure warning for {seconds} s (sudo asks for your password)...", flush=True)
+            with open(log) as f:
+                seen = len(f.readlines())
+            sim = subprocess.Popen(["sudo", "memory_pressure", "-S", "-l", "warn", "-s", str(seconds)], stdout=subprocess.DEVNULL)
+            start = None
+            stops = []
+            while sim.poll() is None and len(stops) < AGENTS:
+                if start is None and subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                                                    capture_output=True, text=True).stdout.strip() != "1":
+                    start = time.monotonic()
+                with open(log) as f:
+                    new = f.readlines()[seen:]
+                for line in new:
+                    if "memory pressure" in line and start is not None:
+                        stops.append(time.monotonic() - start)
+                seen += len(new)
+                time.sleep(0.1)
+            sim.wait()
+            time.sleep(2)
+            left = [footprint_mb(pid) for pid in kept_vms(home)]
+            rows["after a simulated pressure warning"] = left
+    finally:
+        daemon.terminate()
+        daemon.wait()
+
+    print(f"\n{AGENTS} kept sandboxes (512 MB VMs), phys_footprint of their VM processes, --pool {AGENTS} (pool VMs not counted)\n")
+    print("| State | VMs running | total | per VM, min / median / max |")
+    print("|---|---:|---:|---|")
+    for label, mbs in rows.items():
+        spread = f"{min(mbs):.0f} / {statistics.median(mbs):.0f} / {max(mbs):.0f} MB" if mbs else "-"
+        print(f"| {label} | {len(mbs)} | {sum(mbs):,.0f} MB | {spread} |")
+    if stops is None:
+        print("\nmemory pressure: not measured (run with --pressure; needs sudo)")
+    else:
+        print(f"\nmemory pressure warning: {len(stops)} of {AGENTS} VMs stopped; seconds after the level changed: "
+              + ", ".join(f"{s:.1f}" for s in stops))
+
+
+
 def main():
     if "--latency" in sys.argv:
         if not os.access(FORKD, os.X_OK):
@@ -506,6 +618,10 @@ def main():
         runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 200
         gap = float(sys.argv[sys.argv.index("--gap") + 1]) if "--gap" in sys.argv else 0
         return mcp_bench(runs, gap, "--trace" in sys.argv)
+    if "--memory" in sys.argv:
+        if not os.access(FORKD, os.X_OK):
+            sys.exit("build forkd first: make && make guest")
+        return memory_bench("--pressure" in sys.argv)
     if "--burst" in sys.argv:
         if not os.access(FORKD, os.X_OK):
             sys.exit("build forkd first: make && make guest")

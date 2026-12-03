@@ -29,4 +29,7 @@ bench: forkd forkd-core
 bench-latency: forkd forkd-core
 	bench/run.py --latency
 
-.PHONY: bench bench-latency
+bench-memory: forkd forkd-core
+	bench/run.py --memory --pressure
+
+.PHONY: bench bench-latency bench-memory
