@@ -225,13 +225,23 @@ What the numbers say:
 - **forkd copies faster because it clones whole folders.** One `clonefile()` on the directory takes about 0.2 s for these 17,846 files; `cp -c` clones them one by one and takes about 2.3 s for the same tree. `forkd create` clones twice (the starting snapshot and the workspace), so creating 8 sandboxes takes 2.8 s.
 - **The warm pool removes VM startup** (0.51 s → 0.09 s for all 8), but with this repo that's a small share of the total.
 
-Memory with 8 agents running:
+Memory with 8 agents running (from `make bench`, RSS):
 
 | | RAM |
 |---|---|
 | forkd: 8 running VMs | 1.3 GB (about 160 MB each) |
 | forkd warm pool: 8 idle VMs kept ready (refilled while agents run) | 1.2 GB |
 | Docker: 8 containers | 6 MB, plus Docker Desktop's VM, which is always running (1.4–3.0 GB resident in our runs) |
+
+A sandbox keeps its VM between commands, and that VM keeps whatever memory its programs touched until it stops. Measured 2026-12-02 with `make bench-memory` as `phys_footprint` (what macOS charges; RSS overstates it), 8 sandboxes, 512 MB VMs:
+
+| 8 kept sandboxes | phys_footprint |
+|---|---|
+| at rest, after one `true` | 983 MB (123 MB each) |
+| after `node` loads typescript, eslint, next and react-dom | 1,976 MB (247 MB each) |
+| after a simulated memory pressure warning | 0 MB: all 8 stopped, one every ~10 s (1.7 s to 75 s) |
+
+The memory comes back when the VM stops: after 5 minutes idle, on `forkd rm`, or as soon as macOS reports memory pressure. Under a warning the daemon stops the longest-idle sandbox's VM, then one more every 10 s while the warning lasts; under critical it stops all idle ones at once. A VM running a command is never stopped, and a stopped sandbox's next command boots a fresh VM from the pool.
 
 Containers are much lighter per agent than VMs: each forkd agent runs its own Linux kernel. That's the price of hardware-level isolation.
 
@@ -244,7 +254,7 @@ Containers are much lighter per agent than VMs: each forkd agent runs its own Li
 | gym `reset()` | *target: ~10 ms (not built yet)* |
 | Rollouts/hour vs. Docker environments | *to be measured* |
 
-Reproduce with `make bench` (sets up the repo with `npm install` in Docker on first run, then writes `bench/results/<date>.json`).
+Reproduce with `make bench` (sets up the repo with `npm install` in Docker on first run, then writes `bench/results/<date>.json`). `make bench-memory` measures kept-sandbox memory; its pressure step asks for a sudo password.
 
 ---
 
