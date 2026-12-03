@@ -1239,9 +1239,7 @@ static void bootSandboxVM(int client, NSString *workspace, NSArray<NSString *> *
     bootingSandboxes[workspace] = [NSMutableArray arrayWithObject:@[ @(client), workspace, allow, trace ]];
     VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
     vm.delegate = poolDelegate;
-    [bootingVMs addObject:vm];
     void (^finish)(WarmVM *) = ^(WarmVM *w) {
-        [bootingVMs removeObject:vm];
         NSArray<NSArray *> *waiting = bootingSandboxes[workspace];
         [bootingSandboxes removeObjectForKey:workspace];
         for (NSArray *request in waiting) {
