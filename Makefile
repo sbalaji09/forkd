@@ -33,3 +33,8 @@ bench-memory: forkd forkd-core
 	bench/run.py --memory --pressure
 
 .PHONY: bench bench-latency bench-memory
+
+image-test: forkd forkd-core
+	tests/image/run.sh
+
+.PHONY: image-test

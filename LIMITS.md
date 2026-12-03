@@ -283,3 +283,17 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **Timeouts close the held connection.** The guest kills the command's process group, the result reports exit code 143 as before (it used to be the killed client's status), and the next call opens a new connection.
 - [ ] **Without the daemon, `forkd_run` still spawns `forkd run`** (a fresh VM per call). `tests/mcp/compare.py` (`make mcp-test`) checks both paths return identical results for stdout, stderr, non-zero exit, no output, truncation, timeout, a blocked connection, a missing sandbox and a bad name.
 - [ ] **Calls are handled one at a time.** Overlapping requests on stdin are answered in order.
+
+## Per-task root images (HARBOR step 3)
+
+`forkd create <base> --image <root.img>` gives a sandbox its own read-write root disk (a clone of the image, made by `image-from-docker.sh`). Writes outside `/workspace` persist across runs and VM stops.
+
+- [ ] **`fork` and `checkpoint` refuse a sandbox with a root image.** Snapshots clone only `workspace/`, so a fork would silently get the wrong root. *Fix:* clone `root.img` into the snapshot and give each fork its own copy.
+- [ ] **Every command on an image sandbox ends with a `sync()` in the guest.** The daemon stops idle VMs with a hard power-off, so an ext4 root must be flushed before the exit status is sent. Cost is not measured; a command that writes a lot waits for the flush. Background processes writing after their command ends are not flushed until the next command, and are cut off by the idle stop.
+- [ ] **Image size is fixed at conversion time** (default 10 GB apparent, as many MB as the third argument says). The file stays sparse (a 10 GB Ubuntu image takes ~83 MB on disk, a python:3.13-slim one ~129 MB), but a guest that fills the disk gets ENOSPC, and it can't be grown afterwards. Clones are copy-on-write on APFS only; on other filesystems `clonefile` fails.
+- [ ] **The root disk is not shrunk or reclaimed.** Blocks the guest wrote and freed stay allocated in the clone until `forkd rm`.
+- [ ] **The VM is still 1 CPU and 512 MB.** Task images that expect more (builds, large `apt-get install`) will be slow or OOM. Sizing is step 4.
+- [ ] **A daemon-booted image sandbox doesn't use the warm pool.** The first run boots a dedicated VM (~250 ms) because pool VMs carry the Alpine disk; later runs reuse it like any kept VM. After an idle or pressure stop, the next run boots again from the same `root.img`.
+- [ ] **Image `ENV` and `WORKDIR` are applied by `init`, not by the shell.** `ENTRYPOINT`, `CMD`, `USER` and `VOLUME` are ignored. `ENV` lines with newlines in their values break (one `KEY=VALUE` per line).
+- [ ] **The image must be arm64 and have `/dev`, `/proc`, `/sys` and a kernel-compatible userland** (glibc and musl both work; tested with Ubuntu 24.04 and Debian bookworm).
+- [ ] **`root.img` is read-write, so the one image file must not be attached to two VMs.** The daemon serialises boots per sandbox; a cold `forkd run` racing a daemon boot of the same sandbox is prevented only by the sandbox lock.
