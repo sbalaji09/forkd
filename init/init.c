@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -29,6 +30,8 @@
 #define MAX_CONNS 32
 
 static char payload[MAX_PAYLOAD];
+static int root_writable;
+static char workdir[PATH_MAX];
 
 enum { G_MOUNTED, G_MOUNT_LOGGED, G_EXEC_LOGGED, G_FORKED, G_DRAINED, G_REAPED, G_STEPS };
 static struct timespec trace_start;
@@ -76,12 +79,16 @@ static int switch_to_disk_root(void) {
     mkdir("/mnt/lower", 0755);
     mkdir("/mnt/rw", 0755);
     mkdir("/mnt/root", 0755);
-    if (mount("/dev/vda", "/mnt/lower", "ext4", MS_RDONLY, NULL) != 0) return -1;
-    if (mount("tmpfs", "/mnt/rw", "tmpfs", 0, "mode=0755") != 0) die("tmpfs");
-    mkdir("/mnt/rw/upper", 0755);
-    mkdir("/mnt/rw/work", 0755);
-    if (mount("overlay", "/mnt/root", "overlay", 0,
-              "lowerdir=/mnt/lower,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work") != 0) die("overlay");
+    if (mount("/dev/vda", "/mnt/root", "ext4", 0, NULL) == 0) {
+        root_writable = 1;
+    } else {
+        if (mount("/dev/vda", "/mnt/lower", "ext4", MS_RDONLY, NULL) != 0) return -1;
+        if (mount("tmpfs", "/mnt/rw", "tmpfs", 0, "mode=0755") != 0) die("tmpfs");
+        mkdir("/mnt/rw/upper", 0755);
+        mkdir("/mnt/rw/work", 0755);
+        if (mount("overlay", "/mnt/root", "overlay", 0,
+                  "lowerdir=/mnt/lower,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work") != 0) die("overlay");
+    }
     if (mount("/dev", "/mnt/root/dev", NULL, MS_MOVE, NULL) != 0) die("move /dev");
     if (mount("/proc", "/mnt/root/proc", NULL, MS_MOVE, NULL) != 0) die("move /proc");
     mount("sysfs", "/mnt/root/sys", "sysfs", 0, NULL);
@@ -90,6 +97,27 @@ static int switch_to_disk_root(void) {
     if (chroot(".") != 0) die("chroot");
     if (chdir("/") != 0) die("chdir /");
     return 0;
+}
+
+static void load_image_config(void) {
+    FILE *env = fopen("/etc/forkd/env", "r");
+    if (env) {
+        char line[4096];
+        while (fgets(line, sizeof line, env)) {
+            line[strcspn(line, "\n")] = '\0';
+            char *eq = strchr(line, '=');
+            if (eq && eq != line) {
+                *eq = '\0';
+                setenv(line, eq + 1, 1);
+            }
+        }
+        fclose(env);
+    }
+    FILE *dir = fopen("/etc/forkd/workdir", "r");
+    if (dir) {
+        if (fgets(workdir, sizeof workdir, dir)) workdir[strcspn(workdir, "\n")] = '\0';
+        fclose(dir);
+    }
 }
 
 static void ensure_workspace(void) {
@@ -240,6 +268,7 @@ static void run_command(int conn, char *args, uint32_t length) {
         dup2(out[1], 1);
         dup2(err[1], 2);
         if (devnull > 2) close(devnull);
+        if (workdir[0]) chdir(workdir);
         execvp(argv[0], argv);
         dprintf(2, "%s: %s\n", argv[0], strerror(errno));
         _exit(127);
@@ -297,6 +326,8 @@ static void run_command(int conn, char *args, uint32_t length) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     mark(G_REAPED);
+    // the daemon stops idle VMs hard, which would drop unflushed writes to a read-write root
+    if (root_writable) sync();
     if (!host_gone) send_exit(conn, exit_code(status));
 }
 
@@ -325,6 +356,7 @@ static void run_pty(int conn, char *args, uint32_t length) {
         dup2(slave, 1);
         dup2(slave, 2);
         if (slave > 2) close(slave);
+        if (workdir[0]) chdir(workdir);
         setenv("TERM", "xterm-256color", 1);
         setenv("PS1", "[forkd] \\w # ", 1);
         execvp(argv[0], argv);
@@ -371,6 +403,7 @@ static void run_pty(int conn, char *args, uint32_t length) {
 
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (root_writable) sync();
     send_exit(conn, exit_code(status));
 }
 
@@ -396,6 +429,7 @@ int main(void) {
         printf("init: switched to root disk\n");
         setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
         setenv("HOME", "/root", 1);
+        load_image_config();
     } else {
         printf("init: no root disk, using busybox from the initrd\n");
         setenv("PATH", "/bin", 1);
