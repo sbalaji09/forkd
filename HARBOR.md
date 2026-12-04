@@ -2,7 +2,7 @@
 
 Goal: run a public agent benchmark with forkd as the sandbox and show, on the same Mac, that it finishes more trials per hour than the harness's default Docker environment, with the same pass rate.
 
-Status: steps 1–5 done (2026-12-04). Read against Harbor 0.27.0 (commit `b394b04`) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). On 10 tasks with the oracle agent, forkd completes 19-29% more trials per hour than Harbor's Docker environment with `init: true` (1.6-1.9x more than Docker as shipped) at 1, 4, 8 and 16 concurrent, with every trial passing on both (step 5). Step 6, the README and PERF.md write-up, is next.
+Status: steps 1–5 done (2026-12-04). Read against Harbor 0.27.0 (commit `b394b04`) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). On 10 tasks with the oracle agent, forkd completes 19-29% more trials per hour than Harbor's Docker environment with `init: true` (1.6-1.9x more than Docker as shipped) at 1, 4, 8 and 16 concurrent, with every trial passing on both (step 5). All six steps are done.
 
 ## Why Terminal-Bench through Harbor
 
@@ -180,7 +180,7 @@ Each step ends in something checkable. Revise this file if a step's result chang
    Trials/hour here measures the model, not the sandbox: each job's wall clock is set by its slowest trial, and 4 trials ran to the agent timeout (forkd: `llm-inference-batching-scheduler` 30 min, `schemelike-metacircular-eval` 40 min; Docker: `schemelike-metacircular-eval` 40 min, `raman-fitting` 15 min). In the forkd `llm-inference` trial the task was done after a few minutes and Haiku repeated "the terminal is idle, both plan files are written and validated" for ~800 steps; that one trial cost $6.25 of the $7.78. Per trial the sides are close (p50 96 vs 101 s; short tasks a little faster on forkd, e.g. `sqlite-db-truncate` agent time 26-33 s vs 40-43 s), and pass rates match (25 vs 24 of 30). A sandbox comparison with a model needs many more trials, or a step cap per trial, before trials/hour means anything.
 
    **Differences seen but not fixed:** the guest has no hostname (`root@(none)` in Terminus's prompt; Docker sets one). Not a problem in these tasks.
-6. **Write up** in README Benchmarks and PERF.md, with what was measured, on what machine, which tasks were excluded and why. Add the new limits to LIMITS.md.
+6. ~~**Write up.**~~ Done 2026-12-04: README Benchmarks ("Terminal-Bench through Harbor"), PERF.md ("Terminal-Bench trials"), LIMITS.md (sections for per-task root images and the Harbor environment, plus the hostname gap).
 
 ## forkd numbers to have in mind (PERF.md, README)
 

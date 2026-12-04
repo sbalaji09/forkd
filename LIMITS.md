@@ -314,3 +314,5 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **`FORKD_HOME` must be short** and the daemon must already be running; `preflight` only checks that the socket accepts a connection.
 - [ ] **One command at a time per sandbox** (forkd's `init`); an agent that issues parallel `exec`s on one trial would serialise or fail.
 - [ ] **Hard-kill on timeout.** A timed-out `exec` kills the `forkd run` client; background children the command started keep running in the VM until `forkd rm`.
+- [ ] **The guest has no hostname** (`root@(none)` in a shell prompt); Docker sets one per container. No Terminal-Bench task tested so far depends on it.
+  *Fix:* `sethostname()` in `init`, from the sandbox name.
