@@ -229,7 +229,8 @@ class ForkdEnvironment(BaseEnvironment):
         async with self._staging() as (stage, guest_stage):
             await self._guest(f"cp -a {shlex.quote(source_path)} {guest_stage}/f")
             Path(target_path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(stage / "f", target_path)
+            # the guest wrote stage/f; following a symlink there would read a host file
+            shutil.copy2(stage / "f", target_path, follow_symlinks=False)
 
     @override
     async def download_dir(self, source_dir: str, target_dir: Path | str):
