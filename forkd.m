@@ -1194,7 +1194,13 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     if ([NSFileManager.defaultManager fileExistsAtPath:rootURL.path]) {
         NSError *diskError = nil;
         VZDiskImageStorageDeviceAttachment *disk =
-            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:!ownRoot error:&diskError];
+            // The default (full) sync mode makes each guest flush a full flush to the SSD, ~8 ms, and dpkg flushes after
+            // every package; fsync is ~50x cheaper. A power loss can drop the last writes to this sandbox's own disk.
+            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL
+                                                           readOnly:!ownRoot
+                                                        cachingMode:VZDiskImageCachingModeAutomatic
+                                                synchronizationMode:VZDiskImageSynchronizationModeFsync
+                                                              error:&diskError];
         if (!disk) {
             fprintf(stderr, "forkd: %s: %s\n", rootURL.path.UTF8String, diskError.localizedDescription.UTF8String);
             return nil;

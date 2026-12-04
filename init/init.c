@@ -20,6 +20,7 @@
 #include <linux/vm_sockets.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include "../proto.h"
 
@@ -177,6 +178,8 @@ static void start_proxy_relay(void) {
     for (;;) {
         int client = accept(server, NULL, NULL);
         if (client < 0) continue;
+        // without this, Nagle holds each small TLS handshake write for an ACK: ~90 ms on every new HTTPS connection
+        setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &(int){ 1 }, sizeof(int));
         if (fork() == 0) {
             close(server);
             int host = socket(AF_VSOCK, SOCK_STREAM, 0);
