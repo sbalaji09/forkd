@@ -1,0 +1,45 @@
+# Step 5 comparison, run 1 (2026-12-04 01:39), build be3588e: before the daemon connection fix (7dc442f).
+# forkd's 8 exceptions at -n 8/16 are that bug (exit 255, lost connection); see the commit message.
+
+warmup-forkd: 10 trials, 10 passed, 0 exceptions, wall 75.4 s, 477 trials/hour
+warmup-docker: 10 trials, 10 passed, 0 exceptions, wall 82.8 s, 435 trials/hour
+forkd-n1-r1: 10 trials, 10 passed, 0 exceptions, wall 139.6 s, 258 trials/hour
+docker-n1-r1: 10 trials, 10 passed, 0 exceptions, wall 181.5 s, 198 trials/hour
+forkd-n4-r1: 30 trials, 30 passed, 0 exceptions, wall 157.7 s, 685 trials/hour
+docker-n4-r1: 30 trials, 30 passed, 0 exceptions, wall 176.1 s, 613 trials/hour
+forkd-n8-r1: 30 trials, 29 passed, 1 exceptions, wall 107.8 s, 1002 trials/hour
+docker-n8-r1: 30 trials, 30 passed, 0 exceptions, wall 132.3 s, 817 trials/hour
+forkd-n16-r1: 30 trials, 29 passed, 1 exceptions, wall 86.9 s, 1243 trials/hour
+docker-n16-r1: 30 trials, 30 passed, 0 exceptions, wall 110.2 s, 980 trials/hour
+docker-n1-r2: 10 trials, 10 passed, 0 exceptions, wall 167.1 s, 215 trials/hour
+forkd-n1-r2: 10 trials, 10 passed, 0 exceptions, wall 136.5 s, 264 trials/hour
+docker-n4-r2: 30 trials, 30 passed, 0 exceptions, wall 172.7 s, 625 trials/hour
+forkd-n4-r2: 30 trials, 30 passed, 0 exceptions, wall 145.5 s, 742 trials/hour
+docker-n8-r2: 30 trials, 30 passed, 0 exceptions, wall 136.5 s, 791 trials/hour
+forkd-n8-r2: 30 trials, 30 passed, 0 exceptions, wall 107.7 s, 1003 trials/hour
+docker-n16-r2: 30 trials, 30 passed, 0 exceptions, wall 124.0 s, 871 trials/hour
+forkd-n16-r2: 30 trials, 25 passed, 5 exceptions, wall 92.3 s, 1170 trials/hour
+forkd-n1-r3: 10 trials, 10 passed, 0 exceptions, wall 139.4 s, 258 trials/hour
+docker-n1-r3: 10 trials, 10 passed, 0 exceptions, wall 170.1 s, 212 trials/hour
+forkd-n4-r3: 30 trials, 30 passed, 0 exceptions, wall 146.8 s, 735 trials/hour
+docker-n4-r3: 30 trials, 30 passed, 0 exceptions, wall 177.5 s, 608 trials/hour
+forkd-n8-r3: 30 trials, 30 passed, 0 exceptions, wall 102.9 s, 1050 trials/hour
+docker-n8-r3: 30 trials, 30 passed, 0 exceptions, wall 125.9 s, 858 trials/hour
+forkd-n16-r3: 30 trials, 29 passed, 1 exceptions, wall 87.5 s, 1234 trials/hour
+docker-n16-r3: 30 trials, 30 passed, 0 exceptions, wall 112.2 s, 962 trials/hour
+docker-shipped-n1: 10 trials, 10 passed, 0 exceptions, wall 263.2 s, 137 trials/hour
+docker-shipped-n4: 30 trials, 30 passed, 0 exceptions, wall 248.3 s, 435 trials/hour
+results in /Users/siddharthbalaji/forkd-bench/jobs/compare-20261204-0139; python3 /Users/siddharthbalaji/Documents/forkd/bench/harbor/compare.py /Users/siddharthbalaji/forkd-bench/jobs/compare-20261204-0139
+
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|
+| docker | 1 | 209 [198-215] (3) | 11.6 / 56.7 s | 1.44 s | 6.9 s | 0.97 s | 30/30 | 5,805 MB |
+| docker-shipped | 1 | 137 [137-137] (1) | 21.2 / 65.8 s | 1.53 s | 4.8 s | 10.96 s | 10/10 | 5,805 MB |
+| forkd | 1 | 260 [258-264] (3) | 8.9 / 54.1 s | 0.25 s | 5.2 s | 0.03 s | 30/30 | 782 MB |
+| docker | 4 | 616 [608-625] (3) | 14.3 / 62.3 s | 1.77 s | 5.9 s | 1.29 s | 90/90 | 5,805 MB |
+| docker-shipped | 4 | 435 [435-435] (1) | 24.3 / 72.6 s | 1.85 s | 6.1 s | 11.34 s | 30/30 | 5,805 MB |
+| forkd | 4 | 721 [685-742] (3) | 9.9 / 60.7 s | 0.31 s | 6.0 s | 0.04 s | 90/90 | 2,038 MB |
+| docker | 8 | 822 [791-858] (3) | 20.7 / 69.8 s | 2.51 s | 9.1 s | 2.55 s | 90/90 | 5,805 MB |
+| forkd | 8 | 1018 [1002-1050] (3) | 12.7 / 66.8 s | 0.34 s | 8.1 s | 0.05 s | 89/90 | 3,525 MB |
+| docker | 16 | 938 [871-980] (3) | 30.7 / 80.3 s | 5.27 s | 14.3 s | 5.05 s | 90/90 | 5,805 MB |
+| forkd | 16 | 1216 [1170-1243] (3) | 17.1 / 68.4 s | 0.69 s | 12.8 s | 0.07 s | 83/90 | 7,134 MB |
