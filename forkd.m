@@ -1392,13 +1392,16 @@ static void sendConnection(WarmVM *w, int client, VZVirtioSocketConnection *conn
     NSString *reply = trace.length ? [NSString stringWithFormat:@"ok vm=%d %@ connected=%llu", w.vmId, trace, now()]
                                    : [NSString stringWithFormat:@"ok vm=%d", w.vmId];
     int sent = sendWithFd(client, reply.UTF8String, connection.fileDescriptor);
-    [connection close];
     if (sent != 0) {
+        [connection close];
         close(client);
         clientDone(w);
         return;
     }
+    // Closing the connection object can end the guest's side even though the client holds a duplicate of its
+    // file descriptor, which lost the replies of short commands under load; keep it open until the client is done.
     whenClosed(client, ^{
+        [connection close];
         clientDone(w);
     });
 }

@@ -37,14 +37,14 @@ job() { # name env concurrency attempts
 
 job warmup-forkd forkd 4 1
 job warmup-docker docker 4 1
-for rep in 1 2 3; do
-  for n in 1 4 8 16; do
+for rep in $(seq 1 ${REPS:-3}); do
+  for n in ${NS:-1 4 8 16}; do
     k=3; [ "$n" = 1 ] && k=1
     if [ $((rep % 2)) = 1 ]; then first=forkd second=docker; else first=docker second=forkd; fi
     job "$first-n$n-r$rep" "$first" "$n" "$k"
     job "$second-n$n-r$rep" "$second" "$n" "$k"
   done
 done
-job docker-shipped-n1 docker-shipped 1 1
-job docker-shipped-n4 docker-shipped 4 3
+[ -n "${NS:-}" ] || job docker-shipped-n1 docker-shipped 1 1
+[ -n "${NS:-}" ] || job docker-shipped-n4 docker-shipped 4 3
 echo "results in $OUT; python3 $HERE/compare.py $OUT"
