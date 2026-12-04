@@ -836,7 +836,11 @@ static void setProxyAllow(ProxyListener *proxy, NSArray<NSString *> *allow) {
 
 // Turns "METHOD http://host[:port]/path HTTP/1.x" plus its headers into origin-form for the upstream. Host is
 // rewritten to the checked host so a forged Host header can't pick a different site on the same address.
-static BOOL parsePlainHTTP(char *request, char *end, char *host, size_t hostCap, unsigned *port, char *out, size_t cap, size_t *outLength) {
+// *bodyLength gets the Content-Length (0 if absent), or -1 when the proxy and the server could disagree on where the
+// request ends: the upstream connection is reused for the next request, so a body the server reads differently
+// would let a second, unchecked request ride inside it.
+static BOOL parsePlainHTTP(char *request, char *end, char *host, size_t hostCap, unsigned *port, char *out, size_t cap,
+                           size_t *outLength, long long *bodyLength) {
     char method[16], url[8192], minor[2];
     if (sscanf(request, "%15[A-Z] %8191s HTTP/1.%1[01]", method, url, minor) != 3 || strncasecmp(url, "http://", 7) != 0) return NO;
     char *authority = url + 7;
@@ -858,21 +862,116 @@ static BOOL parsePlainHTTP(char *request, char *end, char *host, size_t hostCap,
     if (strlen(hostPort) >= hostCap) return NO;
     strcpy(host, hostPort);
 
+    *bodyLength = 0;
+    BOOL sawLength = NO, closeAfter = NO;
     int n = snprintf(out, cap, "%s %s%s HTTP/1.%s\r\n", method, rest[0] == '/' ? "" : "/", rest, minor);
     char *line = strstr(request, "\r\n") + 2;
     while (n > 0 && (size_t)n < cap && line < end + 2) {
         char *eol = strstr(line, "\r\n");
         if (*line == ' ' || *line == '\t') return NO;
+        // Servers differ on a bare CR or LF and on "Name :", so a header one would read and another skip is refused.
+        size_t nameLength = strcspn(line, ": \t\r\n");
+        if (nameLength == 0 || line[nameLength] != ':' || memchr(line, '\n', eol - line) || memchr(line, '\r', eol - line) ||
+            strncasecmp(line, "transfer-encoding:", 18) == 0) {
+            *bodyLength = -1;
+        } else if (strncasecmp(line, "content-length:", 15) == 0) {
+            char *digits = line + 15 + strspn(line + 15, " \t");
+            char *digitsEnd = digits + strspn(digits, "0123456789");
+            if (sawLength || digitsEnd == digits || digitsEnd - digits > 15 || digitsEnd + strspn(digitsEnd, " \t") != eol) {
+                *bodyLength = -1;
+            } else if (*bodyLength == 0) {
+                *bodyLength = strtoll(digits, NULL, 10);
+            }
+            sawLength = YES;
+        } else if (strncasecmp(line, "connection:", 11) == 0) {
+            // A client that asks for close may read the response until EOF, so the server has to close.
+            for (char *p = line + 11; p + 5 <= eol; p++) closeAfter |= strncasecmp(p, "close", 5) == 0;
+        }
         if (strncasecmp(line, "host:", 5) != 0 && strncasecmp(line, "connection:", 11) != 0 &&
             strncasecmp(line, "proxy-connection:", 17) != 0 && strncasecmp(line, "proxy-authorization:", 20) != 0) {
             n += snprintf(out + n, cap - n, "%.*s\r\n", (int)(eol - line), line);
         }
         line = eol + 2;
     }
-    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "Host: %s\r\nConnection: close\r\n\r\n", host);
+    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "Host: %s\r\n%s\r\n", host, closeAfter ? "Connection: close\r\n" : "");
     if (n <= 0 || (size_t)n >= cap) return NO;
     *outLength = (size_t)n;
     return YES;
+}
+
+// Reads from the client until buf (NUL-terminated at *length) holds a whole request head, keeping any bytes after it.
+// Returns the head's "\r\n\r\n", or NULL on EOF or when the head would pass HTTP_HEAD_MAX.
+static char *readHead(int fd, char *buf, size_t *length) {
+    char *end = strstr(buf, "\r\n\r\n");
+    while (!end && *length < HTTP_HEAD_MAX - 1) {
+        ssize_t n = read(fd, buf + *length, HTTP_HEAD_MAX - 1 - *length);
+        if (n <= 0) return NULL;
+        *length += (size_t)n;
+        buf[*length] = '\0';
+        end = strstr(buf, "\r\n\r\n");
+    }
+    return end;
+}
+
+// Plain HTTP on one client connection keeps one upstream connection while the requests stay on `host`, so apt
+// doesn't pay a TCP handshake and slow start per file. Each request is parsed and forwarded with exactly its
+// Content-Length of body; responses are copied back unparsed. A request for another host, or one that doesn't parse,
+// ends the connection once the server has answered the earlier ones, and the client retries it on a new connection
+// that goes through every check again.
+static void relayHTTP(int fd, int upstream, const char *host, char *request, size_t length, NSString *logPath) {
+    dispatch_semaphore_t responsesDone = dispatch_semaphore_create(0);
+    [[[NSThread alloc] initWithBlock:^{
+        char buf[16384];
+        ssize_t n;
+        while ((n = read(upstream, buf, sizeof buf)) > 0 && write_all(fd, buf, (size_t)n) == 0) {}
+        // Wakes the request loop below, which may be blocked reading the client.
+        shutdown(fd, SHUT_RDWR);
+        dispatch_semaphore_signal(responsesDone);
+    }] start];
+
+    char rewritten[HTTP_HEAD_MAX + 512];
+    BOOL refused = NO;
+    for (;;) {
+        char *end = readHead(fd, request, &length);
+        char next[256] = "";
+        unsigned port = 0;
+        size_t rewrittenLength = 0;
+        long long bodyLength = 0;
+        if (!end) {
+            refused = length >= HTTP_HEAD_MAX - 1;
+            if (refused) appendNetworkLog(logPath, @"blocked (request) (oversized request on a kept-alive connection)");
+            break;
+        }
+        if (!parsePlainHTTP(request, end, next, sizeof next, &port, rewritten, sizeof rewritten, &rewrittenLength, &bodyLength) ||
+            bodyLength < 0 || port != 80 || strcasecmp(next, host) != 0) {
+            refused = YES;
+            appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@:%u (not %s:80, or malformed, on a kept-alive connection; the client must reconnect)",
+                                       @(next).lowercaseString, port, host]);
+            break;
+        }
+        char *body = end + 4;
+        size_t buffered = (size_t)(request + length - body);
+        size_t fromBuffer = (long long)buffered < bodyLength ? buffered : (size_t)bodyLength;
+        if (write_all(upstream, rewritten, rewrittenLength) != 0 || write_all(upstream, body, fromBuffer) != 0) break;
+        bodyLength -= (long long)fromBuffer;
+        length = buffered - fromBuffer;
+        memmove(request, body + fromBuffer, length);
+        request[length] = '\0';
+        while (bodyLength > 0) {
+            ssize_t n = read(fd, rewritten, bodyLength < (long long)sizeof rewritten ? (size_t)bodyLength : sizeof rewritten);
+            if (n <= 0 || write_all(upstream, rewritten, (size_t)n) != 0) break;
+            bodyLength -= n;
+        }
+        if (bodyLength > 0) break;
+    }
+    // Half-close so the server finishes the responses already asked for and then closes. After a refused request the
+    // client is waiting to retry, so don't wait long on a server that keeps the connection open anyway.
+    shutdown(upstream, SHUT_WR);
+    dispatch_time_t limit = refused ? dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC) : DISPATCH_TIME_FOREVER;
+    if (dispatch_semaphore_wait(responsesDone, limit) != 0) {
+        shutdown(upstream, SHUT_RDWR);
+        dispatch_semaphore_wait(responsesDone, DISPATCH_TIME_FOREVER);
+    }
 }
 
 static void proxyConnection(int fd, ProxyListener *proxy) {
@@ -883,25 +982,20 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     }
     char request[HTTP_HEAD_MAX];
     size_t length = 0;
-    char *end = NULL;
-    while (!end && length < sizeof request - 1) {
-        ssize_t n = read(fd, request + length, sizeof request - 1 - length);
-        if (n <= 0) return;
-        length += (size_t)n;
-        request[length] = '\0';
-        end = strstr(request, "\r\n\r\n");
-    }
+    request[0] = '\0';
+    char *end = readHead(fd, request, &length);
     char host[256];
     char rewritten[HTTP_HEAD_MAX + 512];
     size_t rewrittenLength = 0;
+    long long bodyLength = 0;
     unsigned port = 0;
     BOOL plainHTTP = NO;
     if (!end) {
-        refuse(fd, logPath, @"(request)", @"malformed or oversized request", "400 Bad Request");
+        if (length >= HTTP_HEAD_MAX - 1) refuse(fd, logPath, @"(request)", @"malformed or oversized request", "400 Bad Request");
         return;
     }
     if (sscanf(request, "CONNECT %255[^: \r\n]:%u HTTP/1.", host, &port) != 2) {
-        if (!parsePlainHTTP(request, end, host, sizeof host, &port, rewritten, sizeof rewritten, &rewrittenLength)) {
+        if (!parsePlainHTTP(request, end, host, sizeof host, &port, rewritten, sizeof rewritten, &rewrittenLength, &bodyLength)) {
             char *lineEnd = strpbrk(request, "\r\n");
             if (lineEnd) *lineEnd = '\0';
             refuse(fd, logPath, @(request).length ? @(request) : @"(empty)", @"only CONNECT and absolute-form http:// requests are supported", "405 Method Not Allowed");
@@ -913,6 +1007,10 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     NSString *target = [NSString stringWithFormat:@"%@:%u", name, port];
     if (!validHostPattern(name.UTF8String) || [name isEqualToString:@"*"]) {
         refuse(fd, logPath, target, @"malformed host", "400 Bad Request");
+        return;
+    }
+    if (bodyLength < 0) {
+        refuse(fd, logPath, target, @"Transfer-Encoding, a malformed header, or an unclear Content-Length", "400 Bad Request");
         return;
     }
     if (port != (plainHTTP ? 80 : 443)) {
@@ -963,14 +1061,14 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     }
     appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@", target]);
     if (plainHTTP) {
-        write_all(upstream, rewritten, rewrittenLength);
+        relayHTTP(fd, upstream, host, request, length, logPath);
     } else {
         const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
         write_all(fd, ok, strlen(ok));
+        char *extra = end + 4;
+        if (extra < request + length) write_all(upstream, extra, (size_t)(request + length - extra));
+        relayBytes(fd, upstream);
     }
-    char *extra = end + 4;
-    if (extra < request + length) write_all(upstream, extra, (size_t)(request + length - extra));
-    relayBytes(fd, upstream);
     @synchronized (proxy) {
         [proxy.tunnels removeObjectIdenticalTo:tunnel];
     }
