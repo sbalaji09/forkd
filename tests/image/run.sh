@@ -34,8 +34,9 @@ check() {
 says() {
     sandbox=$1
     expected=$2
-    shift 2
-    "$FORKD" run "$sandbox" -- sh -c "$*" 2>&1 | grep -q -- "$expected"
+    command=$3
+    shift 3
+    "$FORKD" run "$sandbox" "$@" -- sh -c "$command" 2>&1 | grep -q -- "$expected"
 }
 
 mkdir -p "$WORK/repo" "$WORK/build"
@@ -46,6 +47,8 @@ docker build -q --pull=false --platform linux/arm64 -t forkd-image-test "$WORK/b
 
 "$FORKD" create "$WORK/repo" --name task --image "$WORK/ubuntu.img" >/dev/null 2>&1
 "$FORKD" create "$WORK/repo" --name plain >/dev/null 2>&1
+"$FORKD" create "$WORK/repo" --name sized --cpus 2 --memory 2048 >/dev/null 2>&1
+"$FORKD" create "$WORK/repo" --name aptbox --image "$WORK/ubuntu.img" --allow-host '*' >/dev/null 2>&1
 
 phase() {
     echo "$1"
@@ -55,6 +58,13 @@ phase() {
     check "workspace is still mounted at /workspace" says task 'app' 'cat /workspace/app.txt'
     check "a write to the root disk is there in the next run" sh -c "
         '$FORKD' run task -- sh -c 'echo $2 > /root/marker' && '$FORKD' run task -- cat /root/marker | grep -q $2"
+    check "--cwd beats the image WORKDIR" says task '^/tmp$' 'pwd' --cwd /tmp
+    check "--env beats the image ENV" says task '^baz$' 'echo $FOO' --env FOO=baz
+    check "--env adds a variable, values may hold =" says task '^a=b$' 'echo $NEW' --env NEW=a=b
+    check "a bad --cwd exits 127" sh -c "'$FORKD' run task --cwd /nope -- true 2>&1 >/dev/null; [ \$? -eq 127 ]"
+    check "a sandbox sized --cpus 2 sees 2 CPUs" says sized '^2$' 'nproc'
+    check "a sandbox sized --memory 2048 sees about 2 GB" says sized 'MemTotal: *[12][0-9]\{6\} kB' 'grep MemTotal /proc/meminfo'
+    check "apt-get update works with --allow-host '*'" says aptbox 'Packages' 'apt-get update >/dev/null 2>&1 && ls /var/lib/apt/lists'
     check "an ordinary sandbox still boots Alpine" says plain 'alpinelinux.org' 'cat /etc/apk/repositories'
     check "an ordinary sandbox does not see the image's files" says plain 'No such file' 'cat /root/marker'
 }

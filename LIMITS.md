@@ -46,8 +46,9 @@ These block real use or are already broken:
 - [ ] **Writes outside `/workspace` use VM memory.** The overlay's writable layer is a RAM filesystem inside the 512 MB VM, so big writes to `/tmp` or global installs can exhaust memory.
   *Fix:* back the writable layer with a per-sandbox disk image instead of RAM.
 - [ ] **git's ownership check is turned off** (`safe.directory = *` in the image), because the workspace appears owned by root inside the VM. Fine inside a sandbox, but worth knowing.
-- [ ] **Commands run as root** with a minimal environment (`PATH=/bin`, `HOME=/`). No way to pass environment variables from the host.
-  *Fix:* add env to `MSG_EXEC`; run as an unprivileged user.
+- [ ] **Commands run as root** with a minimal environment (`PATH=/bin`, `HOME=/`).
+  *Fix:* run as an unprivileged user.
+- [x] **No way to pass environment variables or a working directory.** Fixed: `forkd run`/`shell` take `--cwd DIR` and `--env KEY=VALUE` (repeatable), applied after init's own environment so they win over image `ENV` and `WORKDIR`. A bad `--cwd` fails the command with exit 127. They apply to that command only. Gaps: `forkd mcp`'s `forkd_run` has no cwd or env arguments; the whole command line, env included, is capped at the 64 KB frame size and 256 entries.
 - [ ] **`run` has no stdin.** The command's stdin is `/dev/null`, so `forkd run a1 -- cat < file` reads nothing.
   *Fix:* forward host stdin with `MSG_STDIN` (already exists for `shell`) plus an end-of-input message.
 - [ ] **Background processes hang `run`.** `sh -c 'sleep 100 &'` keeps the output pipes open, so `run` waits for it.
@@ -71,8 +72,7 @@ These block real use or are already broken:
 ## Host and VM lifecycle (`forkd.m`, M2–M3)
 
 - [x] **Every `run` cold-boots a fresh VM.** Fixed when `forkd daemon` is running: it keeps booted VMs ready and hands one over per `run`/`shell` (30–60 ms end to end vs ~250 ms cold). Without a daemon, `run` still cold-boots.
-- [ ] **Fixed VM size:** 1 CPU, 512 MB, hard-coded.
-  *Fix:* `--cpus` / `--memory` on `create`, stored in `meta`.
+- [x] **Fixed VM size.** Fixed: `forkd create --cpus N --memory MB` stores the size in `meta`; both are checked against what Virtualization.framework allows on this Mac. Gaps: the size is fixed at create (no resize), and a sandbox with a non-default size gets a dedicated VM like an image sandbox: no warm pool (~250 ms first run, then kept), and `fork`/`checkpoint` refuse it because snapshots restore into the 1 CPU / 512 MB config.
 - [ ] **Blocking I/O on the main thread.** `run`/`shell` block the main queue while streaming, so VM delegate callbacks can't fire until the stream ends.
   *Fix:* dispatch sources or a reader thread. Required for the daemon, which runs many VMs at once.
 - [ ] **Hard-coded 5 s connect timeout** (50 tries × 100 ms) while waiting for the guest to listen.
@@ -83,8 +83,8 @@ These block real use or are already broken:
 
 ## Network (M5)
 
-- [ ] **HTTPS only.** The proxy only handles `CONNECT host:443`. Plain HTTP, other ports, SSH (so `git@github.com:` remotes), and UDP are all refused.
-  *Fix:* the userspace network stack in M8, with per-protocol rules.
+- [x] **HTTPS only.** Partly fixed: the proxy now also forwards plain HTTP (`METHOD http://host/path`, as `apt` and `curl` send it) to an allowlisted host, under the same allowlist, public-address check and `network.log`. `--allow-host '*'` allows any public host; localhost and private addresses are still refused. Still refused: SSH (so `git@github.com:` remotes), UDP, and ports other than 443 (CONNECT) and 80 (HTTP). HTTP is one request per connection (`Connection: close` is forced, the `Host` header is rewritten to the checked host), and the request head is capped at 64 KB. Plain HTTP is unencrypted on the host's network; allowing a host allows both schemes.
+  *Fix for the rest:* the userspace network stack in M8, with per-protocol rules.
 - [ ] **Programs must honour `HTTPS_PROXY`.** curl, git, npm, pip, Node (`NODE_USE_ENV_PROXY=1` is set) and Claude Code do. A program that ignores it simply can't connect (fails closed, not a leak).
   *Fix:* M8 gives the VM a real (filtered) network interface, so no proxy settings are needed.
 - [ ] **An allowlisted host can still receive data.** Allowing a host allows anything sent to it; an agent could exfiltrate through an allowlisted API. This is in the README's threat model, but worth repeating.
@@ -292,7 +292,7 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **Every command on an image sandbox ends with a `sync()` in the guest.** The daemon stops idle VMs with a hard power-off, so an ext4 root must be flushed before the exit status is sent. Cost is not measured; a command that writes a lot waits for the flush. Background processes writing after their command ends are not flushed until the next command, and are cut off by the idle stop.
 - [ ] **Image size is fixed at conversion time** (default 10 GB apparent, as many MB as the third argument says). The file stays sparse (a 10 GB Ubuntu image takes ~83 MB on disk, a python:3.13-slim one ~129 MB), but a guest that fills the disk gets ENOSPC, and it can't be grown afterwards. Clones are copy-on-write on APFS only; on other filesystems `clonefile` fails.
 - [ ] **The root disk is not shrunk or reclaimed.** Blocks the guest wrote and freed stay allocated in the clone until `forkd rm`.
-- [ ] **The VM is still 1 CPU and 512 MB.** Task images that expect more (builds, large `apt-get install`) will be slow or OOM. Sizing is step 4.
+- [x] **The VM was always 1 CPU and 512 MB.** Fixed with `create --cpus/--memory` (see "Fixed VM size").
 - [ ] **A daemon-booted image sandbox doesn't use the warm pool.** The first run boots a dedicated VM (~250 ms) because pool VMs carry the Alpine disk; later runs reuse it like any kept VM. After an idle or pressure stop, the next run boots again from the same `root.img`.
 - [ ] **Image `ENV` and `WORKDIR` are applied by `init`, not by the shell.** `ENTRYPOINT`, `CMD`, `USER` and `VOLUME` are ignored. `ENV` lines with newlines in their values break (one `KEY=VALUE` per line).
 - [ ] **The image must be arm64 and have `/dev`, `/proc`, `/sys` and a kernel-compatible userland** (glibc and musl both work; tested with Ubuntu 24.04 and Debian bookworm).
