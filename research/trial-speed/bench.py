@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-FORKD = REPO / "forkd"
+FORKD = Path(os.environ.get("FORKD_BIN", REPO / "forkd"))
 IMAGE = Path.home() / "forkd-bench/images/regex-log-37f0f6eb17a7722ad6af36e24b938bf3.img"
 DOCKER_IMAGE = "forkd-tb__regex-log"
 STEPS = HERE / os.environ.get("BENCH_STEPS", "steps.sh")
@@ -54,10 +54,12 @@ class Forkd:
         start = (time.perf_counter() - t0) * 1000
         out = subprocess.run([FORKD, "run", name, "--", "bash", "/workspace/steps.sh"], env=self.env,
                              capture_output=True, text=True).stdout
-        log = Path(self.env["FORKD_HOME"]) / "sandboxes" / name / "network.log"
-        if log.exists():
-            Path("/tmp/fr-logs").mkdir(exist_ok=True)
-            Path(f"/tmp/fr-logs/{self.label}-{name}.log").write_text(log.read_text())
+        sb = Path(self.env["FORKD_HOME"]) / "sandboxes" / name
+        keep = Path(os.environ.get("BENCH_KEEP", "/tmp/fr-logs"))
+        keep.mkdir(parents=True, exist_ok=True)
+        for f in ("network.log", "console.log", "workspace/apt-debug.log"):
+            if (sb / f).exists():
+                (keep / f"{self.label}-{name}-{Path(f).name}").write_text((sb / f).read_text(errors="replace"))
         t1 = time.perf_counter()
         subprocess.run([FORKD, "rm", "--force", name, f"{name}.0"], env=self.env, capture_output=True)
         stop = (time.perf_counter() - t1) * 1000

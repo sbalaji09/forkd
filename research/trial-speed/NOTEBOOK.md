@@ -143,3 +143,20 @@ Corrects E4, E7, E9 and the "After E7" reflection; earlier entries left as writt
 - E9: **5** of 16 forkd trials had the apt tail (44.0, 27.6, 40.6, 36.3, 35.8 s), none of 16 Docker trials (worst 11.2 s). 5/16 vs 0/16 in E10 is a real difference (Fisher p ~ 0.04). A forkd-side cause is **not** ruled out: the ~30 s excess matches the keep-alive relay's 30 s drain (forkd.m:971), and the non-refused path waits without limit.
 - Confirmation script gives Docker `--force-build` (a cached compose build, as in step 2) and runs it after forkd in each pair; read only, not measured.
 Revised claims: (1) fsync mode brings disk to parity (unpack equal, flush probe faster); `none` no further gain at n=3. (2) guest relay TCP_NODELAY removes a +85-100 ms per-connection HTTPS cost in the curl microbenchmark. (3) With both, non-apt steps are at parity; forkd's overall lead in this workload is its faster apt path, which depends on Docker Desktop's network and the mirror. (4) Concurrency: 4 concurrent indistinguishable (n=2 batches); 8 concurrent, one run equal, one run 2x worse on forkd because of an unexplained forkd-only apt tail.
+
+## Shipped
+Both fixes landed on main as plain code, no knobs (`be3588e`): fsync sync mode for a sandbox's own root disk, TCP_NODELAY on the guest relay's accepted socket. Checked on main's build: 200 synced writes 48 ms (was 1,614), 20 fresh HTTPS 1,769 ms (was ~4,000; Docker ~2,100-2,300). All suites pass (proto, image 32/32, escape 35/35, mcp 9/9).
+
+## T1 - Hunt the apt tail, debug logs kept (main's binary)
+Hypothesis: the E9 tail is forkd's keep-alive relay (30 s drain or unbounded wait), visible as refused requests or a stall in apt's HTTP debug log.
+Change: `steps_tail.sh` (apt-get update with `Debug::Acquire::http`, every line timestamped, saved in the workspace), `BENCH_PARALLEL=8`, 4 rounds, network/console/apt logs kept in ~/forkd-bench/tail-logs.
+Prediction: tail recurs in some trials; logs show a refused request then a ~30 s gap.
+Result: 30 timings (2 batches lost a result line; not investigated): 5.3-8.4 s for 27, then 10.7, 19.9, 24.8 s. The two slow ones (r17, r18) have one gap each, 11.4 s and 17.2 s, both during the 19 MB `noble/universe` Packages download; network.log shows 2 allowed connections each and no blocked lines.
+Verdict: refuted: no refusal, no drain. The tail is one slow download.
+
+## T2 - Is it the mirror or forkd's relay? (8 concurrent downloads of the same 19 MB file)
+Change: `par_download.py 3`: 8 simultaneous downloads of `.../noble/universe/binary-arm64/Packages.xz` from the Mac (curl), from 8 Docker containers (python urllib) and from 8 forkd sandboxes (curl through the proxy), interleaved.
+Prediction: if forkd's relay, slow streams on forkd only; if the mirror, on all three.
+Result (seconds per stream, sorted): Mac 3.1-5.3 / 3.2-11.9 / 2.7-3.2; Docker 2.8-8.4 / 3.6-10.2 / 2.8-4.4; forkd 3.0-8.5 / 2.2-2.5 / 2.4-2.8.
+Verdict: supported for the mirror: slow streams happen everywhere, including on the Mac with no sandbox at all; forkd's relay carried 8 streams at full speed.
+Learned: the E9 tail was mirror variance landing on forkd's trials in that run. Not a forkd defect. For step 5 this is noise that hits both sides, so it needs repetitions, not a fix.
