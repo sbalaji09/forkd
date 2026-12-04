@@ -1,0 +1,14 @@
+20261203-1742-forkd-n1: 10 trials, 10 passed, 0 exceptions, wall 412.9 s, 87 trials/hour
+  environment_setup  p50   0.27 s  p95   0.36 s  (n=10)
+  agent_setup        p50   0.00 s  p95   0.00 s  (n=10)
+  agent_execution    p50   0.08 s  p95  79.54 s  (n=10)
+  verifier           p50  16.26 s  p95  58.49 s  (n=10)
+  stop               p50   0.03 s  p95   0.06 s  (n=10)
+  total              p50  32.98 s  p95 101.10 s  (n=10)
+20261203-1742-forkd-n4: 10 trials, 10 passed, 0 exceptions, wall 169.0 s, 213 trials/hour
+  environment_setup  p50   0.33 s  p95   0.42 s  (n=10)
+  agent_setup        p50   0.00 s  p95   0.00 s  (n=10)
+  agent_execution    p50   0.12 s  p95  76.97 s  (n=10)
+  verifier           p50  14.35 s  p95  60.28 s  (n=10)
+  stop               p50   0.04 s  p95   0.06 s  (n=10)
+  total              p50  35.74 s  p95 100.16 s  (n=10)
