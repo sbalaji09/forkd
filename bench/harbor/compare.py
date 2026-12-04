@@ -21,7 +21,7 @@ for line in (out / "jobs.log").read_text().splitlines():
 memory = [tuple(map(float, l.split("\t"))) for l in (out / "memory.tsv").read_text().splitlines() if l.strip()]
 
 groups = collections.defaultdict(lambda: {"tph": [], "trials": [], "passed": 0, "n": 0, "mem": 0.0})
-for job_dir in sorted(p for p in out.iterdir() if p.is_dir() and not p.name.startswith("warmup")):
+for job_dir in sorted(p for p in out.iterdir() if p.is_dir() and not p.name.startswith(("warmup", "smoke"))):
     config, _, rest = job_dir.name.rpartition("-n")
     n = int(rest.split("-")[0])
     job = json.loads((job_dir / "result.json").read_text())

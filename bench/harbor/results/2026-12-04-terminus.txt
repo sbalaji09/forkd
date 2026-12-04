@@ -1,0 +1,16 @@
+# Step 5, Terminus-2 with anthropic/claude-haiku-5-5, -n 4, 3 reps, build 7dc442f. Total cost $7.78.
+
+smoke-forkd: 1 trials, 1 passed, 0 exceptions, wall 46.1 s, 78 trials/hour  spent so far $0.00
+smoke-docker: 1 trials, 1 passed, 0 exceptions, wall 168.7 s, 21 trials/hour  spent so far $0.01
+forkd-n4-r1: 10 trials, 8 passed, 1 exceptions, wall 1810.6 s, 20 trials/hour  spent so far $6.31
+docker-n4-r1: 10 trials, 8 passed, 0 exceptions, wall 825.2 s, 44 trials/hour  spent so far $6.42
+docker-n4-r2: 10 trials, 8 passed, 0 exceptions, wall 677.2 s, 53 trials/hour  spent so far $6.51
+forkd-n4-r2: 10 trials, 9 passed, 1 exceptions, wall 2561.0 s, 14 trials/hour  spent so far $6.76
+forkd-n4-r3: 10 trials, 8 passed, 0 exceptions, wall 1035.3 s, 35 trials/hour  spent so far $6.87
+docker-n4-r3: 10 trials, 8 passed, 2 exceptions, wall 2569.0 s, 14 trials/hour  spent so far $7.78
+results in /Users/siddharthbalaji/forkd-bench/jobs/terminus-20261204-0353; python3 /Users/siddharthbalaji/Documents/forkd/bench/harbor/compare.py /Users/siddharthbalaji/forkd-bench/jobs/terminus-20261204-0353; total spent $7.78
+
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|
+| docker | 4 | 37 [14-53] (3) | 100.9 / 911.5 s | 1.69 s | 4.7 s | 1.05 s | 24/30 | 2,901 MB |
+| forkd | 4 | 23 [14-35] (3) | 96.1 / 1810.5 s | 0.26 s | 4.7 s | 0.05 s | 25/30 | 2,435 MB |

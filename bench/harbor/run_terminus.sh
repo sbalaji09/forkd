@@ -1,0 +1,57 @@
+#!/bin/sh
+# Step 5, model-driven part: Terminus-2 on the step-5 tasks, Docker (init: true) vs forkd, -n 4, 3 reps with the
+# order flipped each rep, after a one-trial smoke test on each side. Stops before the next job once the summed
+# cost_usd of everything it ran passes $CAP_USD. Needs ANTHROPIC_API_KEY in $BENCH/.env.
+set -u
+BENCH=${BENCH:-$HOME/forkd-bench}
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+MODEL=${MODEL:-anthropic/claude-haiku-5-5}
+CAP_USD=${CAP_USD:-25}
+export FORKD_HOME=$BENCH/home
+TASKS="regex-log sparql-university cancel-async-tasks code-from-image sqlite-db-truncate schemelike-metacircular-eval
+merge-diff-arc-agi-task openssl-selfsigned-cert llm-inference-batching-scheduler raman-fitting"
+I=""; for t in $TASKS; do I="$I -i $t"; done
+OUT=$BENCH/jobs/terminus-$(date +%Y%m%d-%H%M)
+mkdir -p "$OUT"
+
+"$REPO/forkd" daemon --pool 1 > "$OUT/daemon.log" 2>&1 &
+DAEMON=$!
+python3 -I "$HERE/memsample.py" "$FORKD_HOME" 5 > "$OUT/memory.tsv" &
+SAMPLER=$!
+trap 'kill $DAEMON $SAMPLER 2>/dev/null' EXIT
+sleep 2
+
+spent() {
+  python3 -I -c "
+import json, pathlib, sys
+total = 0.0
+for p in pathlib.Path(sys.argv[1]).glob('*/*/result.json'):
+    ctx = (json.loads(p.read_text()).get('agent_result') or {})
+    total += ctx.get('cost_usd') or 0.0
+print(f'{total:.2f}')" "$OUT"
+}
+
+job() { # name env concurrency tasks...
+  name=$1 env=$2 n=$3; shift 3
+  over=$(python3 -I -c "print(float('$(spent)') > float('$CAP_USD'))")
+  if [ "$over" = True ]; then echo "stopping before $name: spent \$$(spent) > cap \$$CAP_USD"; exit 0; fi
+  case $env in
+    forkd) envargs="--env forkd_env:ForkdEnvironment" ;;
+    docker) envargs="--env docker --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
+  esac
+  echo "$(date +%s) start $name" >> "$OUT/jobs.log"
+  (cd "$BENCH" && PYTHONPATH="$HERE" venv/bin/harbor run -p src/tb2 -a terminus-2 -m "$MODEL" --env-file "$BENCH/.env" \
+     -o "$OUT" --job-name "$name" -n "$n" "$@" $envargs < /dev/null > "$OUT/$name.out" 2>&1)
+  echo "$(date +%s) end $name" >> "$OUT/jobs.log"
+  echo "$(python3 -I "$HERE/summarize.py" "$OUT/$name" | head -1)  spent so far \$$(spent)"
+}
+
+job smoke-forkd forkd 1 -i regex-log
+job smoke-docker docker 1 -i regex-log
+for rep in 1 2 3; do
+  if [ $((rep % 2)) = 1 ]; then first=forkd second=docker; else first=docker second=forkd; fi
+  job "$first-n4-r$rep" "$first" 4 $I
+  job "$second-n4-r$rep" "$second" 4 $I
+done
+echo "results in $OUT; python3 $HERE/compare.py $OUT; total spent \$$(spent)"

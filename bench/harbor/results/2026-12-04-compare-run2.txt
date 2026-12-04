@@ -1,0 +1,44 @@
+# Step 5 comparison, run 2 (2026-12-04 02:49), build 7dc442f (with the daemon connection fix). Oracle agent.
+
+warmup-forkd: 10 trials, 10 passed, 0 exceptions, wall 72.0 s, 500 trials/hour
+warmup-docker: 10 trials, 10 passed, 0 exceptions, wall 81.0 s, 445 trials/hour
+forkd-n1-r1: 10 trials, 10 passed, 0 exceptions, wall 135.9 s, 265 trials/hour
+docker-n1-r1: 10 trials, 10 passed, 0 exceptions, wall 171.0 s, 211 trials/hour
+forkd-n4-r1: 30 trials, 30 passed, 0 exceptions, wall 145.5 s, 742 trials/hour
+docker-n4-r1: 30 trials, 30 passed, 0 exceptions, wall 171.8 s, 629 trials/hour
+forkd-n8-r1: 30 trials, 30 passed, 0 exceptions, wall 102.3 s, 1056 trials/hour
+docker-n8-r1: 30 trials, 30 passed, 0 exceptions, wall 132.8 s, 813 trials/hour
+forkd-n16-r1: 30 trials, 30 passed, 0 exceptions, wall 88.6 s, 1219 trials/hour
+docker-n16-r1: 30 trials, 30 passed, 0 exceptions, wall 111.8 s, 966 trials/hour
+docker-n1-r2: 10 trials, 10 passed, 0 exceptions, wall 156.2 s, 231 trials/hour
+forkd-n1-r2: 10 trials, 10 passed, 0 exceptions, wall 137.8 s, 261 trials/hour
+docker-n4-r2: 30 trials, 30 passed, 0 exceptions, wall 172.8 s, 625 trials/hour
+forkd-n4-r2: 30 trials, 30 passed, 0 exceptions, wall 142.5 s, 758 trials/hour
+docker-n8-r2: 30 trials, 30 passed, 0 exceptions, wall 132.1 s, 817 trials/hour
+forkd-n8-r2: 30 trials, 30 passed, 0 exceptions, wall 102.2 s, 1057 trials/hour
+docker-n16-r2: 30 trials, 30 passed, 0 exceptions, wall 113.3 s, 953 trials/hour
+forkd-n16-r2: 30 trials, 30 passed, 0 exceptions, wall 86.6 s, 1247 trials/hour
+forkd-n1-r3: 10 trials, 10 passed, 0 exceptions, wall 138.5 s, 260 trials/hour
+docker-n1-r3: 10 trials, 10 passed, 0 exceptions, wall 163.2 s, 221 trials/hour
+forkd-n4-r3: 30 trials, 30 passed, 0 exceptions, wall 144.3 s, 748 trials/hour
+docker-n4-r3: 30 trials, 30 passed, 0 exceptions, wall 175.2 s, 616 trials/hour
+forkd-n8-r3: 30 trials, 30 passed, 0 exceptions, wall 102.4 s, 1055 trials/hour
+docker-n8-r3: 30 trials, 30 passed, 0 exceptions, wall 129.9 s, 831 trials/hour
+forkd-n16-r3: 30 trials, 30 passed, 0 exceptions, wall 88.7 s, 1218 trials/hour
+docker-n16-r3: 30 trials, 30 passed, 0 exceptions, wall 108.4 s, 997 trials/hour
+docker-shipped-n1: 10 trials, 10 passed, 0 exceptions, wall 258.7 s, 139 trials/hour
+docker-shipped-n4: 30 trials, 30 passed, 0 exceptions, wall 237.8 s, 454 trials/hour
+results in /Users/siddharthbalaji/forkd-bench/jobs/compare-20261204-0249; python3 /Users/siddharthbalaji/Documents/forkd/bench/harbor/compare.py /Users/siddharthbalaji/forkd-bench/jobs/compare-20261204-0249
+
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|
+| docker | 1 | 221 [211-231] (3) | 12.1 / 55.1 s | 1.44 s | 5.0 s | 0.96 s | 30/30 | 6,143 MB |
+| docker-shipped | 1 | 139 [139-139] (1) | 21.0 / 64.8 s | 1.36 s | 5.9 s | 10.98 s | 10/10 | 6,220 MB |
+| forkd | 1 | 262 [260-265] (3) | 9.5 / 53.5 s | 0.25 s | 5.1 s | 0.03 s | 30/30 | 717 MB |
+| docker | 4 | 623 [616-629] (3) | 14.1 / 63.0 s | 1.78 s | 6.4 s | 1.36 s | 90/90 | 6,143 MB |
+| docker-shipped | 4 | 454 [454-454] (1) | 23.7 / 69.0 s | 1.55 s | 5.3 s | 11.20 s | 30/30 | 6,220 MB |
+| forkd | 4 | 749 [742-758] (3) | 10.0 / 59.9 s | 0.30 s | 5.5 s | 0.04 s | 90/90 | 2,072 MB |
+| docker | 8 | 821 [813-831] (3) | 20.6 / 68.9 s | 2.62 s | 8.5 s | 2.91 s | 90/90 | 6,143 MB |
+| forkd | 8 | 1056 [1055-1057] (3) | 12.0 / 67.3 s | 0.34 s | 7.1 s | 0.06 s | 90/90 | 3,850 MB |
+| docker | 16 | 972 [953-997] (3) | 30.9 / 77.2 s | 4.78 s | 13.3 s | 5.49 s | 90/90 | 6,220 MB |
+| forkd | 16 | 1228 [1218-1247] (3) | 17.7 / 71.9 s | 0.62 s | 12.5 s | 0.07 s | 90/90 | 6,465 MB |

@@ -2,7 +2,7 @@
 
 Goal: run a public agent benchmark with forkd as the sandbox and show, on the same Mac, that it finishes more trials per hour than the harness's default Docker environment, with the same pass rate.
 
-Status: steps 1–4 done (2026-12-03). Read against Harbor 0.27.0 (commit `b394b04`, 2026-12-02) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). The oracle passes the 10-task subset on forkd. After the speed research (2026-12-04, below step 4) forkd runs it at 198 vs 131 trials/hour against Docker `init: true` at `-n 1` and 469 vs 392 at `-n 4` (one job each). Step 5 is the careful comparison.
+Status: steps 1–5 done (2026-12-04). Read against Harbor 0.27.0 (commit `b394b04`) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). On 10 tasks with the oracle agent, forkd completes 19-29% more trials per hour than Harbor's Docker environment with `init: true` (1.6-1.9x more than Docker as shipped) at 1, 4, 8 and 16 concurrent, with every trial passing on both (step 5). Step 6, the README and PERF.md write-up, is next.
 
 ## Why Terminal-Bench through Harbor
 
@@ -151,7 +151,35 @@ Each step ends in something checkable. Revise this file if a step's result chang
    **Still open: disk flushes.** `apt-get install` remains ~2.7× Docker's time. Its download now matches Docker's (1.9 vs 1.75 s); the unpack spends ~4 s waiting, not computing (5.46 s real for 1.44 s CPU, Docker 1.20 s real for 1.05 s CPU). 200 synced 4 KB writes (`dd oflag=dsync`) take 1.85 s on forkd and 0.07 s in Docker, ~9 ms per flush. The root disk is attached with `VZDiskImageStorageDeviceAttachment`'s default synchronization mode (full), which turns each guest flush into a full flush to the Mac's SSD; `VZDiskImageSynchronizationModeFsync` would make it a plain `fsync`. Untested.
 
    **Speed research, 2026-12-04** (branch `research/trial-speed`, `research/trial-speed/REPORT.md` and `NOTEBOOK.md`: 10 experiments, an independent referee pass, a Harbor confirmation). Two defaults explained every per-step loss, and both are fixed on main (`be3588e`): the root disk now uses `fsync` synchronization mode (200 synced writes 1,614 → 48 ms; apt unpack level with Docker), and the guest relay socket sets `TCP_NODELAY` (Nagle cost ~85–100 ms per new HTTPS connection; 20 fresh requests 4.0 → 1.8 s, Docker ~2.1 s). Caching modes, `nobarrier`, sync mode `none` and host-side `TCP_NODELAY` made no measurable difference. Harbor oracle, one job each, forkd always first: forkd 198 trials/hour (p50 trial 12.1 s) vs Docker `init: true` 131 (20.5 s) at `-n 1`; 469 (12.2 s) vs 392 (18.2 s) at `-n 4`; 10/10 everywhere. Every task was faster on forkd; the dependable part is start + stop (~0.3 s vs ~2.6 s per trial), and on CPU- or disk-bound verifiers the two are now equal. forkd's apt traffic was also faster than Docker Desktop's in every run, which depends on Docker's network path and the mirror. A 30–40 s `apt-get update` tail seen once at 8 concurrent turned out to be the mirror: 8 simultaneous downloads of the same 19 MB index show the same slow streams from the Mac itself, from Docker and from forkd.
-5. **Compare**: same subset (with the two download-heavy solutions swapped out), same oracle agent, Docker with `init: true` vs forkd (and shipped Docker for reference), runs interleaved, at least 3 each and more at `-n 1`, p50/p95 per trial and per phase, trials/hour at the step-2 concurrency levels, pass rate, peak memory (`phys_footprint`). Then Terminus-2 with one model on the same subset for a realistic mix of commands.
+5. ~~**Compare.**~~ Done 2026-12-04. `bench/harbor/run_compare.sh` (oracle) and `run_terminus.sh` (Terminus-2); tables from `compare.py`; raw output in `bench/harbor/results/2026-12-04-*.txt`.
+
+   **Setup.** M4 MacBook Pro, 10 cores, 32 GB, macOS 26.2, Docker Desktop 28.0.4 (VM 10 CPUs, 8 GB), Harbor 0.27.0, forkd `7dc442f`. Ten Terminal-Bench 2.0 tasks: `regex-log`, `sparql-university`, `cancel-async-tasks`, `code-from-image`, `sqlite-db-truncate`, `schemelike-metacircular-eval`, `merge-diff-arc-agi-task`, `openssl-selfsigned-cert`, `llm-inference-batching-scheduler`, `raman-fitting` (`dna-insert` and `sqlite-with-gcov` from step 2 swapped out: their solutions `apt-get install` large packages, and the Ubuntu mirror's speed swings 3-10x). Each side builds or converts its images in a warm-up job first, not counted. Docker runs with `--force-build` (a cached compose build, as Harbor's Docker users do for arm64) and with the `init: true` override; Harbor's shipped Docker is shown for reference. Three repetitions per concurrency, order flipped each repetition; 10 trials per job at 1 concurrent, 30 (`-k 3`) at 4, 8 and 16. Memory is the peak `phys_footprint` of each side's VM processes during its jobs (`memsample.py`).
+
+   **Oracle agent** (runs the reference solution, so pass rate measures the environment):
+
+   | Concurrent | forkd trials/hour mean [range] | Docker `init: true` | forkd vs Docker | p50 trial forkd / Docker | start p50 | stop p50 | passed forkd / Docker | peak VM memory forkd / Docker |
+   |---|---|---|---|---|---|---|---|---|
+   | 1 | **262** [260-265] | 221 [211-231] | +19% | 9.5 / 12.1 s | 0.25 / 1.44 s | 0.03 / 0.96 s | 30/30 / 30/30 | 0.7 / 6.1 GB |
+   | 4 | **749** [742-758] | 623 [616-629] | +20% | 10.0 / 14.1 s | 0.30 / 1.78 s | 0.04 / 1.36 s | 90/90 / 90/90 | 2.1 / 6.1 GB |
+   | 8 | **1,056** [1,055-1,057] | 821 [813-831] | +29% | 12.0 / 20.6 s | 0.34 / 2.62 s | 0.06 / 2.91 s | 90/90 / 90/90 | 3.9 / 6.1 GB |
+   | 16 | **1,228** [1,218-1,247] | 972 [953-997] | +26% | 17.7 / 30.9 s | 0.62 / 4.78 s | 0.07 / 5.49 s | 90/90 / 90/90 | 6.5 / 6.2 GB |
+
+   Shipped Docker (no `init`): 139 trials/hour at 1 concurrent and 454 at 4 (one job each), so forkd is 1.9x and 1.6x faster than Harbor's Docker environment as it ships. Every forkd job beats every Docker job at the same concurrency (the ranges don't overlap). 300/300 forkd trials and 340/340 Docker trials passed.
+
+   What makes the difference: Docker's start + stop grows from ~2.4 s per trial at 1 concurrent to ~10 s at 16 (compose up/down through one shared VM); forkd's stays under 0.7 s. The verifier takes about the same time on both (5.1 / 5.0 s p50 at 1 concurrent). Memory: forkd uses memory per running VM, from 0.7 GB at 1 concurrent to 6.5 GB at 16; Docker Desktop's VM held ~6.1 GB throughout and doesn't give it back.
+
+   **A bug the first run found.** The first full run (`results/2026-12-04-compare-run1.txt`, build `be3588e`) had forkd fail 1/90 trials at 8 concurrent and 7/90 at 16, all with exit 255 "lost connection to guest". The daemon closed its `VZVirtioSocketConnection` right after passing the descriptor to the client, which could end the guest's side under load. `bench/harbor/stress_lifecycle.py` reproduces it without Harbor (23/672 commands failed before, 0/1,152 after); fixed in `7dc442f`, and run 2 above is on the fixed build.
+
+   **Terminus-2** (model-driven: `anthropic/claude-haiku-5-5`, `-n 4`, 3 repetitions, 30 trials per side, $7.78 in total):
+
+   | | trials/hour mean [range] | p50 trial | start p50 | stop p50 | passed |
+   |---|---|---|---|---|---|
+   | forkd | 23 [14-35] | 96 s | 0.26 s | 0.05 s | 25/30 |
+   | Docker `init: true` | 37 [14-53] | 101 s | 1.69 s | 1.05 s | 24/30 |
+
+   Trials/hour here measures the model, not the sandbox: each job's wall clock is set by its slowest trial, and 4 trials ran to the agent timeout (forkd: `llm-inference-batching-scheduler` 30 min, `schemelike-metacircular-eval` 40 min; Docker: `schemelike-metacircular-eval` 40 min, `raman-fitting` 15 min). In the forkd `llm-inference` trial the task was done after a few minutes and Haiku repeated "the terminal is idle, both plan files are written and validated" for ~800 steps; that one trial cost $6.25 of the $7.78. Per trial the sides are close (p50 96 vs 101 s; short tasks a little faster on forkd, e.g. `sqlite-db-truncate` agent time 26-33 s vs 40-43 s), and pass rates match (25 vs 24 of 30). A sandbox comparison with a model needs many more trials, or a step cap per trial, before trials/hour means anything.
+
+   **Differences seen but not fixed:** the guest has no hostname (`root@(none)` in Terminus's prompt; Docker sets one). Not a problem in these tasks.
 6. **Write up** in README Benchmarks and PERF.md, with what was measured, on what machine, which tasks were excluded and why. Add the new limits to LIMITS.md.
 
 ## forkd numbers to have in mind (PERF.md, README)
