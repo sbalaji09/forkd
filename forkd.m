@@ -1,3 +1,4 @@
+#include <netinet/tcp.h>
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 #include <arpa/inet.h>
@@ -1036,6 +1037,7 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
             continue;
         }
         int s = socket(r->ai_family, SOCK_STREAM, 0);
+        if (s >= 0 && getenv("FORKD_NODELAY")) setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
         if (s >= 0 && connect(s, r->ai_addr, r->ai_addrlen) == 0) {
             upstream = s;
         } else if (s >= 0) {
@@ -1147,6 +1149,18 @@ static VZSingleDirectoryShare *workspaceShare(NSString *workspace) {
     return [[VZSingleDirectoryShare alloc] initWithDirectory:[[VZSharedDirectory alloc] initWithURL:url readOnly:NO]];
 }
 
+static VZDiskImageSynchronizationMode experimentSync(void) {
+    const char *v = getenv("FORKD_DISK_SYNC");
+    return !v ? VZDiskImageSynchronizationModeFull : !strcmp(v, "fsync") ? VZDiskImageSynchronizationModeFsync
+         : !strcmp(v, "none") ? VZDiskImageSynchronizationModeNone : VZDiskImageSynchronizationModeFull;
+}
+
+static VZDiskImageCachingMode experimentCaching(void) {
+    const char *v = getenv("FORKD_DISK_CACHE");
+    return !v ? VZDiskImageCachingModeAutomatic : !strcmp(v, "cached") ? VZDiskImageCachingModeCached
+         : !strcmp(v, "uncached") ? VZDiskImageCachingModeUncached : VZDiskImageCachingModeAutomatic;
+}
+
 static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString *logPath) {
     NSString *guest = guestDir();
 
@@ -1157,7 +1171,7 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     // points at the initrd and without it, the kernel boots and panics because there is no first program to run
     loader.initialRamdiskURL = [NSURL fileURLWithPath:[guest stringByAppendingPathComponent:@"initrd"]];
     // text the kernel receives at startup which tells ito print its log
-    loader.commandLine = @"console=hvc0";
+    loader.commandLine = getenv("FORKD_CMDLINE") ? [@"console=hvc0 " stringByAppendingString:@(getenv("FORKD_CMDLINE"))] : @"console=hvc0";
 
     // makes an empty configuration and fills in all its fields with the variables from above
     VZVirtualMachineConfiguration *config = [[VZVirtualMachineConfiguration alloc] init];
@@ -1194,12 +1208,16 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     if ([NSFileManager.defaultManager fileExistsAtPath:rootURL.path]) {
         NSError *diskError = nil;
         VZDiskImageStorageDeviceAttachment *disk =
-            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:!ownRoot error:&diskError];
+            [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:rootURL readOnly:!ownRoot
+                                                          cachingMode:experimentCaching()
+                                                  synchronizationMode:experimentSync()
+                                                                error:&diskError];
         if (!disk) {
             fprintf(stderr, "forkd: %s: %s\n", rootURL.path.UTF8String, diskError.localizedDescription.UTF8String);
             return nil;
         }
-        config.storageDevices = @[ [[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk] ];
+        config.storageDevices = getenv("FORKD_DISK_NVME") ? @[ [[VZNVMExpressControllerDeviceConfiguration alloc] initWithAttachment:disk] ]
+                                                       : @[ [[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk] ];
     }
 
     VZVirtioFileSystemDeviceConfiguration *fs =

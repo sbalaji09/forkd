@@ -1,0 +1,28 @@
+20261204-0052-research-forkd-n1: 10 trials, 10 passed, 0 exceptions, wall 181.7 s, 198 trials/hour
+  environment_setup  p50   0.24 s  p95   0.40 s  (n=10)
+  agent_setup        p50   0.00 s  p95   0.00 s  (n=10)
+  agent_execution    p50   0.05 s  p95  29.50 s  (n=10)
+  verifier           p50   6.20 s  p95  54.09 s  (n=10)
+  stop               p50   0.03 s  p95   0.06 s  (n=10)
+  total              p50  12.07 s  p95  54.51 s  (n=10)
+20261204-0055-research-docker-init-n1: 10 trials, 10 passed, 0 exceptions, wall 274.0 s, 131 trials/hour
+  environment_setup  p50   1.67 s  p95   2.51 s  (n=10)
+  agent_setup        p50   0.00 s  p95   0.00 s  (n=10)
+  agent_execution    p50   0.33 s  p95  44.33 s  (n=10)
+  verifier           p50   8.92 s  p95  54.14 s  (n=10)
+  stop               p50   0.94 s  p95   2.64 s  (n=10)
+  total              p50  20.53 s  p95  61.99 s  (n=10)
+20261204-0059-research-forkd-n4: 10 trials, 10 passed, 0 exceptions, wall 76.7 s, 469 trials/hour
+  environment_setup  p50   0.32 s  p95   0.45 s  (n=10)
+  agent_setup        p50   0.00 s  p95   0.00 s  (n=10)
+  agent_execution    p50   0.06 s  p95  25.10 s  (n=10)
+  verifier           p50   7.03 s  p95  57.83 s  (n=10)
+  stop               p50   0.04 s  p95   0.13 s  (n=10)
+  total              p50  12.23 s  p95  58.25 s  (n=10)
+20261204-0101-research-docker-init-n4: 10 trials, 10 passed, 0 exceptions, wall 91.7 s, 392 trials/hour
+  environment_setup  p50   1.79 s  p95   2.02 s  (n=10)
+  agent_setup        p50   0.00 s  p95   0.00 s  (n=10)
+  agent_execution    p50   0.37 s  p95  36.11 s  (n=10)
+  verifier           p50   8.26 s  p95  55.90 s  (n=10)
+  stop               p50   1.17 s  p95   1.34 s  (n=10)
+  total              p50  18.21 s  p95  59.14 s  (n=10)

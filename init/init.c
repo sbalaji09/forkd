@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
@@ -31,6 +33,17 @@
 
 static char payload[MAX_PAYLOAD];
 static int root_writable;
+static int no_command_sync;
+
+static int cmdline_has(const char *flag) {
+    char buf[1024] = "";
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (f) {
+        if (!fgets(buf, sizeof buf, f)) buf[0] = 0;
+        fclose(f);
+    }
+    return strstr(buf, flag) != NULL;
+}
 static char workdir[PATH_MAX];
 
 enum { G_MOUNTED, G_MOUNT_LOGGED, G_EXEC_LOGGED, G_FORKED, G_DRAINED, G_REAPED, G_STEPS };
@@ -79,7 +92,7 @@ static int switch_to_disk_root(void) {
     mkdir("/mnt/lower", 0755);
     mkdir("/mnt/rw", 0755);
     mkdir("/mnt/root", 0755);
-    if (mount("/dev/vda", "/mnt/root", "ext4", 0, NULL) == 0) {
+    if (mount("/dev/vda", "/mnt/root", "ext4", 0, cmdline_has("forkd.nobarrier") ? "nobarrier" : NULL) == 0) {
         root_writable = 1;
     } else {
         if (mount("/dev/vda", "/mnt/lower", "ext4", MS_RDONLY, NULL) != 0) return -1;
@@ -177,6 +190,7 @@ static void start_proxy_relay(void) {
     for (;;) {
         int client = accept(server, NULL, NULL);
         if (client < 0) continue;
+        if (cmdline_has("forkd.nodelay")) setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
         if (fork() == 0) {
             close(server);
             int host = socket(AF_VSOCK, SOCK_STREAM, 0);
@@ -358,7 +372,7 @@ static void run_command(int conn, char *args, uint32_t length) {
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     mark(G_REAPED);
     // the daemon stops idle VMs hard, which would drop unflushed writes to a read-write root
-    if (root_writable) sync();
+    if (root_writable && !no_command_sync) sync();
     if (!host_gone) send_exit(conn, exit_code(status));
 }
 
@@ -434,7 +448,7 @@ static void run_pty(int conn, char *args, uint32_t length) {
 
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (root_writable) sync();
+    if (root_writable && !no_command_sync) sync();
     send_exit(conn, exit_code(status));
 }
 
@@ -455,6 +469,7 @@ int main(void) {
 
     // loads the drivers listed in /modules/order (vsock, virtiofs, the root disk and its filesystems)
     load_modules();
+    no_command_sync = cmdline_has("forkd.nosync");
 
     if (switch_to_disk_root() == 0) {
         printf("init: switched to root disk\n");
