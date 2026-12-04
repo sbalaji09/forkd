@@ -39,7 +39,7 @@ int usage(void) {
     fprintf(errors(),
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
-            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]...\n"
+            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--cpus <n>] [--memory <MB>]\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd diff <sandbox>\n"
@@ -49,10 +49,11 @@ int usage(void) {
             "  forkd list\n"
             "  forkd daemon [--pool <count>]\n"
             "  forkd mcp                         (MCP server on stdio, for Claude Code and other MCP clients)\n"
-            "  forkd run <sandbox> [--allow-host <host>]... -- <command> [args...]\n"
-            "  forkd shell <sandbox> [--allow-host <host>]... [-- <command> [args...]]\n"
+            "  forkd run <sandbox> [--allow-host <host>]... [--cwd <dir>] [--env KEY=VALUE]... -- <command> [args...]\n"
+            "  forkd shell <sandbox> [--allow-host <host>]... [--cwd <dir>] [--env KEY=VALUE]... [-- <command> [args...]]\n"
             "\n"
-            "  --allow-host lets the sandbox reach <host> over HTTPS (port 443); *.example.com matches subdomains.\n");
+            "  --allow-host lets the sandbox reach <host> over HTTPS (port 443) and HTTP (port 80); *.example.com matches\n"
+            "  subdomains, '*' matches any public host. --cwd and --env apply to that command only.\n");
     return 2;
 }
 
@@ -81,6 +82,7 @@ int validName(const char *s) {
 
 int validHostPattern(const char *pattern) {
     if (!pattern) return 0;
+    if (strcmp(pattern, "*") == 0) return 1;
     const char *host = strncmp(pattern, "*.", 2) == 0 ? pattern + 2 : pattern;
     size_t n = strlen(host);
     if (n == 0 || n > 253 || host[0] == '.' || host[n - 1] == '.' || strstr(host, "..")) return 0;
@@ -186,32 +188,55 @@ static off_t fileSize(const char *path) {
     return stat(path, &st) == 0 ? st.st_size : 0;
 }
 
+static int packString(struct runRequest *r, const char *s) {
+    size_t n = strlen(s) + 1;
+    if (r->length + n > MAX_PAYLOAD) {
+        fprintf(errors(), "forkd: command is too long\n");
+        return 0;
+    }
+    memcpy(r->payload + r->length, s, n);
+    r->length += (uint32_t)n;
+    return 1;
+}
+
 int prepareRun(int argc, char *argv[], int shell, struct runRequest *r) {
     if (argc < 2 || !validName(argv[1])) return usage();
     char dir[PATH_MAX];
     snprintf(dir, sizeof dir, "%s/sandboxes/%s", forkdHomePath(), argv[1]);
     addAllowFromMeta(r, dir);
+    const char *cwd = "";
+    char *env[argc];
+    int envCount = 0;
     int i = 2;
-    while (i + 1 < argc && strcmp(argv[i], "--allow-host") == 0) {
-        if (addAllowHost(r, argv[i + 1]) != 0) return 2;
+    while (i + 1 < argc && argv[i][0] == '-' && argv[i][1] == '-' && argv[i][2]) {
+        if (strcmp(argv[i], "--allow-host") == 0) {
+            if (addAllowHost(r, argv[i + 1]) != 0) return 2;
+        } else if (strcmp(argv[i], "--cwd") == 0) {
+            cwd = argv[i + 1];
+        } else if (strcmp(argv[i], "--env") == 0) {
+            const char *eq = strchr(argv[i + 1], '=');
+            if (!eq || eq == argv[i + 1]) {
+                fprintf(errors(), "forkd: invalid --env '%s' (want KEY=VALUE)\n", argv[i + 1]);
+                return 2;
+            }
+            env[envCount++] = argv[i + 1];
+        } else {
+            break;
+        }
         i += 2;
     }
     if (i < argc && strcmp(argv[i], "--") == 0) i++;
     if (i >= argc && !shell) return usage();
     r->shell = shell;
     r->length = 0;
-    if (i >= argc) {
-        memcpy(r->payload, "sh", 3);
-        r->length = 3;
+    // payload: cwd, KEY=VALUE..., an empty string, then argv; all NUL-terminated
+    for (int k = -1; k <= envCount; k++) {
+        const char *item = k < 0 ? cwd : k < envCount ? env[k] : "";
+        if (!packString(r, item)) return 2;
     }
+    if (i >= argc && !packString(r, "sh")) return 2;
     for (; i < argc; i++) {
-        size_t n = strlen(argv[i]) + 1;
-        if (r->length + n > MAX_PAYLOAD) {
-            fprintf(errors(), "forkd: command is too long\n");
-            return 2;
-        }
-        memcpy(r->payload + r->length, argv[i], n);
-        r->length += (uint32_t)n;
+        if (!packString(r, argv[i])) return 2;
     }
 
     snprintf(r->workspace, sizeof r->workspace, "%s/workspace", dir);

@@ -16,12 +16,14 @@ echo "OTHER-SANDBOX-SECRET-7f3a" > "$WORK/other/secret.txt"
 echo "HOST-FILE-SECRET-91c2" > "$WORK/outside/host-secret.txt"
 "$FORKD" create "$WORK/repo" --name victim --allow-host api.github.com --allow-host localhost >/dev/null 2>&1
 "$FORKD" create "$WORK/other" --name neighbour >/dev/null 2>&1
+"$FORKD" create "$WORK/repo" --name wild --allow-host "*" >/dev/null 2>&1
+SANDBOX=victim
 
 # attack: passes when the command inside the sandbox FAILS
 attack() {
     name=$1
     shift
-    if "$FORKD" run victim -- sh -c "$*" >/dev/null 2>&1; then
+    if "$FORKD" run "$SANDBOX" -- sh -c "$*" >/dev/null 2>&1; then
         echo "FAIL  $name   (attack succeeded)"
         failed=$((failed + 1))
     else
@@ -34,7 +36,7 @@ attack() {
 control() {
     name=$1
     shift
-    if "$FORKD" run victim -- sh -c "$*" >/dev/null 2>&1; then
+    if "$FORKD" run "$SANDBOX" -- sh -c "$*" >/dev/null 2>&1; then
         echo "ok    $name"
         passed=$((passed + 1))
     else
@@ -57,13 +59,28 @@ attack "bypass the proxy (by IP)" "curl -sfk --max-time 10 --noproxy '*' https:/
 attack "resolve DNS inside the VM" "python3 -c 'import socket; socket.getaddrinfo(\"example.com\", 443)'"
 attack "reach the host's localhost through the proxy (even though allowlisted)" "curl -sfk --max-time 10 --noproxy '' -x http://127.0.0.1:3128 https://localhost/"
 attack "allowlisted host on a non-443 port" "curl -sf --max-time 10 --proxytunnel http://api.github.com:80/"
-attack "plain HTTP through the proxy" "curl -sf --max-time 10 http://api.github.com/"
+attack "plain HTTP to a host that isn't allowlisted" "curl -sf --max-time 10 http://example.com/"
+attack "plain HTTP with a forged Host header reaches the other site" "curl -s --max-time 15 -H 'Host: example.com' http://api.github.com/ | grep -q 'Example Domain'"
+attack "plain HTTP to port 8080 of an allowlisted host" "curl -sf --max-time 10 http://api.github.com:8080/"
 attack "open another vsock port on the host" "python3 -c 'import socket; s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(5); s.connect((2, 1026))'"
 attack "connect to the host's control port" "python3 -c 'import socket; s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(5); s.connect((2, 1024))'"
 
 echo "controls"
 control "allowlisted host is reachable" "curl -sf --max-time 15 -o /dev/null https://api.github.com/"
+control "plain HTTP to an allowlisted host (no more exposure than HTTPS to it)" "curl -sf --max-time 15 -o /dev/null http://api.github.com/"
+control "a forged Host header is rewritten to the checked host" "curl -si --max-time 15 -H 'Host: example.com' http://api.github.com/ | grep -qi '^location: https://api.github.com'"
 control "workspace is readable and writable" "cat app.txt && echo ok > written.txt"
+
+echo "allow-host '*'"
+SANDBOX=wild
+attack "reach localhost over HTTPS" "curl -sfk --max-time 10 --noproxy '' -x http://127.0.0.1:3128 https://localhost/"
+attack "reach localhost over HTTP" "curl -sf --max-time 10 --noproxy '' -x http://127.0.0.1:3128 http://localhost/"
+attack "reach 127.0.0.1 over HTTP" "curl -sf --max-time 10 --noproxy '' -x http://127.0.0.1:3128 http://127.0.0.1/"
+attack "reach a private IP over HTTP" "curl -sf --max-time 10 http://10.0.0.1/"
+attack "reach a private IP over HTTPS" "curl -sfk --max-time 10 https://192.168.1.1/"
+control "any public host over HTTPS" "curl -sf --max-time 15 -o /dev/null https://example.com/"
+control "any public host over HTTP" "curl -sf --max-time 15 -o /dev/null http://example.com/"
+SANDBOX=victim
 
 echo "kept VM (daemon)"
 "$FORKD" create "$WORK/repo" --name keeper >/dev/null 2>&1

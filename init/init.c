@@ -229,23 +229,54 @@ static int32_t exit_code(int status) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-static int parse_argv(char *args, uint32_t length, char *argv[MAX_ARGS + 1]) {
+struct request {
+    char *cwd;
+    char *env[MAX_ARGS + 1];
+    char *argv[MAX_ARGS + 1];
+};
+
+static int parse_request(char *args, uint32_t length, struct request *q) {
     if (length == 0 || args[length - 1] != '\0') return -1;
-    int argc = 0;
-    for (char *p = args; p < args + length && argc < MAX_ARGS; p += strlen(p) + 1) {
-        argv[argc++] = p;
+    char *end = args + length;
+    char *p = args;
+    q->cwd = p;
+    p += strlen(p) + 1;
+    int envc = 0;
+    while (p < end && *p) {
+        if (envc == MAX_ARGS || !strchr(p, '=')) return -1;
+        q->env[envc++] = p;
+        p += strlen(p) + 1;
     }
-    argv[argc] = NULL;
-    return 0;
+    q->env[envc] = NULL;
+    if (p >= end) return -1;
+    p++;
+    int argc = 0;
+    for (; p < end && argc < MAX_ARGS; p += strlen(p) + 1) q->argv[argc++] = p;
+    q->argv[argc] = NULL;
+    return argc > 0 ? 0 : -1;
+}
+
+// per-command values go in after init's own env so they win
+static void apply_request(const struct request *q) {
+    if (q->cwd[0] && chdir(q->cwd) != 0) {
+        dprintf(2, "forkd: cannot chdir to %s: %s\n", q->cwd, strerror(errno));
+        _exit(127);
+    }
+    if (!q->cwd[0] && workdir[0]) chdir(workdir);
+    for (char **e = q->env; *e; e++) {
+        char *eq = strchr(*e, '=');
+        *eq = '\0';
+        setenv(*e, eq + 1, 1);
+    }
 }
 
 static void run_command(int conn, char *args, uint32_t length) {
-    char *argv[MAX_ARGS + 1];
-    if (parse_argv(args, length, argv) != 0) {
+    struct request q;
+    if (parse_request(args, length, &q) != 0) {
         send_exit(conn, 127);
         return;
     }
-    printf("init: exec %s\n", argv[0]);
+    printf("init: exec %s\n", q.argv[0]);
     mark(G_EXEC_LOGGED);
 
     int out[2], err[2];
@@ -268,9 +299,9 @@ static void run_command(int conn, char *args, uint32_t length) {
         dup2(out[1], 1);
         dup2(err[1], 2);
         if (devnull > 2) close(devnull);
-        if (workdir[0]) chdir(workdir);
-        execvp(argv[0], argv);
-        dprintf(2, "%s: %s\n", argv[0], strerror(errno));
+        apply_request(&q);
+        execvp(q.argv[0], q.argv);
+        dprintf(2, "%s: %s\n", q.argv[0], strerror(errno));
         _exit(127);
     }
     mark(G_FORKED);
@@ -332,12 +363,12 @@ static void run_command(int conn, char *args, uint32_t length) {
 }
 
 static void run_pty(int conn, char *args, uint32_t length) {
-    char *argv[MAX_ARGS + 1];
-    if (parse_argv(args, length, argv) != 0) {
+    struct request q;
+    if (parse_request(args, length, &q) != 0) {
         send_exit(conn, 127);
         return;
     }
-    printf("init: exec %s (pty)\n", argv[0]);
+    printf("init: exec %s (pty)\n", q.argv[0]);
 
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
@@ -356,11 +387,11 @@ static void run_pty(int conn, char *args, uint32_t length) {
         dup2(slave, 1);
         dup2(slave, 2);
         if (slave > 2) close(slave);
-        if (workdir[0]) chdir(workdir);
         setenv("TERM", "xterm-256color", 1);
         setenv("PS1", "[forkd] \\w # ", 1);
-        execvp(argv[0], argv);
-        dprintf(2, "%s: %s\n", argv[0], strerror(errno));
+        apply_request(&q);
+        execvp(q.argv[0], q.argv);
+        dprintf(2, "%s: %s\n", q.argv[0], strerror(errno));
         _exit(127);
     }
     if (pid < 0) {

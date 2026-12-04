@@ -111,7 +111,7 @@ static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
 }
 
 static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name,
-                              NSMutableArray<NSString *> *allow, const char **image) {
+                              NSMutableArray<NSString *> *allow, const char **image, const char **cpus, const char **memory) {
     *target = NULL;
     *name = NULL;
     for (int i = 1; i < argc; i++) {
@@ -119,6 +119,10 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
             *name = argv[++i];
         } else if (image && strcmp(argv[i], "--image") == 0 && i + 1 < argc) {
             *image = argv[++i];
+        } else if (cpus && strcmp(argv[i], "--cpus") == 0 && i + 1 < argc) {
+            *cpus = argv[++i];
+        } else if (memory && strcmp(argv[i], "--memory") == 0 && i + 1 < argc) {
+            *memory = argv[++i];
         } else if (strcmp(argv[i], "--allow-host") == 0 && i + 1 < argc) {
             if (addAllowHost(allow, argv[++i]) != 0) return -1;
         } else if (!*target && argv[i][0] != '-') {
@@ -132,7 +136,7 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
 
 static int cmdInit(int argc, char *argv[]) {
     const char *repo, *name;
-    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil) != 0) return usage();
     char real[PATH_MAX];
     if (!realpath(repo, real) || !isDirectory(real)) {
         fprintf(stderr, "forkd: %s is not a directory\n", repo);
@@ -157,9 +161,17 @@ static int cmdInit(int argc, char *argv[]) {
 static int removeTree(NSString *path);
 
 static int cmdCreate(int argc, char *argv[]) {
-    const char *source, *name, *image = NULL;
+    const char *source, *name, *image = NULL, *cpusArg = NULL, *memoryArg = NULL;
     NSMutableArray<NSString *> *allow = [NSMutableArray array];
-    if (parseTargetAndName(argc, argv, &source, &name, allow, &image) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg) != 0) return usage();
+    long cpus = cpusArg ? strtol(cpusArg, NULL, 10) : 0, memory = memoryArg ? strtol(memoryArg, NULL, 10) : 0;
+    if ((cpusArg && (cpus < (long)VZVirtualMachineConfiguration.minimumAllowedCPUCount || cpus > (long)VZVirtualMachineConfiguration.maximumAllowedCPUCount)) ||
+        (memoryArg && (memory < (long)(VZVirtualMachineConfiguration.minimumAllowedMemorySize >> 20) || memory > (long)(VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20)))) {
+        fprintf(stderr, "forkd: --cpus must be %lu to %lu and --memory %llu to %llu (MB) on this Mac\n",
+                (unsigned long)VZVirtualMachineConfiguration.minimumAllowedCPUCount, (unsigned long)VZVirtualMachineConfiguration.maximumAllowedCPUCount,
+                VZVirtualMachineConfiguration.minimumAllowedMemorySize >> 20, VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20);
+        return 2;
+    }
 
     NSString *basePath = [[forkdHome() stringByAppendingPathComponent:@"bases"] stringByAppendingPathComponent:@(source)];
     const char *lookup = validName(source) && isDirectory(basePath.UTF8String) ? basePath.UTF8String : source;
@@ -202,9 +214,11 @@ static int cmdCreate(int argc, char *argv[]) {
         removeTree(dir);
         return 1;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@", real, snapshot,
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@", real, snapshot,
                     allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
-                    image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @""]);
+                    image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @"",
+                    cpusArg ? [NSString stringWithFormat:@"cpus=%ld\n", cpus] : @"",
+                    memoryArg ? [NSString stringWithFormat:@"memory=%ld\n", memory] : @""]);
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -281,12 +295,21 @@ static int lockAndPause(const char *sandbox, const char *command) {
     return fd;
 }
 
-static BOOL hasRootImage(NSString *sandbox) {
-    return access([sandboxDir(sandbox) stringByAppendingPathComponent:@"root.img"].UTF8String, F_OK) == 0;
+static const int defaultCPUs = 1, defaultMemoryMB = 512;
+
+static int metaInt(NSString *dir, NSString *key, int fallback) {
+    NSString *value = readMeta(dir, key);
+    return value ? value.intValue : fallback;
 }
 
-static int refuseRootImage(const char *verb) {
-    fprintf(stderr, "forkd: can't %s a sandbox created with --image; snapshots don't carry its root disk yet\n", verb);
+// pool VMs are 1 CPU / 512 MB with the Alpine disk, so anything else needs a VM of its own
+static BOOL hasOwnVM(NSString *dir) {
+    return access([dir stringByAppendingPathComponent:@"root.img"].UTF8String, F_OK) == 0 ||
+           metaInt(dir, @"cpus", defaultCPUs) != defaultCPUs || metaInt(dir, @"memory", defaultMemoryMB) != defaultMemoryMB;
+}
+
+static int refuseOwnVM(const char *verb) {
+    fprintf(stderr, "forkd: can't %s a sandbox created with --image, --cpus or --memory; snapshots don't carry its disk or size yet\n", verb);
     return 1;
 }
 
@@ -311,7 +334,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
 
 static int cmdCheckpoint(int argc, char *argv[]) {
     const char *sandbox, *name;
-    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil) != 0 || !validName(sandbox)) return usage();
+    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
     if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
         return 2;
@@ -324,7 +347,7 @@ static int cmdCheckpoint(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' is already a sandbox name; pick another checkpoint name\n", name);
         return 1;
     }
-    if (hasRootImage(@(sandbox))) return refuseRootImage("checkpoint");
+    if (hasOwnVM(sandboxDir(@(sandbox)))) return refuseOwnVM("checkpoint");
     if (lockAndPause(sandbox, "checkpoint") < 0) return 1;
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
@@ -359,7 +382,7 @@ static int cmdFork(int argc, char *argv[]) {
 
     NSString *snapshot;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
-        if (hasRootImage(@(source))) return refuseRootImage("fork");
+        if (hasOwnVM(sandboxDir(@(source)))) return refuseOwnVM("fork");
         if (lockAndPause(source, "fork") < 0) return 1;
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
@@ -733,7 +756,9 @@ static void appendNetworkLog(NSString *logPath, NSString *line) {
 
 static BOOL hostAllowed(NSString *host, NSArray<NSString *> *allow) {
     for (NSString *pattern in allow) {
-        if ([pattern hasPrefix:@"*."]) {
+        if ([pattern isEqualToString:@"*"]) {
+            return YES;
+        } else if ([pattern hasPrefix:@"*."]) {
             NSString *suffix = [pattern substringFromIndex:1];
             if ([host hasSuffix:suffix] && host.length > suffix.length) return YES;
         } else if ([host isEqualToString:pattern]) {
@@ -802,9 +827,52 @@ static void setProxyAllow(ProxyListener *proxy, NSArray<NSString *> *allow) {
             if (hostAllowed(tunnel[0], allow)) continue;
             shutdown([tunnel[1] intValue], SHUT_RDWR);
             shutdown([tunnel[2] intValue], SHUT_RDWR);
-            appendNetworkLog(proxy.logPath, [NSString stringWithFormat:@"closed %@:443 (no longer in allowlist)", tunnel[0]]);
+            appendNetworkLog(proxy.logPath, [NSString stringWithFormat:@"closed %@:%@ (no longer in allowlist)", tunnel[0], tunnel[3]]);
         }
     }
+}
+
+#define HTTP_HEAD_MAX 65536
+
+// Turns "METHOD http://host[:port]/path HTTP/1.x" plus its headers into origin-form for the upstream. Host is
+// rewritten to the checked host so a forged Host header can't pick a different site on the same address.
+static BOOL parsePlainHTTP(char *request, char *end, char *host, size_t hostCap, unsigned *port, char *out, size_t cap, size_t *outLength) {
+    char method[16], url[8192], minor[2];
+    if (sscanf(request, "%15[A-Z] %8191s HTTP/1.%1[01]", method, url, minor) != 3 || strncasecmp(url, "http://", 7) != 0) return NO;
+    char *authority = url + 7;
+    size_t authorityLength = strcspn(authority, "/?");
+    char *rest = authority + authorityLength;
+    if (authorityLength == 0 || authorityLength >= 300 || memchr(authority, '@', authorityLength)) return NO;
+    char hostPort[300];
+    memcpy(hostPort, authority, authorityLength);
+    hostPort[authorityLength] = '\0';
+    char *colon = strchr(hostPort, ':');
+    *port = 80;
+    if (colon) {
+        *colon = '\0';
+        char *tail;
+        long value = strtol(colon + 1, &tail, 10);
+        if (colon[1] == '\0' || *tail || value < 1 || value > 65535) return NO;
+        *port = (unsigned)value;
+    }
+    if (strlen(hostPort) >= hostCap) return NO;
+    strcpy(host, hostPort);
+
+    int n = snprintf(out, cap, "%s %s%s HTTP/1.%s\r\n", method, rest[0] == '/' ? "" : "/", rest, minor);
+    char *line = strstr(request, "\r\n") + 2;
+    while (n > 0 && (size_t)n < cap && line < end + 2) {
+        char *eol = strstr(line, "\r\n");
+        if (*line == ' ' || *line == '\t') return NO;
+        if (strncasecmp(line, "host:", 5) != 0 && strncasecmp(line, "connection:", 11) != 0 &&
+            strncasecmp(line, "proxy-connection:", 17) != 0 && strncasecmp(line, "proxy-authorization:", 20) != 0) {
+            n += snprintf(out + n, cap - n, "%.*s\r\n", (int)(eol - line), line);
+        }
+        line = eol + 2;
+    }
+    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "Host: %s\r\nConnection: close\r\n\r\n", host);
+    if (n <= 0 || (size_t)n >= cap) return NO;
+    *outLength = (size_t)n;
+    return YES;
 }
 
 static void proxyConnection(int fd, ProxyListener *proxy) {
@@ -813,7 +881,7 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     @synchronized (proxy) {
         allow = proxy.allow;
     }
-    char request[4096];
+    char request[HTTP_HEAD_MAX];
     size_t length = 0;
     char *end = NULL;
     while (!end && length < sizeof request - 1) {
@@ -824,21 +892,31 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         end = strstr(request, "\r\n\r\n");
     }
     char host[256];
+    char rewritten[HTTP_HEAD_MAX + 512];
+    size_t rewrittenLength = 0;
     unsigned port = 0;
-    if (!end || sscanf(request, "CONNECT %255[^: \r\n]:%u HTTP/1.", host, &port) != 2) {
-        char *lineEnd = strpbrk(request, "\r\n");
-        if (lineEnd) *lineEnd = '\0';
-        refuse(fd, logPath, @(request).length ? @(request) : @"(empty)", @"only HTTPS via CONNECT is supported", "405 Method Not Allowed");
+    BOOL plainHTTP = NO;
+    if (!end) {
+        refuse(fd, logPath, @"(request)", @"malformed or oversized request", "400 Bad Request");
         return;
+    }
+    if (sscanf(request, "CONNECT %255[^: \r\n]:%u HTTP/1.", host, &port) != 2) {
+        if (!parsePlainHTTP(request, end, host, sizeof host, &port, rewritten, sizeof rewritten, &rewrittenLength)) {
+            char *lineEnd = strpbrk(request, "\r\n");
+            if (lineEnd) *lineEnd = '\0';
+            refuse(fd, logPath, @(request).length ? @(request) : @"(empty)", @"only CONNECT and absolute-form http:// requests are supported", "405 Method Not Allowed");
+            return;
+        }
+        plainHTTP = YES;
     }
     NSString *name = @(host).lowercaseString;
     NSString *target = [NSString stringWithFormat:@"%@:%u", name, port];
-    if (!validHostPattern(name.UTF8String)) {
+    if (!validHostPattern(name.UTF8String) || [name isEqualToString:@"*"]) {
         refuse(fd, logPath, target, @"malformed host", "400 Bad Request");
         return;
     }
-    if (port != 443) {
-        refuse(fd, logPath, target, @"only port 443 is allowed", "403 Forbidden");
+    if (port != (plainHTTP ? 80 : 443)) {
+        refuse(fd, logPath, target, plainHTTP ? @"only port 80 is allowed for HTTP" : @"only port 443 is allowed", "403 Forbidden");
         return;
     }
     if (!hostAllowed(name, allow)) {
@@ -848,7 +926,7 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
 
     struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
     struct addrinfo *results = NULL;
-    if (getaddrinfo(host, "443", &hints, &results) != 0) {
+    if (getaddrinfo(host, plainHTTP ? "80" : "443", &hints, &results) != 0) {
         refuse(fd, logPath, target, @"name did not resolve", "502 Bad Gateway");
         return;
     }
@@ -872,7 +950,7 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
                sawPrivate ? "403 Forbidden" : "502 Bad Gateway");
         return;
     }
-    NSArray *tunnel = @[ name, @(fd), @(upstream) ];
+    NSArray *tunnel = @[ name, @(fd), @(upstream), @(port) ];
     BOOL stillAllowed;
     @synchronized (proxy) {
         stillAllowed = hostAllowed(name, proxy.allow);
@@ -884,8 +962,12 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         return;
     }
     appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@", target]);
-    const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
-    write_all(fd, ok, strlen(ok));
+    if (plainHTTP) {
+        write_all(upstream, rewritten, rewrittenLength);
+    } else {
+        const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
+        write_all(fd, ok, strlen(ok));
+    }
     char *extra = end + 4;
     if (extra < request + length) write_all(upstream, extra, (size_t)(request + length - extra));
     relayBytes(fd, upstream);
@@ -982,8 +1064,9 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     // makes an empty configuration and fills in all its fields with the variables from above
     VZVirtualMachineConfiguration *config = [[VZVirtualMachineConfiguration alloc] init];
     config.bootLoader = loader; // previous loader
-    config.CPUCount = 1; // VM gets one virtual CPU core
-    config.memorySize = 512ull * 1024 * 1024; // how much memory = 1024 x 1024 x 1024
+    NSString *sandboxPath = workspace.stringByDeletingLastPathComponent;
+    config.CPUCount = sandboxPath ? metaInt(sandboxPath, @"cpus", defaultCPUs) : defaultCPUs;
+    config.memorySize = (sandboxPath ? metaInt(sandboxPath, @"memory", defaultMemoryMB) : defaultMemoryMB) * 1024ull * 1024;
 
     int logFd = open(logPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (logFd < 0) {
@@ -1222,7 +1305,6 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
 static void connectWithRetry(VZVirtualMachine *vm, int attemptsLeft,
                              void (^done)(VZVirtioSocketConnection *connection, NSError *error));
 
-// pool VMs carry the Alpine disk, so a sandbox with its own root.img boots its own VM
 static void bootSandboxVM(int client, NSString *workspace, NSArray<NSString *> *allow, NSString *trace) {
     NSMutableArray<NSArray *> *queued = bootingSandboxes[workspace];
     if (queued) {
@@ -1283,7 +1365,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
     uint64_t shared = handover;
     if (w) {
         setProxyAllow(w.proxy, allow);
-    } else if (access([workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"root.img"].UTF8String, F_OK) == 0) {
+    } else if (hasOwnVM(workspace.stringByDeletingLastPathComponent)) {
         bootSandboxVM(client, workspace, allow, trace);
         return;
     } else {
