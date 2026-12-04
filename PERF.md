@@ -242,6 +242,18 @@ Where a repeat call goes (`--mcp --trace`, separate 200-call runs, so totals dif
 
 **Why idle misses 1 ms:** every hop gets slower together, from the MCP server's JSON parsing to the guest's exec: four processes (MCP server, daemon, the VM's vCPU thread, the guest command) each wake on an idle core. No single step is worth more than a quarter of it.
 
+### Terminal-Bench trials (done 2026-12-04)
+
+Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
+
+| Cause | Measured | Fix | After |
+|---|---|---|---|
+| Plain-HTTP proxy opened a new upstream connection per request | `apt-get update` 12.4 s vs Docker 2.9 s | keep the upstream connection while requests stay on one host (`ebf207a`) | 3.3 s |
+| Root disk in `full` sync mode: every guest flush a full flush to the SSD (~8 ms) | 200 synced 4 KB writes 1,614 ms vs Docker 78 ms; apt unpack 3.5× slower | `fsync` mode (`be3588e`) | 48 ms; unpack equal |
+| Nagle on the guest relay socket stalled TLS handshakes | +85–100 ms per new HTTPS connection | `TCP_NODELAY` (`be3588e`) | equal to Docker |
+
+Tried and no measurable effect: disk caching modes, `nobarrier`, sync mode `none` beyond `fsync`, `TCP_NODELAY` on the host side. A daemon bug found at 16 concurrent (closing a handed-over guest connection cut short commands' replies) was fixed in `7dc442f`. Result: 19–29% more trials per hour than Docker with `init: true` at 1–16 concurrent (README Benchmarks).
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.

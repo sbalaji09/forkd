@@ -252,7 +252,24 @@ Containers are much lighter per agent than VMs: each forkd agent runs its own Li
 | Run a command over `forkd mcp` (held connection) | 274 µs p50 busy, 3.1 ms after 0.3 s idle |
 | Full fork into 4 (512 MB VMs) | *target: a few seconds (not built yet)* |
 | gym `reset()` | *target: ~10 ms (not built yet)* |
-| Rollouts/hour vs. Docker environments | *to be measured* |
+| Trials/hour vs. Docker, Terminal-Bench through Harbor | 19–29% more than Docker with `init: true`, 1.6–1.9× Docker as shipped (below) |
+
+### Terminal-Bench through Harbor
+
+Measured 2026-12-04 on the same M4 MacBook Pro (32 GB), Docker Desktop 28.0.4 (VM: 10 CPUs, 8 GB), Harbor 0.27.0. forkd runs as a Harbor environment (`bench/harbor/forkd_env.py`): each trial boots the task's own root filesystem, converted from its Dockerfile once and cloned per trial. Ten Terminal-Bench 2.0 tasks that build on arm64, oracle agent (runs the reference solution, so the pass rate checks the environment rather than a model), three repetitions per row with the order flipped each time. Docker gets `init: true`, which removes the 10 s per trial its shipped setup spends stopping containers.
+
+| Concurrent trials | forkd trials/hour | Docker (`init: true`) | Docker as shipped | forkd start + stop | Docker start + stop | Passed |
+|---|---|---|---|---|---|---|
+| 1 | **262** | 221 | 139 | 0.28 s | 2.4 s | all |
+| 4 | **749** | 623 | 454 | 0.34 s | 3.1 s | all |
+| 8 | **1,056** | 821 | — | 0.40 s | 5.5 s | all |
+| 16 | **1,228** | 972 | — | 0.69 s | 10.3 s | all |
+
+- **The gain is the sandbox's own overhead.** The tasks' work takes the same time in both; Docker's compose start and stop grow with concurrency, forkd's stay under a second.
+- **Memory follows load on forkd** (0.7 GB at 1 concurrent, 6.5 GB at 16); Docker Desktop's VM holds ~6 GB regardless.
+- **Two forkd defaults had to change first:** the root disk's sync mode (each guest flush was a full flush to the SSD) and Nagle on the guest's proxy socket (~90 ms per new HTTPS connection). Before those, forkd was slower than Docker on the same run.
+- **With a model driving** (Terminus-2, Claude Haiku 5.5, 30 trials each) the two are close per trial (p50 96 s vs 101 s, 25 vs 24 passed), and trials/hour is set by the few trials where the model loops until its timeout, so it says more about the model than the sandbox.
+- 86 of the 89 tasks build natively for arm64; the other 3 don't build on any architecture any more. Excluded from the ten: tasks whose solutions download large packages from the Ubuntu mirror, whose speed varies 3–10× from run to run. Details, raw numbers and scripts: [HARBOR.md](HARBOR.md), `bench/harbor/`.
 
 Reproduce with `make bench` (sets up the repo with `npm install` in Docker on first run, then writes `bench/results/<date>.json`). `make bench-memory` measures kept-sandbox memory; its pressure step asks for a sudo password.
 
