@@ -2,7 +2,7 @@
 
 Goal: run a public agent benchmark with forkd as the sandbox and show, on the same Mac, that it finishes more trials per hour than the harness's default Docker environment, with the same pass rate.
 
-Status: steps 1–4 done (2026-12-03). Read against Harbor 0.27.0 (commit `b394b04`, 2026-12-02) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). The oracle passes the 10-task subset on forkd, but trials are slower than on Docker because forkd's proxy opens a new upstream connection for every plain-HTTP request (see step 4). Fix that before step 5.
+Status: steps 1–4 done (2026-12-03). Read against Harbor 0.27.0 (commit `b394b04`, 2026-12-02) and Terminal-Bench 2.0 at the commit Harbor's registry pins (`laude-institute/terminal-bench-2@69671fb`, 89 tasks). The oracle passes the 10-task subset on forkd. Plain-HTTP connection reuse is fixed (p50 trial now 17.3 s against Docker's 17.5 s); disk flushes on forkd's root disk are still ~9 ms each, against ~0.35 ms in Docker (see step 4).
 
 ## Why Terminal-Bench through Harbor
 
@@ -138,6 +138,17 @@ Each step ends in something checkable. Revise this file if a step's result chang
    | forkd, `-n 4` | 213 | 35.7 s | 0.33 s | 14.4 s | 0.04 s |
 
    forkd's fixed cost per trial is ~0.3 s against Docker's ~2.5 s, as hoped, but the verifier is about twice as slow, which outweighs it. Measured cause: plain-HTTP `apt`. The verifier's steps timed one by one in the same `regex-log` image (1 CPU, 2 GB), forkd vs Docker: `apt-get update` 13.8 vs 6.2 s, `apt-get install curl` 14.7 vs 3.5 s, installing `uv` 1.4 vs 1.3 s, `uv python install 3.13` 1.1 vs 1.5 s, `uvx pytest` 1.1 vs 0.8 s, CPU and a 200 MB disk write equal. Only plain HTTP is slower. forkd's proxy sends `Connection: close` and opens a fresh connection to the mirror for every request (41 connections in that run); `ports.ubuntu.com` is 80–180 ms away, so each fresh connection spends 0.5–1.2 s in TCP slow start on a 256 KB file. Docker's `apt` keeps one warm connection. Not pipelining: with `Acquire::http::Pipeline-Depth=0` forkd still took 12.1 / 14.7 s and Docker 7.2 / 6.9 s. Fix: keep the upstream connection open across requests in the proxy (parse each request, check its host, reuse the connection while the host stays the same, reconnect otherwise). The `uv`/PyPI traffic is HTTPS, one long tunnel per connection, and is already as fast on forkd.
+
+   **Fixed 2026-12-03 (`ebf207a`):** the proxy keeps the upstream connection across plain-HTTP requests to one host. Each request is parsed and checked as before, and a request for a different host, or a smuggling shape (`Transfer-Encoding`, repeated `Content-Length`, `Name :`, stray CR/LF), ends the connection and makes the client reconnect. Escape tests 35/35. Same method, 3 interleaved rounds, ms:
+
+   | | forkd before | forkd after | Docker |
+   |---|---|---|---|
+   | `apt-get update` | 12,297–15,605 | 3,207–3,311 | 2,923–3,127 |
+   | `apt-get install curl` | 14,875–15,088 | 6,448–6,569 | 2,337–2,395 |
+
+   Harbor oracle at `-n 1` after the fix: 10/10 passed, p50 trial 17.3 s (was 33.0 s; Docker `init: true` 17.5 s), verifier p50 10.9 s (was 16.3 s). Trials/hour was 76 because one `dna-insert` solution spent 3 min 33 s downloading 74 MB from the mirror (349 kB/s, no errors); the same 61 MB file through the proxy and directly from the Mac both ran at ~26 MB/s, so that is put down to mirror variance (inferred).
+
+   **Still open: disk flushes.** `apt-get install` remains ~2.7× Docker's time. Its download now matches Docker's (1.9 vs 1.75 s); the unpack spends ~4 s waiting, not computing (5.46 s real for 1.44 s CPU, Docker 1.20 s real for 1.05 s CPU). 200 synced 4 KB writes (`dd oflag=dsync`) take 1.85 s on forkd and 0.07 s in Docker, ~9 ms per flush. The root disk is attached with `VZDiskImageStorageDeviceAttachment`'s default synchronization mode (full), which turns each guest flush into a full flush to the Mac's SSD; `VZDiskImageSynchronizationModeFsync` would make it a plain `fsync`. Untested.
 5. **Compare**: same subset (with the two download-heavy solutions swapped out), same oracle agent, Docker with `init: true` vs forkd (and shipped Docker for reference), runs interleaved, at least 3 each and more at `-n 1`, p50/p95 per trial and per phase, trials/hour at the step-2 concurrency levels, pass rate, peak memory (`phys_footprint`). Then Terminus-2 with one model on the same subset for a realistic mix of commands.
 6. **Write up** in README Benchmarks and PERF.md, with what was measured, on what machine, which tasks were excluded and why. Add the new limits to LIMITS.md.
 
