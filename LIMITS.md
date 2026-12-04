@@ -297,3 +297,18 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **Image `ENV` and `WORKDIR` are applied by `init`, not by the shell.** `ENTRYPOINT`, `CMD`, `USER` and `VOLUME` are ignored. `ENV` lines with newlines in their values break (one `KEY=VALUE` per line).
 - [ ] **The image must be arm64 and have `/dev`, `/proc`, `/sys` and a kernel-compatible userland** (glibc and musl both work; tested with Ubuntu 24.04 and Debian bookworm).
 - [ ] **`root.img` is read-write, so the one image file must not be attached to two VMs.** The daemon serialises boots per sandbox; a cold `forkd run` racing a daemon boot of the same sandbox is prevented only by the sandbox lock.
+
+## Harbor environment (HARBOR step 4)
+
+`bench/harbor/forkd_env.py`, loaded with `PYTHONPATH=bench/harbor harbor run --env forkd_env:ForkdEnvironment`. Not a general Harbor provider; it is the smallest adapter that runs the Terminal-Bench oracle.
+
+- [ ] **Root only.** `exec` accepts `user` None, `"root"` or 0 and raises otherwise (the image's `USER` is ignored anyway).
+- [ ] **Not mounted.** `/logs/*` are copied out with `download_dir` after each phase; nothing is bind-mounted into the VM.
+- [ ] **Files cross the shared workspace by copy.** Every upload/download is two copies (host, then guest `cp -a`) and puts a staging dir under `<workspace>/.harbor/`, so large artifacts cost double disk and time. `download_file`/`download_dir` don't chown; ownership is whatever the guest root wrote.
+- [ ] **`--force-build` does not rebuild.** Images are cached in `~/forkd-bench/images/<task>-<content hash>.img`; stale cache entries are never deleted, and the hash covers only `environment/`, not the base image the `FROM` tag points at.
+- [ ] **Network is `--allow-host '*'` always.** A task's restricted network policy is not enforced, and `network_policy` isn't validated.
+- [ ] **Builds need local base images.** `docker build --pull=false`; a missing base image fails the trial.
+- [ ] **No `attach`, no SSH, no GPU, no compose/sidecars, no `prebuilt docker_image` path** (always builds the Dockerfile).
+- [ ] **`FORKD_HOME` must be short** and the daemon must already be running; `preflight` only checks that the socket accepts a connection.
+- [ ] **One command at a time per sandbox** (forkd's `init`); an agent that issues parallel `exec`s on one trial would serialise or fail.
+- [ ] **Hard-kill on timeout.** A timed-out `exec` kills the `forkd run` client; background children the command started keep running in the VM until `forkd rm`.
