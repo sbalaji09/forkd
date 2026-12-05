@@ -313,9 +313,14 @@ static BOOL hasOwnVM(NSString *dir) {
            metaInt(dir, @"cpus", defaultCPUs) != defaultCPUs || metaInt(dir, @"memory", defaultMemoryMB) != defaultMemoryMB;
 }
 
-static int refuseOwnVM(const char *verb) {
-    fprintf(stderr, "forkd: can't %s a sandbox created with --image, --cpus or --memory; snapshots don't carry its disk or size yet\n", verb);
-    return 1;
+// the keys that make a sandbox's VM what it is; they ride along into snapshots and forks
+static NSString *vmMeta(NSString *dir) {
+    NSMutableString *lines = [NSMutableString string];
+    for (NSString *key in @[@"allow", @"cpus", @"memory", @"keep"]) {
+        NSString *value = readMeta(dir, key);
+        if (value) [lines appendFormat:@"%@=%@\n", key, value];
+    }
+    return lines;
 }
 
 static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
@@ -333,7 +338,13 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
     }
     NSString *workspace = [sandboxDir(sandbox) stringByAppendingPathComponent:@"workspace"];
     if (cloneInto(workspace, dir) != 0) return nil;
-    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n%@", sandbox, keep ? @"checkpoint=1\n" : @""]);
+    NSString *rootImg = [sandboxDir(sandbox) stringByAppendingPathComponent:@"root.img"];
+    if (access(rootImg.UTF8String, F_OK) == 0 && clonefile(rootImg.UTF8String, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", rootImg.UTF8String, strerror(errno));
+        removeTree(dir);
+        return nil;
+    }
+    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n%@%@", sandbox, keep ? @"checkpoint=1\n" : @"", vmMeta(sandboxDir(sandbox))]);
     return name;
 }
 
@@ -352,7 +363,6 @@ static int cmdCheckpoint(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' is already a sandbox name; pick another checkpoint name\n", name);
         return 1;
     }
-    if (hasOwnVM(sandboxDir(@(sandbox)))) return refuseOwnVM("checkpoint");
     if (lockAndPause(sandbox, "checkpoint") < 0) return 1;
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
@@ -387,7 +397,6 @@ static int cmdFork(int argc, char *argv[]) {
 
     NSString *snapshot;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
-        if (hasOwnVM(sandboxDir(@(source)))) return refuseOwnVM("fork");
         if (lockAndPause(source, "fork") < 0) return 1;
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
@@ -412,9 +421,18 @@ static int cmdFork(int argc, char *argv[]) {
         } while ([fm fileExistsAtPath:sandboxDir(child)]);
         NSString *childDir = sandboxDir(child);
         if (cloneInto(snapWorkspace, childDir) != 0) return 1;
-        NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
-        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@", parent, snapshot,
-                             inherited ? [NSString stringWithFormat:@"allow=%@\n", inherited] : @""]);
+        NSString *snapRoot = [snapshotDir(snapshot) stringByAppendingPathComponent:@"root.img"];
+        if (access(snapRoot.UTF8String, F_OK) == 0 && clonefile(snapRoot.UTF8String, [childDir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
+            fprintf(stderr, "forkd: cloning %s: %s\n", snapRoot.UTF8String, strerror(errno));
+            removeTree(childDir);
+            return 1;
+        }
+        NSString *vm = vmMeta(snapshotDir(snapshot));
+        if (![vm containsString:@"allow="]) {
+            NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
+            if (inherited) vm = [vm stringByAppendingFormat:@"allow=%@\n", inherited];
+        }
+        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@", parent, snapshot, vm]);
         printf("%s\n", child.UTF8String);
     }
     fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", source, count, snapshot.UTF8String, msSince(start));

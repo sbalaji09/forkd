@@ -81,8 +81,32 @@ wait "$daemon" 2>/dev/null
 daemon=
 
 echo "fork and checkpoint"
-check "fork of an image sandbox is refused" sh -c "! '$FORKD' fork task"
-check "checkpoint of an image sandbox is refused" sh -c "! '$FORKD' checkpoint task"
+"$FORKD" daemon --pool 1 > "$WORK/daemon2.log" 2>&1 &
+daemon=$!
+for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon2.log" && break; sleep 0.1; done
+"$FORKD" create "$WORK/repo" --name src --image "$WORK/ubuntu.img" --cpus 2 --memory 1024 --keep-vm >/dev/null 2>&1
+"$FORKD" run src -- sh -c 'echo before > /root/marker' >/dev/null 2>&1
+"$FORKD" checkpoint src --name cp >/dev/null 2>&1
+"$FORKD" run src -- sh -c 'echo after > /root/late' >/dev/null 2>&1
+"$FORKD" fork cp -n 2 > "$WORK/forks" 2>/dev/null
+fork_a=$(sed -n 1p "$WORK/forks")
+fork_b=$(sed -n 2p "$WORK/forks")
+check "two forks came out of the checkpoint" test -n "$fork_b"
+check "a file outside /workspace is in a fork" says "$fork_a" '^before$' 'cat /root/marker'
+check "a file outside /workspace is in the other fork" says "$fork_b" '^before$' 'cat /root/marker'
+check "a parent write after the checkpoint is not in a fork" says "$fork_a" 'No such file' 'cat /root/late'
+check "a fork keeps --cpus" says "$fork_a" '^2$' 'nproc'
+check "a fork keeps --memory" says "$fork_a" 'MemTotal: *[0-9]\{6\} kB' 'grep MemTotal /proc/meminfo'
+"$FORKD" run "$fork_a" -- sh -c 'echo a > /root/only-a' >/dev/null 2>&1
+check "a write in one fork is not in the other fork" says "$fork_b" 'No such file' 'cat /root/only-a'
+check "a write in a fork is not in the parent" says src 'No such file' 'cat /root/only-a'
+live=$("$FORKD" fork src 2>/dev/null)
+check "a fork straight from a live image sandbox has its files" says "$live" '^before$' 'cat /root/marker'
+check "a fork from a live sandbox sees the parent's latest write" says "$live" '^after$' 'cat /root/late'
+check "a fork from a live sandbox keeps --cpus" says "$live" '^2$' 'nproc'
+kill "$daemon"
+wait "$daemon" 2>/dev/null
+daemon=
 check "a missing --image path is refused" sh -c "! '$FORKD' create '$WORK/repo' --name bad --image '$WORK/nope.img'"
 
 echo
