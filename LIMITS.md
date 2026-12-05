@@ -136,6 +136,8 @@ These block real use or are already broken:
   *Fix:* non-blocking reads with a timeout.
 - [ ] **No retry when VMs fail to boot.** If a warm VM fails to start or never answers, it's logged and the pool simply has one fewer VM until the next hand-off triggers a refill.
 - [ ] **Socket path length.** Unix socket paths are limited to ~104 characters; a very long `FORKD_HOME` can't use the daemon (runs fall back to cold boots).
+- [ ] **`--keep-vm` sandboxes are never stopped for memory pressure or idleness.** Needed for benchmark trials (an agent's tmux session lives in the VM between commands), but with many kept sandboxes the daemon has nothing to stop under pressure, and macOS starts compressing and swapping instead.
+  *Fix:* return guest memory to the Mac (balloon or free page reporting; tried, see PERF.md), or a cap on kept VMs.
 
 ## `shell` (M3)
 

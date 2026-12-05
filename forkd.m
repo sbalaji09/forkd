@@ -111,7 +111,8 @@ static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
 }
 
 static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name,
-                              NSMutableArray<NSString *> *allow, const char **image, const char **cpus, const char **memory) {
+                              NSMutableArray<NSString *> *allow, const char **image, const char **cpus, const char **memory,
+                              BOOL *keepVM) {
     *target = NULL;
     *name = NULL;
     for (int i = 1; i < argc; i++) {
@@ -119,6 +120,8 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
             *name = argv[++i];
         } else if (image && strcmp(argv[i], "--image") == 0 && i + 1 < argc) {
             *image = argv[++i];
+        } else if (keepVM && strcmp(argv[i], "--keep-vm") == 0) {
+            *keepVM = YES;
         } else if (cpus && strcmp(argv[i], "--cpus") == 0 && i + 1 < argc) {
             *cpus = argv[++i];
         } else if (memory && strcmp(argv[i], "--memory") == 0 && i + 1 < argc) {
@@ -136,7 +139,7 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
 
 static int cmdInit(int argc, char *argv[]) {
     const char *repo, *name;
-    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil, nil) != 0) return usage();
     char real[PATH_MAX];
     if (!realpath(repo, real) || !isDirectory(real)) {
         fprintf(stderr, "forkd: %s is not a directory\n", repo);
@@ -162,8 +165,9 @@ static int removeTree(NSString *path);
 
 static int cmdCreate(int argc, char *argv[]) {
     const char *source, *name, *image = NULL, *cpusArg = NULL, *memoryArg = NULL;
+    BOOL keepVM = NO;
     NSMutableArray<NSString *> *allow = [NSMutableArray array];
-    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg, &keepVM) != 0) return usage();
     long cpus = cpusArg ? strtol(cpusArg, NULL, 10) : 0, memory = memoryArg ? strtol(memoryArg, NULL, 10) : 0;
     if ((cpusArg && (cpus < (long)VZVirtualMachineConfiguration.minimumAllowedCPUCount || cpus > (long)VZVirtualMachineConfiguration.maximumAllowedCPUCount)) ||
         (memoryArg && (memory < (long)(VZVirtualMachineConfiguration.minimumAllowedMemorySize >> 20) || memory > (long)(VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20)))) {
@@ -214,11 +218,12 @@ static int cmdCreate(int argc, char *argv[]) {
         removeTree(dir);
         return 1;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@", real, snapshot,
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@%@", real, snapshot,
                     allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
                     image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @"",
                     cpusArg ? [NSString stringWithFormat:@"cpus=%ld\n", cpus] : @"",
-                    memoryArg ? [NSString stringWithFormat:@"memory=%ld\n", memory] : @""]);
+                    memoryArg ? [NSString stringWithFormat:@"memory=%ld\n", memory] : @"",
+                    keepVM ? @"keep=1\n" : @""]);
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -334,7 +339,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
 
 static int cmdCheckpoint(int argc, char *argv[]) {
     const char *sandbox, *name;
-    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
+    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
     if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
         return 2;
@@ -1312,10 +1317,16 @@ static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
 
 static BOOL pressurePolling = NO;
 
+// A sandbox created with --keep-vm (a benchmark trial, say) keeps its VM while idle: stopping it would kill
+// processes the next command relies on, like an agent's tmux session.
+static BOOL keepsVM(WarmVM *w) {
+    return [readMeta(w.workspace.stringByDeletingLastPathComponent, @"keep") isEqualToString:@"1"];
+}
+
 static NSArray<WarmVM *> *idleSandboxVMs(void) {
     NSMutableArray<WarmVM *> *idle = [NSMutableArray array];
     for (WarmVM *w in sandboxVMs.allValues) {
-        if (w.clients == 0 && !w.paused) [idle addObject:w];
+        if (w.clients == 0 && !w.paused && !keepsVM(w)) [idle addObject:w];
     }
     [idle sortUsingComparator:^NSComparisonResult(WarmVM *a, WarmVM *b) {
         return a.idleSince < b.idleSince ? NSOrderedAscending : a.idleSince > b.idleSince ? NSOrderedDescending : NSOrderedSame;
@@ -1364,7 +1375,7 @@ static void startIdleTimer(WarmVM *w) {
         });
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, VM_IDLE_SECONDS * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (w.idleGeneration != generation) return;
+        if (w.idleGeneration != generation || keepsVM(w)) return;
         printf("daemon: stopping the VM for %s after %d s idle\n", w.workspace.UTF8String, VM_IDLE_SECONDS);
         stopSandboxVM(w, nil);
     });

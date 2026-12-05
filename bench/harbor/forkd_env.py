@@ -129,6 +129,7 @@ class ForkdEnvironment(BaseEnvironment):
             "--name", self._sandbox,
             "--image", image,
             "--allow-host", "*",
+            "--keep-vm",
         ]  # fmt: skip
         if (cpus := self._effective_cpus) is not None:
             create += ["--cpus", str(math.ceil(cpus))]
