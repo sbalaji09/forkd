@@ -1,0 +1,14 @@
+# Replay of 10 recorded Terminus-2 trajectories without the model, -n 4, 3 reps, build 3c43349.
+
+forkd-n4-r1: 10 trials, 8 passed, 0 exceptions, wall 592.6 s, 61 trials/hour
+docker-n4-r1: 10 trials, 8 passed, 0 exceptions, wall 611.9 s, 59 trials/hour
+docker-n4-r2: 10 trials, 5 passed, 3 exceptions, wall 2155.4 s, 17 trials/hour
+forkd-n4-r2: 10 trials, 8 passed, 0 exceptions, wall 591.9 s, 61 trials/hour
+forkd-n4-r3: 10 trials, 8 passed, 0 exceptions, wall 600.0 s, 60 trials/hour
+docker-n4-r3: 10 trials, 8 passed, 0 exceptions, wall 610.7 s, 59 trials/hour
+results in /Users/siddharthbalaji/forkd-bench/jobs/replay-20261204-1614; python3 /Users/siddharthbalaji/Documents/forkd/bench/harbor/compare.py /Users/siddharthbalaji/forkd-bench/jobs/replay-20261204-1614
+
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|
+| docker | 4 | 45 [17-59] (3) | 117.0 / 1529.0 s | 2.97 s | 7.5 s | 1.24 s | 21/30 | 2,852 MB |
+| forkd | 4 | 61 [60-61] (3) | 69.3 / 488.3 s | 0.27 s | 6.0 s | 0.05 s | 24/30 | 2,555 MB |
