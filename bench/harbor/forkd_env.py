@@ -1,6 +1,8 @@
 import asyncio
 import asyncio.subprocess
 import contextlib
+import hashlib
+import logging
 import math
 import os
 import re
@@ -19,9 +21,15 @@ from harbor.environments.definition import (
     environment_content_hash,
     require_agent_environment_definition,
 )
+from harbor.trial.hooks import TrialEvent, TrialHookEvent
 
 _REPO = Path(__file__).resolve().parents[2]
 _BENCH = Path.home() / "forkd-bench"
+_log = logging.getLogger(__name__)
+
+
+def _sandbox_name(trial_name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "-", f"{trial_name}__env")
 
 
 def _forkd_home() -> Path:
@@ -63,6 +71,13 @@ class ForkdEnvironment(BaseEnvironment):
 
     _image_build_locks: dict[str, asyncio.Lock] = {}
 
+    # Set up by SetupSnapshots; one Harbor job per process, so class-level is enough.
+    _job_tag: str | None = None
+    _agent_keys: dict[str, str] = {}  # sandbox -> agent identity
+    _pending: dict[str, str] = {}  # sandbox -> snapshot to take at AGENT_START
+    _claimed: set[str] = set()  # snapshots being taken or taken
+    _ready: set[str] = set()  # snapshots done
+
     @classmethod
     @override
     def preflight(cls, kwargs: dict[str, Any] | None = None) -> None:
@@ -81,6 +96,7 @@ class ForkdEnvironment(BaseEnvironment):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._sandbox = re.sub(r"[^A-Za-z0-9_.-]", "-", self.session_id)
+        self._forked = False
         self._source_dir: Path | None = None
 
     @staticmethod
@@ -123,19 +139,38 @@ class ForkdEnvironment(BaseEnvironment):
     @override
     async def start(self, force_build: bool):
         image = await self._ensure_image()
-        self._source_dir = Path(tempfile.mkdtemp(prefix="forkd-src-"))
-        create = [
-            _forkd_bin(), "create", self._source_dir,
-            "--name", self._sandbox,
-            "--image", image,
-            "--allow-host", "*",
-            "--keep-vm",
-        ]  # fmt: skip
-        if (cpus := self._effective_cpus) is not None:
-            create += ["--cpus", str(math.ceil(cpus))]
-        if (memory_mb := self._effective_memory_mb) is not None:
-            create += ["--memory", str(memory_mb)]
-        await _run(*create)
+        cls = ForkdEnvironment
+        agent_key = cls._agent_keys.get(self._sandbox)
+        snapshot = None
+        if cls._job_tag and agent_key:
+            digest = hashlib.sha256(f"{image.name}\0{agent_key}".encode()).hexdigest()[:16]
+            snapshot = f"setup-{cls._job_tag}-{digest}"
+
+        if snapshot in cls._ready:
+            result = await _run(_forkd_bin(), "fork", snapshot)
+            self._sandbox = result.stdout.strip()
+            self._forked = True
+            # the checkpoint holds the first trial's logs; this trial must not inherit them
+            await self._guest(
+                "for d in /logs/agent /logs/verifier /logs/artifacts; do "
+                '[ -d "$d" ] && find "$d" -mindepth 1 -delete; done; true'
+            )
+        else:
+            self._source_dir = Path(tempfile.mkdtemp(prefix="forkd-src-"))
+            create = [
+                _forkd_bin(), "create", self._source_dir,
+                "--name", self._sandbox,
+                "--image", image,
+                "--allow-host", "*",
+                "--keep-vm",
+            ]  # fmt: skip
+            if (cpus := self._effective_cpus) is not None:
+                create += ["--cpus", str(math.ceil(cpus))]
+            if (memory_mb := self._effective_memory_mb) is not None:
+                create += ["--memory", str(memory_mb)]
+            await _run(*create)
+            if snapshot:
+                cls._pending[self._sandbox] = snapshot
 
         await self.ensure_dirs(self._mount_targets(writable_only=True))
         await self._upload_environment_dir_after_start()
@@ -143,6 +178,8 @@ class ForkdEnvironment(BaseEnvironment):
     @override
     async def stop(self, delete: bool):
         for name in (self._sandbox, f"{self._sandbox}.0"):
+            if self._forked and name.endswith(".0"):
+                continue
             result = await _run(_forkd_bin(), "rm", "--force", name, check=False)
             if result.return_code != 0:
                 self.logger.warning(f"forkd rm {name} failed: {result.stderr}")
@@ -242,3 +279,40 @@ class ForkdEnvironment(BaseEnvironment):
             shutil.copytree(
                 stage / "d", target_dir, symlinks=True, dirs_exist_ok=True
             )
+
+
+class SetupSnapshots:
+    """Harbor job plugin: the first trial of each (task, agent) pair checkpoints its sandbox
+    after the agent's install, and later trials of that pair fork from the checkpoint.
+
+    `harbor run --plugin forkd_env:SetupSnapshots --env forkd_env:ForkdEnvironment`
+    """
+
+    async def on_job_start(self, job: Any) -> None:
+        cls = ForkdEnvironment
+        cls._job_tag = uuid.uuid4().hex[:8]
+        job.add_hook(TrialEvent.START, self._note_agent)
+        job.add_hook(TrialEvent.AGENT_START, self._checkpoint)
+
+    async def _note_agent(self, event: TrialHookEvent) -> None:
+        ForkdEnvironment._agent_keys[_sandbox_name(event.config.trial_name)] = (
+            event.config.agent.concurrency_key
+        )
+
+    async def _checkpoint(self, event: TrialHookEvent) -> None:
+        cls = ForkdEnvironment
+        sandbox = _sandbox_name(event.config.trial_name)
+        snapshot = cls._pending.pop(sandbox, None)
+        if snapshot is None or snapshot in cls._claimed:
+            return
+        cls._claimed.add(snapshot)
+        result = await _run(_forkd_bin(), "checkpoint", sandbox, "--name", snapshot, check=False)
+        if result.return_code == 0:
+            cls._ready.add(snapshot)
+        else:
+            _log.warning(f"forkd checkpoint {sandbox} failed: {result.stderr}")
+
+    async def on_job_end(self, job_result: Any) -> None:
+        # a setup can leave credentials on disk, so checkpoints must not outlive the job
+        for snapshot in ForkdEnvironment._claimed:
+            await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
