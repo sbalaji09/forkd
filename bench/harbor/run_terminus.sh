@@ -1,18 +1,23 @@
 #!/bin/sh
-# Step 5, model-driven part: Terminus-2 on the step-5 tasks, Docker (init: true) vs forkd, -n 4, 3 reps with the
-# order flipped each rep, after a one-trial smoke test on each side. Stops before the next job once the summed
-# cost_usd of everything it ran passes $CAP_USD. Needs ANTHROPIC_API_KEY in $BENCH/.env.
+# Model-driven runs: an agent (default Terminus-2) on the step-5 tasks, Docker (init: true) vs forkd, -n 4, 3 reps
+# with the order flipped each rep, after a one-trial smoke test on each side. forkd runs with the SetupSnapshots
+# plugin, so trials after the first of each (task, agent) pair fork from the sandbox the agent set itself up in.
+# AGENT, TASKS, K (samples per task) and AGENT_TIMEOUT (agent timeout multiplier) override the defaults.
+# Stops before the next job once the summed cost_usd of everything it ran passes $CAP_USD. Needs ANTHROPIC_API_KEY
+# in $BENCH/.env.
 set -u
 BENCH=${BENCH:-$HOME/forkd-bench}
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 MODEL=${MODEL:-anthropic/claude-haiku-5-5}
+AGENT=${AGENT:-terminus-2}
+K=${K:-1}
 CAP_USD=${CAP_USD:-25}
 export FORKD_HOME=$BENCH/home
-TASKS="regex-log sparql-university cancel-async-tasks code-from-image sqlite-db-truncate schemelike-metacircular-eval
-merge-diff-arc-agi-task openssl-selfsigned-cert llm-inference-batching-scheduler raman-fitting"
+TASKS=${TASKS:-"regex-log sparql-university cancel-async-tasks code-from-image sqlite-db-truncate schemelike-metacircular-eval
+merge-diff-arc-agi-task openssl-selfsigned-cert llm-inference-batching-scheduler raman-fitting"}
 I=""; for t in $TASKS; do I="$I -i $t"; done
-OUT=$BENCH/jobs/terminus-$(date +%Y%m%d-%H%M)
+OUT=$BENCH/jobs/$AGENT-$(date +%Y%m%d-%H%M)
 mkdir -p "$OUT"
 
 "$REPO/forkd" daemon --pool 1 > "$OUT/daemon.log" 2>&1 &
@@ -37,12 +42,12 @@ job() { # name env concurrency tasks...
   over=$(python3 -I -c "print(float('$(spent)') > float('$CAP_USD'))")
   if [ "$over" = True ]; then echo "stopping before $name: spent \$$(spent) > cap \$$CAP_USD"; exit 0; fi
   case $env in
-    forkd) envargs="--env forkd_env:ForkdEnvironment" ;;
+    forkd) envargs="--env forkd_env:ForkdEnvironment --plugin forkd_env:SetupSnapshots" ;;
     docker) envargs="--env docker --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
   esac
   echo "$(date +%s) start $name" >> "$OUT/jobs.log"
-  (cd "$BENCH" && PYTHONPATH="$HERE" venv/bin/harbor run -p src/tb2 -a terminus-2 -m "$MODEL" --env-file "$BENCH/.env" \
-     -o "$OUT" --job-name "$name" -n "$n" "$@" $envargs < /dev/null > "$OUT/$name.out" 2>&1)
+  (cd "$BENCH" && PYTHONPATH="$HERE" venv/bin/harbor run -p src/tb2 -a "$AGENT" -m "$MODEL" --env-file "$BENCH/.env" \
+     -o "$OUT" --job-name "$name" -n "$n" ${AGENT_TIMEOUT:+--agent-timeout-multiplier $AGENT_TIMEOUT} "$@" $envargs < /dev/null > "$OUT/$name.out" 2>&1)
   echo "$(date +%s) end $name" >> "$OUT/jobs.log"
   echo "$(python3 -I "$HERE/summarize.py" "$OUT/$name" | head -1)  spent so far \$$(spent)"
 }
@@ -51,7 +56,7 @@ job smoke-forkd forkd 1 -i regex-log
 job smoke-docker docker 1 -i regex-log
 for rep in 1 2 3; do
   if [ $((rep % 2)) = 1 ]; then first=forkd second=docker; else first=docker second=forkd; fi
-  job "$first-n4-r$rep" "$first" 4 $I
-  job "$second-n4-r$rep" "$second" 4 $I
+  job "$first-n4-r$rep" "$first" 4 -k "$K" $I
+  job "$second-n4-r$rep" "$second" 4 -k "$K" $I
 done
 echo "results in $OUT; python3 $HERE/compare.py $OUT; total spent \$$(spent)"

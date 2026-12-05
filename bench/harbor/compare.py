@@ -35,11 +35,12 @@ for job_dir in sorted(p for p in out.iterdir() if p.is_dir() and not p.name.star
     col = 2 if config.startswith("docker") else 1
     g["mem"] = max([g["mem"], *(m[col] for m in memory if start <= m[0] <= end)])
 
-print("| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | verifier p50 | stop p50 | passed | peak VM memory |")
-print("|---|---|---|---|---|---|---|---|---|")
+print("| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | agent setup p50 / sum | verifier p50 | stop p50 | passed | peak VM memory |")
+print("|---|---|---|---|---|---|---|---|---|---|")
 for (config, n), g in sorted(groups.items(), key=lambda kv: (kv[0][1], kv[0][0])):
     med = lambda k: statistics.median(t[k] for t in g["trials"] if k in t)
     totals = [t["total"] for t in g["trials"]]
     print(f"| {config} | {n} | {statistics.mean(g['tph']):.0f} [{min(g['tph']):.0f}-{max(g['tph']):.0f}] ({len(g['tph'])}) "
-          f"| {pct(totals, 50):.1f} / {pct(totals, 95):.1f} s | {med('environment_setup'):.2f} s | {med('verifier'):.1f} s "
+          f"| {pct(totals, 50):.1f} / {pct(totals, 95):.1f} s | {med('environment_setup'):.2f} s "
+          f"| {med('agent_setup'):.1f} / {sum(t.get('agent_setup', 0) for t in g['trials']):,.0f} s | {med('verifier'):.1f} s "
           f"| {med('stop'):.2f} s | {g['passed']}/{g['n']} | {g['mem']:,.0f} MB |")
