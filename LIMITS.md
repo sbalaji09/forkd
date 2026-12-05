@@ -318,3 +318,14 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **Hard-kill on timeout.** A timed-out `exec` kills the `forkd run` client; background children the command started keep running in the VM until `forkd rm`.
 - [ ] **The guest has no hostname** (`root@(none)` in a shell prompt); Docker sets one per container. No Terminal-Bench task tested so far depends on it.
   *Fix:* `sethostname()` in `init`, from the sandbox name.
+
+## Setup snapshots (HARBOR step 7)
+
+`harbor run ... --plugin forkd_env:SetupSnapshots`: the first trial of each (task image, agent config) pair checkpoints its sandbox when the agent's setup is done (Harbor's `AGENT_START` hook); later trials of the pair start as forks of it, so the agent's installer finds itself installed.
+
+- [ ] **Only trials that start after their pair's first trial finished setup are forked.** Harbor queues trials sample by sample (every task once, then every task again), so with `-k 1`, or with as many concurrent trials as tasks, every trial installs as before. Concurrent first trials of one pair all install; one of them checkpoints.
+- [ ] **Snapshots are deleted at job end only when the job ends normally.** A crashed or interrupted `harbor run` leaves `setup-<job>-<hash>` checkpoints in the store, and an agent's setup can write credentials to disk. Remove them with `forkd rm --force setup-...`. They are never reused by a later job (the name carries a per-job tag).
+- [ ] **A forked trial gets everything the first trial wrote before its agent started**, not only the install: files the agent's `configure()` wrote (rewritten by each trial's own `configure()`), `/tmp`, `/workspace`. `/logs/agent`, `/logs/verifier` and `/logs/artifacts` are emptied. Processes don't carry over (the fork boots a fresh VM), so an agent whose setup starts a daemon must start it again in `configure()`.
+- [ ] **The key is the task image file plus Harbor's agent `concurrency_key`.** An agent without a pinned version installs whatever is latest when the job's first trial of that pair runs, and every fork gets that version.
+- [ ] **A failed `forkd fork` fails the trial**; there is no fallback to installing from scratch. A failed checkpoint only logs a warning.
+- [ ] **Docker has no equivalent in Harbor.** The comparison in HARBOR-RESULTS.md is forkd with snapshots against Docker as Harbor runs it, which installs the agent in every trial.

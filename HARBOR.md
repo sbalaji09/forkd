@@ -182,6 +182,19 @@ Each step ends in something checkable. Revise this file if a step's result chang
    **Differences seen but not fixed:** the guest has no hostname (`root@(none)` in Terminus's prompt; Docker sets one). Not a problem in these tasks.
 6. ~~**Write up.**~~ Done 2026-12-04: README Benchmarks ("Terminal-Bench through Harbor"), PERF.md ("Terminal-Bench trials"), LIMITS.md (sections for per-task root images and the Harbor environment, plus the hostname gap).
 
+7. ~~**Set up once, reuse it in every trial.**~~ Done 2026-12-04. Most Harbor agents install themselves in every trial; their installers skip when the agent is already there. Measured first, `regex-log`, `-n 1`, 3 trials per row, no snapshots: claude-code's `agent_setup` was 68.6-87.9 s on forkd and 70.8-107.6 s on Docker (`apt-get install curl nodejs npm`, then the Claude Code bootstrap); mini-swe-agent's 22.4-37.8 s and 24.0-37.3 s (build-essential, git, uv, Python). Setup is network-bound, about equal on both sides, and a large share of a short trial.
+
+   `forkd checkpoint` and `fork` now work on `--image` sandboxes: the snapshot clones `root.img` and records `allow`, `cpus`, `memory` and `keep`, and each fork clones its own disk (`d777dd6`, `make image-test` 41/41). `bench/harbor/forkd_env.py` gains a job plugin, `--plugin forkd_env:SetupSnapshots`: a `START` hook records each trial's agent identity (Harbor's `concurrency_key`), the `AGENT_START` hook (after install and `configure()`, before the run) checkpoints the first trial of each (task image, agent) pair as `setup-<job tag>-<hash>`, `start()` forks later trials of that pair from it and empties `/logs/*`, and the job's end removes the snapshots, because a setup can leave credentials on disk (`40abe56`). Harbor queues trials sample by sample, so with more tasks than concurrent slots, samples 2..k of every task fork.
+
+   With the plugin, claude-code on `regex-log`, `-k 3 -n 1`: `agent_setup` 107.9 s, then 0.1 s and 0.1 s (`is_requested_version_installed` finds the binary); 3/3 passed, oracle 2/2, store empty afterwards. Comparison (`AGENT=claude-code K=3 AGENT_TIMEOUT=0.1 TASKS="regex-log sqlite-db-truncate openssl-selfsigned-cert cancel-async-tasks sparql-university" bench/harbor/run_terminus.sh`, Haiku 5.5, 5 tasks x 3 samples, `-n 4`, 3 interleaved reps, $0.45):
+
+   | claude-code, `-n 4` | trials/hour mean [range] | p50 trial | agent setup p50 | agent setup, all 45 trials | start p50 | passed |
+   |---|---|---|---|---|---|---|
+   | forkd + SetupSnapshots | **220** [206-231] | 43.5 s | 0.1 s | 1,074 s | 0.43 s | 41/45 |
+   | Docker `init: true` | 112 [100-121] | 112.6 s | 66.6 s | 3,154 s | 1.86 s | 42/45 |
+
+   Every forkd job beat every Docker job. On forkd 29 of 45 trials forked; the 16 that installed are the first sample of each task in each rep, plus one: in rep 2 the first `regex-log` install failed in `dpkg` configuring `fakeroot` (exit 100, the rest of the message truncated by Harbor; a fresh sandbox, not a fork, and the only such failure in 21 forkd installs this session), so the next `regex-log` trial installed and checkpointed instead. Other misses were agent timeouts at the 90 s cap (forkd 1, Docker 4) and failed verifiers. Raw data: `bench/harbor/results/2026-12-04-setup-snapshots.txt`. Limits in LIMITS.md, "Setup snapshots".
+
 ## forkd numbers to have in mind (PERF.md, README)
 
 `create` of a 17,846-file repo ~350 ms; first `run` on a sandbox 4.3 ms busy / 13.5 ms after idle; repeat run 2.5 / 11.6 ms; `forkd mcp` repeat 274 µs / 3.1 ms; pool refill ~0.32 s per VM; 8 agents started in 2.9 s against 19.4 s for git worktree + APFS clone + Docker. Kept VM: 123 MB footprint at rest, grows with use, stopped after 5 min idle or under memory pressure.

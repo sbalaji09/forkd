@@ -1,0 +1,22 @@
+# claude-code (Haiku 5.5), 5 tasks x -k 3, -n 4, agent timeout x0.1, 3 interleaved reps; forkd with --plugin forkd_env:SetupSnapshots, build e54bb57. $0.45.
+
+smoke-forkd: 1 trials, 1 passed, 0 exceptions, wall 92.2 s, 39 trials/hour  spent so far $0.00
+smoke-docker: 1 trials, 1 passed, 0 exceptions, wall 140.6 s, 26 trials/hour  spent so far $0.01
+forkd-n4-r1: 15 trials, 13 passed, 0 exceptions, wall 243.1 s, 222 trials/hour  spent so far $0.08
+docker-n4-r1: 15 trials, 13 passed, 3 exceptions, wall 541.8 s, 100 trials/hour  spent so far $0.16
+docker-n4-r2: 15 trials, 14 passed, 1 exceptions, wall 447.4 s, 121 trials/hour  spent so far $0.23
+forkd-n4-r2: 15 trials, 13 passed, 2 exceptions, wall 261.6 s, 206 trials/hour  spent so far $0.30
+forkd-n4-r3: 15 trials, 15 passed, 0 exceptions, wall 233.6 s, 231 trials/hour  spent so far $0.37
+docker-n4-r3: 15 trials, 15 passed, 0 exceptions, wall 472.9 s, 114 trials/hour  spent so far $0.45
+results in /Users/siddharthbalaji/forkd-bench/jobs/claude-code-20261204-1829; python3 /Users/siddharthbalaji/Documents/forkd/bench/harbor/compare.py /Users/siddharthbalaji/forkd-bench/jobs/claude-code-20261204-1829; total spent $0.45
+
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | agent setup p50 / sum | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|---|
+| docker | 4 | 112 [100-121] (3) | 112.6 / 179.6 s | 1.86 s | 66.6 / 3,154 s | 6.3 s | 1.53 s | 42/45 | 8,148 MB |
+| forkd | 4 | 220 [206-231] (3) | 43.5 / 126.1 s | 0.43 s | 0.1 / 1,074 s | 5.7 s | 0.23 s | 41/45 | 8,372 MB |
+
+# Step 1 gate: agent_setup per trial, regex-log, -n 1, no snapshots (setup-measure-20261204-1803, $0.06)
+claude-code forkd 68.6 72.7 87.9 s; docker 70.8 71.3 107.6 s
+mini-swe-agent forkd 22.4 25.3 37.8 s; docker 24.0 32.9 37.3 s
+
+# With snapshots, -n 1 -k 3 (snap-smoke-20261204-1824): claude-code agent_setup 107.9, 0.1, 0.1 s; all passed; oracle 2/2

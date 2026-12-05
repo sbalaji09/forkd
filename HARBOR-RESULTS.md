@@ -32,6 +32,7 @@ forkd started out unable to run these tasks at all, then slower than Docker. In 
 | `TCP_NODELAY` on the guest relay socket | Nagle held each small TLS handshake write for an ACK | +85-100 ms per new HTTPS connection → equal to Docker | `be3588e` |
 | Daemon keeps a handed-over guest connection open until the client is done | closing it could cut the reply of a short command under load | failures at 16 concurrent: 23/672 commands → 0/1,152; Harbor 7/90 → 0/90 | `7dc442f` |
 | `create --keep-vm` | an idle trial VM (agent thinking) could be stopped for memory pressure or after 5 min, killing the agent's tmux session | `tests/keep` | `3c43349` |
+| `checkpoint`/`fork` of `--image` sandboxes; Harbor plugin `SetupSnapshots` | installed agents (claude-code, mini-swe-agent, ...) install themselves in every trial, 20-110 s | claude-code `agent_setup` 66.6 → 0.1 s p50 on forked trials | `d777dd6`, `40abe56` |
 
 Before the speed fixes forkd did 87 trials/hour at 1 concurrent and 213 at 4 (Docker `init: true`: 136 and 272). Investigation notes for the speed work: `research/trial-speed/REPORT.md` and `NOTEBOOK.md` on branch `research/trial-speed`.
 
@@ -39,12 +40,25 @@ Before the speed fixes forkd did 87 trials/hour at 1 concurrent and 213 at 4 (Do
 
 Terminus-2 with Claude Haiku 5.5, 4 concurrent, 3 repetitions, 30 trials per side ($7.78): p50 trial 96 s on forkd vs 101 s on Docker, 25 vs 24 passed. Trials/hour isn't meaningful here: each job's wall clock is set by the few trials where the model loops until its timeout (one forkd trial alone cost $6.25 repeating "the terminal is idle").
 
-Per command, the sandboxes differ a lot: `docker compose exec` (Harbor's path) costs 258 ms p50, plain `docker exec` 121 ms, `forkd run` 3.0 ms (30 runs each, kept VM). But Terminus-2 sleeps the model-chosen duration after sending keys, minus time already spent, so most of Docker's exec cost hides inside that wait. Measured by replaying the 10 longest recorded Terminus-2 trajectories without the model (`bench/harbor/replay_agent.py`, same commands and waits on both sides, 4 concurrent, 3 repetitions): agent time 1,078 s on forkd vs 1,088 s on Docker over 148 commands, **69 ms saved per command** (46-101 ms on every task), about 1% of agent time. Trials/hour 60-61 vs 59 in two repetitions; in the third, Docker lost 3 trials (two hung in `apt-get install` from the mirror until the agent timeout, one couldn't start its tmux session: `docker compose exec` failed with no message) and dropped to 17/hour. Raw data: `bench/harbor/results/2026-12-04-replay.txt`. Most Harbor agents (Claude Code, Codex, mini-swe-agent, OpenHands, ~45 in total) install themselves inside the sandbox and run with one exec, so for them the per-command cost doesn't matter either; their per-trial install does.
+Per command, the sandboxes differ a lot: `docker compose exec` (Harbor's path) costs 258 ms p50, plain `docker exec` 121 ms, `forkd run` 3.0 ms (30 runs each, kept VM). But Terminus-2 sleeps the model-chosen duration after sending keys, minus time already spent, so most of Docker's exec cost hides inside that wait. Measured by replaying the 10 longest recorded Terminus-2 trajectories without the model (`bench/harbor/replay_agent.py`, same commands and waits on both sides, 4 concurrent, 3 repetitions): agent time 1,078 s on forkd vs 1,088 s on Docker over 148 commands, **69 ms saved per command** (46-101 ms on every task), about 1% of agent time. Trials/hour 60-61 vs 59 in two repetitions; in the third, Docker lost 3 trials (two hung in `apt-get install` from the mirror until the agent timeout, one couldn't start its tmux session: `docker compose exec` failed with no message) and dropped to 17/hour. Raw data: `bench/harbor/results/2026-12-04-replay.txt`. Most Harbor agents (Claude Code, Codex, mini-swe-agent, OpenHands, ~45 in total) install themselves inside the sandbox and run with one exec, so for them the per-command cost doesn't matter either; their per-trial install does (next section).
+
+## Set up once, reuse it in every trial
+
+Installed agents set themselves up inside the sandbox in every trial. On `regex-log` with no snapshots, claude-code's setup took 69-108 s per trial and mini-swe-agent's 22-38 s, about equal on forkd and Docker (network-bound installs). With `--plugin forkd_env:SetupSnapshots`, the first trial of each (task, agent) pair checkpoints its sandbox after the agent's setup and later trials of the pair start as forks of it, so the installer finds the agent already there. The snapshots are deleted at job end.
+
+claude-code with Haiku 5.5, 5 tasks x 3 samples (`-k 3`), 4 concurrent, 90 s agent cap, 3 interleaved repetitions ($0.45):
+
+| | trials/hour mean [range] | p50 trial | agent setup p50 | agent setup, all 45 trials | passed |
+|---|---|---|---|---|---|
+| forkd + SetupSnapshots | **220** [206-231] | 43.5 s | 0.1 s | 1,074 s | 41/45 |
+| Docker `init: true` | 112 [100-121] | 112.6 s | 66.6 s | 3,154 s | 42/45 |
+
+Every forkd job beat every Docker job: 1.96x the trials per hour. 29 of 45 forkd trials were forks (samples 2 and 3 of each task; one first install failed in `dpkg`, so the next trial of that task installed instead). The gain grows with samples per task (pass@k) and shrinks to zero at `-k 1`. Docker as Harbor runs it has no equivalent. Raw data: `bench/harbor/results/2026-12-04-setup-snapshots.txt`; details in HARBOR.md step 7.
 
 ## What limits the claim
 
 - 10 tasks of 89 (86 build natively on arm64). Excluded: tasks whose solutions download large packages from the Ubuntu mirror, whose speed varies 3-10x.
 - One Mac. On a Linux server Docker runs without a VM and its overhead is lower; forkd is Mac-only.
-- The gain is a fixed saving per trial (~2-10 s): 20-30% on short trials, a few percent on long model-driven ones.
+- The gain is a fixed saving per trial (~2-10 s): 20-30% on short trials, a few percent on long model-driven ones. Setup snapshots add the agent's install time (20-110 s) on every trial after a task's first, and only when a job runs several samples per task.
 - Benchmark sandboxes run with network open to any public host (as Docker's default does); a power loss can lose the last writes to a sandbox's root image (`fsync` mode). Both in LIMITS.md.
 - Memory: forkd VMs don't return memory to the Mac once used; kept (`--keep-vm`) VMs are never stopped under pressure.
