@@ -266,7 +266,7 @@ static void apply_request(const struct request *q) {
         _exit(127);
     }
     if (!q->cwd[0] && workdir[0]) chdir(workdir);
-    for (char **e = q->env; *e; e++) {
+    for (char *const *e = q->env; *e; e++) {
         char *eq = strchr(*e, '=');
         *eq = '\0';
         setenv(*e, eq + 1, 1);
