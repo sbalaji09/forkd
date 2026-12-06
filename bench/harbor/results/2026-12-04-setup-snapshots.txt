@@ -20,3 +20,49 @@ claude-code forkd 68.6 72.7 87.9 s; docker 70.8 71.3 107.6 s
 mini-swe-agent forkd 22.4 25.3 37.8 s; docker 24.0 32.9 37.3 s
 
 # With snapshots, -n 1 -k 3 (snap-smoke-20261204-1824): claude-code agent_setup 107.9, 0.1, 0.1 s; all passed; oracle 2/2
+
+# 2026-12-05, by hand (scratchpad commit_measure.sh / fork_measure.sh): what a Docker version of setup snapshots would cost.
+# regex-log image, claude-code install as Harbor runs it (apt-get curl nodejs npm, bootstrap.sh latest).
+rep 1 start_base 0.18
+rep 1 install 76.99
+rep 1 version 2.1.337 (Claude Code)
+rep 1 commit 29.64
+rep 1 image_size 549338121
+rep 1 start_committed 0.71
+rep 1 check_in_child 0.07
+rep 2 start_base 0.15
+rep 2 install 76.99
+rep 2 version 2.1.337 (Claude Code)
+rep 2 commit 65.98
+rep 2 image_size 549337864
+rep 2 start_committed 0.62
+rep 2 check_in_child 0.07
+rep 3 start_base 0.15
+rep 3 install 1038.96
+rep 3 commit 60.99
+rep 3 image_size 353242438
+rep 3 start_committed 1.55
+rep 3 check_in_child 0.18
+# docker rep 3: install hung on the mirror and claude was not installed; its commit (61 s, 353 MB) is still a commit time.
+rep 1 create 0.06
+rep 1 first_run 0.62
+rep 1 install 882.22
+rep 1 checkpoint 0.06
+rep 1 fork 0.06
+rep 1 check_in_child (boot + run) 1.17
+rep 1 version 2.1.337 (Claude Code)
+rep 2 create 0.06
+rep 2 first_run 0.63
+rep 2 install 2434.95
+rep 2 checkpoint 0.03
+rep 2 fork 0.03
+rep 2 check_in_child (boot + run) 0.63
+rep 2 version 2.1.337 (Claude Code)
+rep 3 create 0.03
+rep 3 first_run 0.33
+rep 3 install 492.13
+rep 3 checkpoint 0.03
+rep 3 fork 0.02
+rep 3 check_in_child (boot + run) 0.55
+rep 3 version 2.1.337 (Claude Code)
+# forkd installs were slow because the Ubuntu mirror was (same night as docker rep 3); only checkpoint/fork/first-run times count.

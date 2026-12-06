@@ -55,6 +55,8 @@ claude-code with Haiku 5.5, 5 tasks x 3 samples (`-k 3`), 4 concurrent, 90 s age
 
 Every forkd job beat every Docker job: 1.96x the trials per hour. 29 of 45 forkd trials were forks (samples 2 and 3 of each task; one first install failed in `dpkg`, so the next trial of that task installed instead). The gain grows with samples per task (pass@k) and shrinks to zero at `-k 1`. Docker as Harbor runs it has no equivalent. Raw data: `bench/harbor/results/2026-12-04-setup-snapshots.txt`; details in HARBOR.md step 7.
 
+Could Docker do the same? Not in Harbor today, but `docker commit` after the agent's setup would be the equivalent. Measured by hand on `regex-log` after the claude-code install: `docker commit` 29.6, 66.0 and 61.0 s (a 549 MB image over the 139 MB base; Docker pauses the container while it commits), and a container from the committed image starts in 0.6-0.7 s. forkd: `checkpoint` 0.03-0.06 s, `fork` 0.02-0.06 s, first command in the fork 0.55-1.17 s including the VM boot. So most of the 1.96x comes from not reinstalling, which a Docker plugin built on `docker commit` could also get; forkd's own part is that saving the state costs ~50 ms instead of 30-66 s per (task, agent) pair. Estimate, not measured: in the comparison above, 15 commits at 30-66 s would put a Docker+commit run's setup at roughly 1,500-2,000 s against forkd's 1,074 s and plain Docker's 3,154 s, so its trials/hour would land between the two rows.
+
 ## What limits the claim
 
 - 10 tasks of 89 (86 build natively on arm64). Excluded: tasks whose solutions download large packages from the Ubuntu mirror, whose speed varies 3-10x.
