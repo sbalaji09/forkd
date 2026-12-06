@@ -12,6 +12,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 MODEL=${MODEL:-anthropic/claude-haiku-5-5}
 AGENT=${AGENT:-terminus-2}
 K=${K:-1}
+SIDES=${SIDES:-"forkd docker"} # configs run per rep: forkd, docker, docker-commit
 CAP_USD=${CAP_USD:-25}
 export FORKD_HOME=$BENCH/home
 TASKS=${TASKS:-"regex-log sparql-university cancel-async-tasks code-from-image sqlite-db-truncate schemelike-metacircular-eval
@@ -44,6 +45,8 @@ job() { # name env concurrency tasks...
   case $env in
     forkd) envargs="--env forkd_env:ForkdEnvironment --plugin forkd_env:SetupSnapshots" ;;
     docker) envargs="--env docker --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
+    # no --force-build: it would make the prebuilt committed image fall back to building the Dockerfile
+    docker-commit) envargs="--env docker_snapshot_env:DockerSnapshotEnvironment --plugin docker_snapshot_env:DockerSetupSnapshots --extra-docker-compose $HERE/docker-init.yaml" ;;
   esac
   echo "$(date +%s) start $name" >> "$OUT/jobs.log"
   (cd "$BENCH" && PYTHONPATH="$HERE" venv/bin/harbor run -p src/tb2 -a "$AGENT" -m "$MODEL" --env-file "$BENCH/.env" \
@@ -52,11 +55,15 @@ job() { # name env concurrency tasks...
   echo "$(python3 -I "$HERE/summarize.py" "$OUT/$name" | head -1)  spent so far \$$(spent)"
 }
 
-job smoke-forkd forkd 1 -i regex-log
-job smoke-docker docker 1 -i regex-log
+for side in $SIDES; do job "smoke-$side" "$side" 1 -i regex-log; done
+set -- $SIDES
 for rep in 1 2 3; do
-  if [ $((rep % 2)) = 1 ]; then first=forkd second=docker; else first=docker second=forkd; fi
-  job "$first-n4-r$rep" "$first" 4 -k "$K" $I
-  job "$second-n4-r$rep" "$second" 4 -k "$K" $I
+  # rotate the order: rep r starts at side r, so with 3 sides each goes first once
+  j=0
+  while [ $j -lt $# ]; do
+    eval "side=\${$(( (j + rep - 1) % $# + 1 ))}"
+    job "$side-n4-r$rep" "$side" 4 -k "$K" $I
+    j=$((j + 1))
+  done
 done
 echo "results in $OUT; python3 $HERE/compare.py $OUT; total spent \$$(spent)"
