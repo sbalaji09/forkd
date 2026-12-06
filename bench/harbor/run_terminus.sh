@@ -45,8 +45,9 @@ job() { # name env concurrency tasks...
   case $env in
     forkd) envargs="--env forkd_env:ForkdEnvironment --plugin forkd_env:SetupSnapshots" ;;
     docker) envargs="--env docker --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
-    # no --force-build: it would make the prebuilt committed image fall back to building the Dockerfile
-    docker-commit) envargs="--env docker_snapshot_env:DockerSnapshotEnvironment --plugin docker_snapshot_env:DockerSetupSnapshots --extra-docker-compose $HERE/docker-init.yaml" ;;
+    # --force-build so first trials build the Dockerfile like `docker` does (the tasks' published images aren't
+    # local, and Docker Hub rate-limits); DockerSnapshotEnvironment.start() turns it off for trials it starts from a commit
+    docker-commit) envargs="--env docker_snapshot_env:DockerSnapshotEnvironment --plugin docker_snapshot_env:DockerSetupSnapshots --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
   esac
   echo "$(date +%s) start $name" >> "$OUT/jobs.log"
   (cd "$BENCH" && PYTHONPATH="$HERE" venv/bin/harbor run -p src/tb2 -a "$AGENT" -m "$MODEL" --env-file "$BENCH/.env" \
