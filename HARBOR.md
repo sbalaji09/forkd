@@ -197,7 +197,17 @@ Each step ends in something checkable. Revise this file if a step's result chang
 
    Could Docker do the same? Not in Harbor today, but `docker commit` after the agent's setup would be the equivalent. Measured by hand on `regex-log` after the claude-code install: `docker commit` 29.6, 66.0 and 61.0 s (a 549 MB image over the 139 MB base; Docker pauses the container while it commits), and a container from the committed image starts in 0.6-0.7 s. forkd: `checkpoint` 0.03-0.06 s, `fork` 0.02-0.06 s, first command in the fork 0.55-1.17 s including the VM boot. So most of the 1.96x comes from not reinstalling, which a Docker plugin built on `docker commit` could also get; forkd's own part is that saving the state costs ~50 ms instead of 30-66 s per (task, agent) pair. Estimate, not measured: in the comparison above, 15 commits at 30-66 s would put a Docker+commit run's setup at roughly 1,500-2,000 s against forkd's 1,074 s and plain Docker's 3,154 s, so its trials/hour would land between the two rows. Measured 2026-12-05 with `docker commit`/`docker run` and `forkd checkpoint`/`fork`/`run` directly (no Harbor, no model); the install times from that night aren't usable (the Ubuntu mirror was slow: one Docker install hung for 17 min, forkd's took 8-40 min), only the snapshot steps are.
 
-   The Docker side now exists: `bench/harbor/docker_snapshot_env.py` (`DockerSnapshotEnvironment` + `DockerSetupSnapshots`) runs `docker commit` on the first trial's container after agent setup and starts later trials of that (task, agent) pair from the image. Three-way comparison, results pending: `SIDES="forkd docker docker-commit" AGENT=claude-code K=3 AGENT_TIMEOUT=0.1 TASKS="regex-log sqlite-db-truncate openssl-selfsigned-cert cancel-async-tasks sparql-university" bench/harbor/run_terminus.sh`
+   The Docker side now exists: `bench/harbor/docker_snapshot_env.py` (`DockerSnapshotEnvironment` + `DockerSetupSnapshots`) runs `docker commit` on the first trial's container after agent setup and starts later trials of that (task, agent) pair from the image. Three-way comparison: `SIDES="forkd docker docker-commit" AGENT=claude-code K=3 AGENT_TIMEOUT=0.1 TASKS="regex-log sqlite-db-truncate openssl-selfsigned-cert cancel-async-tasks sparql-university" bench/harbor/run_terminus.sh`
+
+   Run 2026-12-08 ($0.65; other Docker containers stopped):
+
+   | claude-code, `-n 4` | trials/hour mean [range] | agent setup, all 45 trials | installs per job | passed |
+   |---|---|---|---|---|
+   | Docker + `docker commit` | **185** [177-189] | 1,263 s (+ 27-38 s commit per first trial) | 6/6/6 | 43/45 |
+   | forkd + SetupSnapshots | 156 [147-163] | 1,990 s | 5/7/6 | 44/45 |
+   | Docker `init: true` | 102 [97-110] | 3,855 s | 15/15/15 | 42/45 |
+
+   Both snapshot approaches beat plain Docker by 1.5-1.8x. The order of the two is not settled: forkd's jobs drew the slow installs (regex-log 135-195 s and sparql-university up to 236 s, against 43-98 s for docker-commit), and a slow first install also lets the task's next sample start before the snapshot exists, so forkd did up to 7 installs per job. Not forkd's proxy: 4 concurrent regex-log installs, two rounds each, took 57-455 s on forkd and 62-397 s on Docker, with `apt-get update` 6-9 s on forkd and 6-120 s on Docker; it's the Ubuntu mirror. To separate the two, rerun with a local apt cache on the Mac shared by both sides, so installs stop depending on the mirror. Raw data in `bench/harbor/results/2026-12-04-setup-snapshots.txt`.
 
 ## forkd numbers to have in mind (PERF.md, README)
 

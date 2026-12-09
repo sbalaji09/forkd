@@ -66,3 +66,45 @@ rep 3 fork 0.02
 rep 3 check_in_child (boot + run) 0.55
 rep 3 version 2.1.337 (Claude Code)
 # forkd installs were slow because the Ubuntu mirror was (same night as docker rep 3); only checkpoint/fork/first-run times count.
+
+# 2026-12-08: three-way, SIDES="forkd docker docker-commit", same tasks and settings, build 76f4273, $0.65. Other Docker containers stopped for the run.
+smoke-forkd: 1 trials, 1 passed, 0 exceptions, wall 113.7 s, 32 trials/hour  spent so far $0.01
+smoke-docker: 1 trials, 1 passed, 0 exceptions, wall 138.8 s, 26 trials/hour  spent so far $0.01
+smoke-docker-commit: 1 trials, 1 passed, 0 exceptions, wall 133.8 s, 27 trials/hour  spent so far $0.01
+forkd-n4-r1: 15 trials, 14 passed, 2 exceptions, wall 341.2 s, 158 trials/hour  spent so far $0.09
+docker-n4-r1: 15 trials, 13 passed, 1 exceptions, wall 546.8 s, 99 trials/hour  spent so far $0.16
+docker-commit-n4-r1: 15 trials, 13 passed, 0 exceptions, wall 285.7 s, 189 trials/hour  spent so far $0.23
+docker-n4-r2: 15 trials, 15 passed, 0 exceptions, wall 557.2 s, 97 trials/hour  spent so far $0.31
+docker-commit-n4-r2: 15 trials, 15 passed, 0 exceptions, wall 285.9 s, 189 trials/hour  spent so far $0.37
+forkd-n4-r2: 15 trials, 15 passed, 0 exceptions, wall 330.4 s, 163 trials/hour  spent so far $0.44
+docker-commit-n4-r3: 15 trials, 15 passed, 0 exceptions, wall 304.6 s, 177 trials/hour  spent so far $0.51
+forkd-n4-r3: 15 trials, 15 passed, 0 exceptions, wall 366.4 s, 147 trials/hour  spent so far $0.58
+docker-n4-r3: 15 trials, 14 passed, 2 exceptions, wall 489.6 s, 110 trials/hour  spent so far $0.65
+results in /Users/siddharthbalaji/forkd-bench/jobs/claude-code-20261208-1855; python3 /Users/siddharthbalaji/Documents/forkd/bench/harbor/compare.py /Users/siddharthbalaji/forkd-bench/jobs/claude-code-20261208-1855; total spent $0.65
+
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | agent setup p50 / sum | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|---|
+| docker | 4 | 102 [97-110] (3) | 118.2 / 182.3 s | 2.16 s | 76.2 / 3,855 s | 6.7 s | 1.54 s | 42/45 | 8,148 MB |
+| docker-commit | 4 | 185 [177-189] (3) | 43.3 / 171.9 s | 1.23 s | 0.3 / 1,263 s | 6.8 s | 0.96 s | 43/45 | 8,148 MB |
+| forkd | 4 | 156 [147-163] (3) | 46.5 / 231.8 s | 0.50 s | 0.1 / 1,990 s | 6.5 s | 0.54 s | 44/45 | 6,877 MB |
+# installs per job: forkd 5/7/6, docker-commit 6/6/6, docker 15/15/15. commit stall (agent_setup end -> agent start) 27-38 s per first trial.
+# install times by task, s: forkd regex-log 135 157 195, sparql-university 66 129 130 150 224 236, debian/python tasks 48-78; docker-commit 43-98; docker 53-131 (one 360).
+
+# 4 concurrent regex-log installs (apt-get update + install curl nodejs npm), 1 CPU 2 GB, 2 rounds, total s:
+docker-r1-1 update=50.4 total=106.2 rc=0
+docker-r1-2 update=6.1 total=62.2 rc=0
+docker-r1-3 update=7.3 total=80.6 rc=0
+docker-r1-4 update=49.7 total=397.3 rc=0
+docker-r2-1 update=120.3 total=170.9 rc=0
+docker-r2-2 update=22.2 total=76.9 rc=0
+docker-r2-3 update=5.8 total=365.3 rc=0
+docker-r2-4 update=65.8 total=327.4 rc=0
+forkd-r1-1 update=5.7 total=66.8 rc=0
+forkd-r1-2 update=6.1 total=68.6 rc=0
+forkd-r1-3 update=5.6 total=68.1 rc=0
+forkd-r1-4 update=5.6 total=69.5 rc=0
+forkd-r2-1 update=7.2 total=455.2 rc=0
+forkd-r2-2 update=7.0 total=62.3 rc=0
+forkd-r2-3 update=9.3 total=134.0 rc=0
+forkd-r2-4 update=6.1 total=57.4 rc=0
+# both sides swing 60-455 s; forkd apt-get update 6-9 s, docker 6-120 s: mirror variance, not forkd's proxy.
