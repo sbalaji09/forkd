@@ -108,3 +108,16 @@ forkd-r2-2 update=7.0 total=62.3 rc=0
 forkd-r2-3 update=9.3 total=134.0 rc=0
 forkd-r2-4 update=6.1 total=57.4 rc=0
 # both sides swing 60-455 s; forkd apt-get update 6-9 s, docker 6-120 s: mirror variance, not forkd's proxy.
+
+# 2026-12-09: six-rep three-way, in pieces (the laptop sleeps between work windows). Valid so far:
+forkd-n4-r1: 15 trials, 14 passed, 1 exceptions, wall 269.0 s, 201 trials/hour
+docker-n4-r1: 15 trials, 15 passed, 1 exceptions, wall 468.0 s, 115 trials/hour
+docker-commit-n4-r1: 15 trials, 14 passed, 1 exceptions, wall 334.4 s, 162 trials/hour
+docker-n4-r2: 15 trials, 14 passed, 1 exceptions, wall 513.1 s, 105 trials/hour
+docker-commit-n4-r2: 15 trials, 13 passed, 0 exceptions, wall 376.6 s, 143 trials/hour
+forkd-n4-r2: 15 trials, 15 passed, 0 exceptions, wall 276.6 s, 195 trials/hour
+docker-commit-n4-r3: 15 trials, 15 passed, 1 exceptions, wall 344.9 s, 157 trials/hour
+forkd-n4-r3: 15 trials, 14 passed, 0 exceptions, wall 231.0 s, 234 trials/hour
+docker-n4-r3: 15 trials, 14 passed, 0 exceptions, wall 500.3 s, 108 trials/hour
+# r1-r2: jobs/claude-code-20261208-2324 (morning); r3: jobs/claude-code-20261209-1348 (afternoon). Dropped: that run's r3-r4 (machine asleep mid-job: setup/agent timeouts, failed apt and curl on every side) and r5 (stopped).
+# reps 4-6 pending: FIRST_REP=4 REPS=6 run_terminus.sh
