@@ -2,7 +2,7 @@
 # Model-driven runs: an agent (default Terminus-2) on the step-5 tasks, Docker (init: true) vs forkd, -n 4, 3 reps
 # with the order flipped each rep, after a one-trial smoke test on each side. forkd runs with the SetupSnapshots
 # plugin, so trials after the first of each (task, agent) pair fork from the sandbox the agent set itself up in.
-# AGENT, TASKS, K (samples per task) and AGENT_TIMEOUT (agent timeout multiplier) override the defaults.
+# AGENT, TASKS, K (samples per task), AGENT_TIMEOUT (agent timeout multiplier) and REPS override the defaults.
 # Stops before the next job once the summed cost_usd of everything it ran passes $CAP_USD. Needs ANTHROPIC_API_KEY
 # in $BENCH/.env.
 set -u
@@ -58,7 +58,7 @@ job() { # name env concurrency tasks...
 
 for side in $SIDES; do job "smoke-$side" "$side" 1 -i regex-log; done
 set -- $SIDES
-for rep in 1 2 3; do
+for rep in $(seq 1 "${REPS:-3}"); do
   # rotate the order: rep r starts at side r, so with 3 sides each goes first once
   j=0
   while [ $j -lt $# ]; do
