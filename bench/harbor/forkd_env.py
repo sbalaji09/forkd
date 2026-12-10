@@ -144,7 +144,10 @@ class ForkdEnvironment(BaseEnvironment):
         if cls._job_tag and agent_key:
             digest = hashlib.sha256(f"{image.name}\0{agent_key}".encode()).hexdigest()[:16]
             snapshot = f"setup-{cls._job_tag}-{digest}"
+            if snapshot in cls._setups and not cls._setups[snapshot].ready:
+                self.logger.info(f"waiting for {snapshot} to be built")
             setup = await acquire(cls._setups, snapshot, self._sandbox)
+            self.logger.info(f"{snapshot}: {'forking' if setup.ready else 'building'}")
 
         if setup and setup.ready:
             result = await _run(_forkd_bin(), "fork", snapshot)

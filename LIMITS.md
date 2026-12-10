@@ -330,3 +330,11 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **The key is the task image file plus Harbor's agent `concurrency_key`.** An agent without a pinned version installs whatever is latest when the job's first trial of that pair runs, and every fork gets that version.
 - [ ] **A failed `forkd fork` fails the trial**; there is no fallback to installing from scratch. A failed checkpoint only logs a warning.
 - [ ] **Docker has no equivalent in Harbor.** The comparison in HARBOR-RESULTS.md is forkd with snapshots against Docker as Harbor runs it, which installs the agent in every trial. A Docker plugin could `docker commit` after setup (measured 30-66 s per commit, a 410 MB layer for claude-code); that comparison was estimated, not run.
+
+## Apt cache for the Harbor comparison (`APT_CACHE=1`)
+
+`bench/harbor/aptcache.sh start` runs apt-cacher-ng on 127.0.0.1:3142; `run_terminus.sh` with `APT_CACHE=1` points all three configs at it.
+
+- [ ] **Only apt over plain HTTP is cached.** The claude-code installer's download and anything over HTTPS go direct. The cache serves `ports.ubuntu.com/ubuntu-ports`, `deb.debian.org/debian` and `debian-security`, and `security.debian.org`; any other host or path is refused (403), so an image whose `sources.list` points elsewhere is not sped up.
+- [ ] **The first install fills the cache.** A cold install measured 201 s for claude-code (662 upstream fetches), a warm one 29 s. Run one install before a timed comparison or the first config pays for it. Hit/miss counts come from `aptcache.sh stats` (cumulative since the container was created).
+- [ ] **Docker sets `http_proxy` for the main container only**, through `docker-aptcache.yaml`. Image builds are not proxied. Needs Docker Desktop (`host.docker.internal`).

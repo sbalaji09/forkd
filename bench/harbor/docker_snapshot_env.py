@@ -49,7 +49,12 @@ class DockerSnapshotEnvironment(DockerEnvironment):
     async def start(self, force_build: bool):
         cls = DockerSnapshotEnvironment
         image = self._snapshot_image()
-        setup = await acquire(cls._setups, image, self.session_id) if image else None
+        setup = None
+        if image:
+            if image in cls._setups and not cls._setups[image].ready:
+                self.logger.info(f"waiting for {image} to be built")
+            setup = await acquire(cls._setups, image, self.session_id)
+            self.logger.info(f"{image}: {'starting from it' if setup.ready else 'building'}")
         if setup and setup.ready:
             # the config may be shared between trials, so copy rather than mutate
             self.task_env_config = self.task_env_config.model_copy(update={"docker_image": image})
