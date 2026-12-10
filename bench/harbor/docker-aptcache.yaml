@@ -1,6 +1,8 @@
-# Sends apt (and anything else that honours http_proxy) in the main container, including docker exec sessions,
-# through bench/harbor/aptcache.sh's cache. host.docker.internal is Docker Desktop's name for the host.
+# Sends apt in the main container through bench/harbor/aptcache.sh's cache (host.docker.internal is Docker Desktop's
+# name for the host). An apt config file rather than http_proxy: Claude Code's installer applies http_proxy to its
+# HTTPS downloads too, and the cache refuses tunnels. forkd's FORKD_HTTP_CACHE likewise only carries plain HTTP.
+# FORKD_APT_PROXY_CONF is the absolute path of bench/harbor/apt-proxy.conf, set by run_terminus.sh.
 services:
   main:
-    environment:
-      http_proxy: http://host.docker.internal:3142
+    volumes:
+      - ${FORKD_APT_PROXY_CONF:?set by run_terminus.sh}:/etc/apt/apt.conf.d/01forkd-proxy:ro

@@ -140,3 +140,7 @@ docker-n4-r6: 15 trials, 15 passed, 0 exceptions, wall 546.0 s, 99 trials/hour
 | forkd | 4 | 197 [136-234] (6) | 45.5 / 165.5 s | 0.53 s | 0.1 / 2,924 s | 6.2 s | 0.63 s | 85/90 | 8,427 MB |
 # per rep (r1..r6): forkd 201 195 234 226 188 136 (installs 5 5 5 5 6 7); docker-commit 162 143 157 142 171 158 (5 6 5 6 5 5); docker 115 105 108 93 119 99 (15 each)
 # medians: forkd 198, docker-commit 157.5, docker 106.5. forkd ahead of docker-commit in 5 of 6 reps; 5 of 9 counting 2026-12-08 (forkd 158 163 147 vs docker-commit 189 189 177).
+
+# 2026-12-09 23:34, cached clean-win reps 1-3 (jobs/claude-code-20261209-2334, $0.23): INVALID for the docker configs.
+# docker-aptcache.yaml set http_proxy; Claude Code's installer applied it to HTTPS and the cache refused the tunnel, so all 90 docker trials failed in setup. forkd's reps (203, 241, 218 trials/hour, 44/45 passed) are valid but the run is redone in full so the reps stay interleaved.
+# Fixed: Docker sides get an apt config file (bench/harbor/apt-proxy.conf) instead of http_proxy. Checked: claude-code -k 2 on docker-commit, install 33.9 s with apt from the cache (694 served, 12 fetched), trial 2 from the commit in 0.2 s, both passed.

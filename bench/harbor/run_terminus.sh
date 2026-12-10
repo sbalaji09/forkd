@@ -27,6 +27,7 @@ CACHE_COMPOSE=""
 if [ -n "${APT_CACHE:-}" ]; then
   "$HERE/aptcache.sh" start || exit 1
   export FORKD_HTTP_CACHE=127.0.0.1:3142
+  export FORKD_APT_PROXY_CONF=$HERE/apt-proxy.conf
   CACHE_COMPOSE="--extra-docker-compose $HERE/docker-aptcache.yaml"
 fi
 "$REPO/forkd" daemon --pool 1 > "$OUT/daemon.log" 2>&1 &
