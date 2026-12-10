@@ -120,4 +120,23 @@ docker-commit-n4-r3: 15 trials, 15 passed, 1 exceptions, wall 344.9 s, 157 trial
 forkd-n4-r3: 15 trials, 14 passed, 0 exceptions, wall 231.0 s, 234 trials/hour
 docker-n4-r3: 15 trials, 14 passed, 0 exceptions, wall 500.3 s, 108 trials/hour
 # r1-r2: jobs/claude-code-20261208-2324 (morning); r3: jobs/claude-code-20261209-1348 (afternoon). Dropped: that run's r3-r4 (machine asleep mid-job: setup/agent timeouts, failed apt and curl on every side) and r5 (stopped).
-# reps 4-6 pending: FIRST_REP=4 REPS=6 run_terminus.sh
+# reps 4-6: see below
+# Reps 4-6 (jobs/claude-code-20261209-2101, evening, mirror slow at start: 19 MB in 33 s; $0.70):
+forkd-n4-r4: 15 trials, 15 passed, 0 exceptions, wall 238.4 s, 226 trials/hour
+docker-n4-r4: 15 trials, 13 passed, 1 exceptions, wall 578.1 s, 93 trials/hour
+docker-commit-n4-r4: 15 trials, 14 passed, 1 exceptions, wall 380.5 s, 142 trials/hour
+docker-n4-r5: 15 trials, 15 passed, 0 exceptions, wall 452.1 s, 119 trials/hour
+docker-commit-n4-r5: 15 trials, 15 passed, 0 exceptions, wall 315.0 s, 171 trials/hour
+forkd-n4-r5: 15 trials, 14 passed, 0 exceptions, wall 287.6 s, 188 trials/hour
+docker-commit-n4-r6: 15 trials, 14 passed, 1 exceptions, wall 342.6 s, 158 trials/hour
+forkd-n4-r6: 15 trials, 13 passed, 2 exceptions, wall 396.1 s, 136 trials/hour
+docker-n4-r6: 15 trials, 15 passed, 0 exceptions, wall 546.0 s, 99 trials/hour
+
+# Six valid reps merged (jobs/three-way-6reps: symlinks to the three runs, jobs.log and memory.tsv concatenated):
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | agent setup p50 / sum | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|---|
+| docker | 4 | 107 [93-119] (6) | 113.3 / 184.8 s | 2.05 s | 68.9 / 6,955 s | 6.6 s | 1.57 s | 86/90 | 8,149 MB |
+| docker-commit | 4 | 155 [142-171] (6) | 46.5 / 203.0 s | 1.29 s | 0.3 / 2,831 s | 6.4 s | 0.87 s | 85/90 | 8,149 MB |
+| forkd | 4 | 197 [136-234] (6) | 45.5 / 165.5 s | 0.53 s | 0.1 / 2,924 s | 6.2 s | 0.63 s | 85/90 | 8,427 MB |
+# per rep (r1..r6): forkd 201 195 234 226 188 136 (installs 5 5 5 5 6 7); docker-commit 162 143 157 142 171 158 (5 6 5 6 5 5); docker 115 105 108 93 119 99 (15 each)
+# medians: forkd 198, docker-commit 157.5, docker 106.5. forkd ahead of docker-commit in 5 of 6 reps; 5 of 9 counting 2026-12-08 (forkd 158 163 147 vs docker-commit 189 189 177).

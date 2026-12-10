@@ -207,7 +207,17 @@ Each step ends in something checkable. Revise this file if a step's result chang
    | forkd + SetupSnapshots | 156 [147-163] | 1,990 s | 5/7/6 | 44/45 |
    | Docker `init: true` | 102 [97-110] | 3,855 s | 15/15/15 | 42/45 |
 
-   Both snapshot approaches beat plain Docker by 1.5-1.8x. The order of the two is not settled: forkd's jobs drew the slow installs (regex-log 135-195 s and sparql-university up to 236 s, against 43-98 s for docker-commit), and a slow first install also lets the task's next sample start before the snapshot exists, so forkd did up to 7 installs per job. Not forkd's proxy: 4 concurrent regex-log installs, two rounds each, took 57-455 s on forkd and 62-397 s on Docker, with `apt-get update` 6-9 s on forkd and 6-120 s on Docker; it's the Ubuntu mirror. To separate the two, rerun with a local apt cache on the Mac shared by both sides, so installs stop depending on the mirror. Raw data in `bench/harbor/results/2026-12-04-setup-snapshots.txt`.
+   Both snapshot approaches beat plain Docker by 1.5-1.8x. The order of the two is not settled: forkd's jobs drew the slow installs (regex-log 135-195 s and sparql-university up to 236 s, against 43-98 s for docker-commit), and a slow first install also lets the task's next sample start before the snapshot exists, so forkd did up to 7 installs per job. Not forkd's proxy: 4 concurrent regex-log installs, two rounds each, took 57-455 s on forkd and 62-397 s on Docker, with `apt-get update` 6-9 s on forkd and 6-120 s on Docker; it's the Ubuntu mirror. A local apt cache would remove that noise, but forkd's proxy refuses private and local destinations by design, so a cache on the Mac is unreachable from a sandbox without weakening that rule. Settled with more repetitions instead.
+
+   Six more reps, 2026-12-09 (run in three pieces because the laptop sleeps between work windows; a first attempt's reps 3-4 ran across a sleep and were dropped for every config; $1.66 for the three attempts):
+
+   | claude-code, `-n 4`, 6 reps | trials/hour mean [range] | median | agent setup, all 90 trials | installs per job | passed |
+   |---|---|---|---|---|---|
+   | forkd + SetupSnapshots | **197** [136-234] | 198 | 2,924 s | 5-7 | 85/90 |
+   | Docker + `docker commit` | 155 [142-171] | 158 | 2,831 s (+ commit stall per first trial) | 5-6 | 85/90 |
+   | Docker `init: true` | 107 [93-119] | 107 | 6,955 s | 15 | 86/90 |
+
+   forkd was ahead of Docker + commit in 5 of the 6 reps (by 17-84 trials/hour; behind by 22 in rep 6, which had 7 installs after slow first installs). Counting the 12-08 run, forkd leads in 5 of 9 reps, and the pooled means are 183 vs 165. The dependable part of the difference is the snapshot itself: `docker commit` holds each pair's first trial for 27-38 s, forkd's checkpoint takes ~50 ms, and forkd's start + stop is ~1 s less per trial. Installs from the Ubuntu mirror swing 60-455 s per install on both sides and decide individual reps. Both snapshot approaches beat plain Docker in every rep: forkd by 1.8x, Docker + commit by 1.45x (means). Raw data in `bench/harbor/results/2026-12-04-setup-snapshots.txt`; merged run in `~/forkd-bench/jobs/three-way-6reps`.
 
 ## forkd numbers to have in mind (PERF.md, README)
 
