@@ -857,13 +857,16 @@ static void setProxyAllow(ProxyListener *proxy, NSArray<NSString *> *allow) {
 
 #define HTTP_HEAD_MAX 65536
 
+// FORKD_HTTP_CACHE=host:port, read once in main(); NULL when unset.
+static const char *httpCacheHost, *httpCachePort;
+
 // Turns "METHOD http://host[:port]/path HTTP/1.x" plus its headers into origin-form for the upstream. Host is
 // rewritten to the checked host so a forged Host header can't pick a different site on the same address.
 // *bodyLength gets the Content-Length (0 if absent), or -1 when the proxy and the server could disagree on where the
 // request ends: the upstream connection is reused for the next request, so a body the server reads differently
 // would let a second, unchecked request ride inside it.
 static BOOL parsePlainHTTP(char *request, char *end, char *host, size_t hostCap, unsigned *port, char *out, size_t cap,
-                           size_t *outLength, long long *bodyLength) {
+                           size_t *outLength, long long *bodyLength, BOOL absoluteForm) {
     char method[16], url[8192], minor[2];
     if (sscanf(request, "%15[A-Z] %8191s HTTP/1.%1[01]", method, url, minor) != 3 || strncasecmp(url, "http://", 7) != 0) return NO;
     char *authority = url + 7;
@@ -887,7 +890,9 @@ static BOOL parsePlainHTTP(char *request, char *end, char *host, size_t hostCap,
 
     *bodyLength = 0;
     BOOL sawLength = NO, closeAfter = NO;
-    int n = snprintf(out, cap, "%s %s%s HTTP/1.%s\r\n", method, rest[0] == '/' ? "" : "/", rest, minor);
+    // A cache serves a request only in absolute form, since it has no other way to know the origin.
+    int n = absoluteForm ? snprintf(out, cap, "%s http://%s%s%s HTTP/1.%s\r\n", method, host, rest[0] == '/' ? "" : "/", rest, minor)
+                         : snprintf(out, cap, "%s %s%s HTTP/1.%s\r\n", method, rest[0] == '/' ? "" : "/", rest, minor);
     char *line = strstr(request, "\r\n") + 2;
     while (n > 0 && (size_t)n < cap && line < end + 2) {
         char *eol = strstr(line, "\r\n");
@@ -941,7 +946,7 @@ static char *readHead(int fd, char *buf, size_t *length) {
 // Content-Length of body; responses are copied back unparsed. A request for another host, or one that doesn't parse,
 // ends the connection once the server has answered the earlier ones, and the client retries it on a new connection
 // that goes through every check again.
-static void relayHTTP(int fd, int upstream, const char *host, char *request, size_t length, NSString *logPath) {
+static void relayHTTP(int fd, int upstream, const char *host, char *request, size_t length, NSString *logPath, BOOL viaCache) {
     dispatch_semaphore_t responsesDone = dispatch_semaphore_create(0);
     [[[NSThread alloc] initWithBlock:^{
         char buf[16384];
@@ -965,7 +970,7 @@ static void relayHTTP(int fd, int upstream, const char *host, char *request, siz
             if (refused) appendNetworkLog(logPath, @"blocked (request) (oversized request on a kept-alive connection)");
             break;
         }
-        if (!parsePlainHTTP(request, end, next, sizeof next, &port, rewritten, sizeof rewritten, &rewrittenLength, &bodyLength) ||
+        if (!parsePlainHTTP(request, end, next, sizeof next, &port, rewritten, sizeof rewritten, &rewrittenLength, &bodyLength, viaCache) ||
             bodyLength < 0 || port != 80 || strcasecmp(next, host) != 0) {
             refused = YES;
             appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@:%u (not %s:80, or malformed, on a kept-alive connection; the client must reconnect)",
@@ -1018,7 +1023,7 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         return;
     }
     if (sscanf(request, "CONNECT %255[^: \r\n]:%u HTTP/1.", host, &port) != 2) {
-        if (!parsePlainHTTP(request, end, host, sizeof host, &port, rewritten, sizeof rewritten, &rewrittenLength, &bodyLength)) {
+        if (!parsePlainHTTP(request, end, host, sizeof host, &port, rewritten, sizeof rewritten, &rewrittenLength, &bodyLength, NO)) {
             char *lineEnd = strpbrk(request, "\r\n");
             if (lineEnd) *lineEnd = '\0';
             refuse(fd, logPath, @(request).length ? @(request) : @"(empty)", @"only CONNECT and absolute-form http:// requests are supported", "405 Method Not Allowed");
@@ -1051,6 +1056,14 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         refuse(fd, logPath, target, @"name did not resolve", "502 Bad Gateway");
         return;
     }
+    // With FORKD_HTTP_CACHE set, a plain-HTTP request that passed every check above, and whose host resolves to a
+    // public address, goes to the cache instead of that address. The cache is the one private destination allowed.
+    struct addrinfo *cache = NULL;
+    if (plainHTTP && httpCacheHost && (getaddrinfo(httpCacheHost, httpCachePort, &hints, &cache) != 0 || !cache)) {
+        freeaddrinfo(results);
+        refuse(fd, logPath, target, @"FORKD_HTTP_CACHE did not resolve", "502 Bad Gateway");
+        return;
+    }
     int upstream = -1;
     BOOL sawPrivate = NO;
     for (struct addrinfo *r = results; r && upstream < 0; r = r->ai_next) {
@@ -1058,14 +1071,17 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
             sawPrivate = YES;
             continue;
         }
-        int s = socket(r->ai_family, SOCK_STREAM, 0);
-        if (s >= 0 && connect(s, r->ai_addr, r->ai_addrlen) == 0) {
+        struct addrinfo *to = cache ?: r;
+        int s = socket(to->ai_family, SOCK_STREAM, 0);
+        if (s >= 0 && connect(s, to->ai_addr, to->ai_addrlen) == 0) {
             upstream = s;
         } else if (s >= 0) {
             close(s);
         }
     }
     freeaddrinfo(results);
+    BOOL viaCache = cache != NULL;
+    if (cache) freeaddrinfo(cache);
     if (upstream < 0) {
         refuse(fd, logPath, target, sawPrivate ? @"resolves to a private or local address" : @"could not connect",
                sawPrivate ? "403 Forbidden" : "502 Bad Gateway");
@@ -1082,9 +1098,9 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         refuse(fd, logPath, target, @"not in allowlist", "403 Forbidden");
         return;
     }
-    appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@", target]);
+    appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@%@", target, viaCache ? @" (via FORKD_HTTP_CACHE)" : @""]);
     if (plainHTTP) {
-        relayHTTP(fd, upstream, host, request, length, logPath);
+        relayHTTP(fd, upstream, host, request, length, logPath, viaCache);
     } else {
         const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
         write_all(fd, ok, strlen(ok));
@@ -2238,6 +2254,21 @@ int main(int argc, char *argv[]) {
     // compiler automatically adds cleanup for memory in heap
     hostMarks[T_MAIN] = now();
     tracing = getenv("FORKD_TRACE") != NULL;
+    const char *cacheSetting = getenv("FORKD_HTTP_CACHE");
+    if (cacheSetting && *cacheSetting) {
+        static char cacheBuf[256];
+        char *colon = strlen(cacheSetting) < sizeof cacheBuf ? strcpy(cacheBuf, cacheSetting) : NULL;
+        colon = colon ? strrchr(cacheBuf, ':') : NULL;
+        char *tail;
+        long value = colon ? strtol(colon + 1, &tail, 10) : 0;
+        if (!colon || colon == cacheBuf || colon[1] == '\0' || *tail || value < 1 || value > 65535) {
+            fprintf(stderr, "forkd: FORKD_HTTP_CACHE must be host:port, got '%s'\n", cacheSetting);
+            return 1;
+        }
+        *colon = '\0';
+        httpCacheHost = cacheBuf;
+        httpCachePort = colon + 1;
+    }
     @autoreleasepool {
         if (argc < 2) return usage();
         const char *command = argv[1];

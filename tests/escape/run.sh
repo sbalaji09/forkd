@@ -1,12 +1,23 @@
 #!/bin/sh
 # runs attacks from inside a sandbox; every attack must fail, every control must succeed
-# usage: tests/escape/run.sh   (needs a built ./forkd and guest/, and internet access for the allowed-host checks)
+# usage: tests/escape/run.sh [--cache]   (needs a built ./forkd and guest/, and internet access for the allowed-host checks)
+# --cache runs the same checks with FORKD_HTTP_CACHE pointing at a fake cache, plus checks that the cache only ever
+# sees requests that passed the proxy's checks, in absolute form.
 
 set -u
 cd "$(dirname "$0")/../.."
 FORKD=$PWD/forkd
 WORK=$(mktemp -d /tmp/forkd-escape.XXXXXX)
 export FORKD_HOME=$WORK/home
+cache=
+if [ "${1:-}" = --cache ]; then
+    cache=$WORK/cache.log
+    : > "$cache"
+    python3 "$PWD/tests/escape/fakecache.py" "$cache" "$WORK/cache.port" &
+    cachepid=$!
+    for _ in $(seq 1 50); do [ -s "$WORK/cache.port" ] && break; sleep 0.1; done
+    export FORKD_HTTP_CACHE=127.0.0.1:$(cat "$WORK/cache.port")
+fi
 passed=0
 failed=0
 
@@ -164,6 +175,36 @@ else
 fi
 kill "$daemon"
 wait "$daemon" 2>/dev/null
+
+if [ -n "$cache" ]; then
+    echo "FORKD_HTTP_CACHE=$FORKD_HTTP_CACHE"
+    : > "$cache"
+    SANDBOX=victim
+    control "plain HTTP to an allowlisted host is served by the cache" "curl -s --max-time 15 -o /dev/null http://api.github.com/some/path?q=1"
+    if grep -qx 'GET http://api.github.com/some/path?q=1 HTTP/1.1' "$cache"; then
+        echo "ok    the cache received the request in absolute form"
+        passed=$((passed + 1))
+    else
+        echo "FAIL  the cache received the request in absolute form (got: $(cat "$cache"))"
+        failed=$((failed + 1))
+    fi
+    : > "$cache"
+    attack "plain HTTP to a host that isn't allowlisted (cache on)" "curl -sf --max-time 10 http://example.com/"
+    attack "plain HTTP to port 8080 of an allowlisted host (cache on)" "curl -sf --max-time 10 http://api.github.com:8080/"
+    attack "CONNECT to a private address (cache on)" "curl -sfk --max-time 10 https://192.168.1.1/"
+    SANDBOX=wild
+    attack "plain HTTP to localhost with allow-host '*' (cache on)" "curl -sf --max-time 10 --noproxy '' -x http://127.0.0.1:3128 http://localhost/"
+    attack "plain HTTP to a private IP with allow-host '*' (cache on)" "curl -sf --max-time 10 http://10.0.0.1/"
+    if [ ! -s "$cache" ]; then
+        echo "ok    none of those reached the cache"
+        passed=$((passed + 1))
+    else
+        echo "FAIL  none of those reached the cache (got: $(cat "$cache"))"
+        failed=$((failed + 1))
+    fi
+    kill "$cachepid"
+    wait "$cachepid" 2>/dev/null
+fi
 
 echo
 echo "$passed passed, $failed failed"

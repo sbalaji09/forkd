@@ -17,6 +17,7 @@ test: proto_test.c proto.h
 
 escape-test: forkd forkd-core
 	tests/escape/run.sh
+	tests/escape/run.sh --cache
 
 keep-test: forkd forkd-core
 	tests/keep/run.sh
