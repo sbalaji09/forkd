@@ -10,6 +10,7 @@ from harbor.environments.docker.docker import (
     _sanitize_docker_compose_project_name,
 )
 from harbor.trial.hooks import TrialEvent, TrialHookEvent
+from setup_wait import Setup, abandon, acquire, building, finish
 
 _log = logging.getLogger(__name__)
 
@@ -34,9 +35,7 @@ class DockerSnapshotEnvironment(DockerEnvironment):
     # Set up by DockerSetupSnapshots; one Harbor job per process, so class-level is enough.
     _job_tag: str | None = None
     _agent_keys: dict[str, str] = {}  # session_id -> agent identity
-    _pending: dict[str, str] = {}  # session_id -> image to commit at AGENT_START
-    _claimed: set[str] = set()  # images being committed or committed
-    _ready: set[str] = set()  # images done
+    _setups: dict[str, Setup] = {}  # image -> its builder, and whether it is ready
 
     def _snapshot_image(self) -> str | None:
         cls = DockerSnapshotEnvironment
@@ -50,14 +49,17 @@ class DockerSnapshotEnvironment(DockerEnvironment):
     async def start(self, force_build: bool):
         cls = DockerSnapshotEnvironment
         image = self._snapshot_image()
-        if image in cls._ready:
+        setup = await acquire(cls._setups, image, self.session_id) if image else None
+        if setup and setup.ready:
             # the config may be shared between trials, so copy rather than mutate
             self.task_env_config = self.task_env_config.model_copy(update={"docker_image": image})
             self._env_vars.prebuilt_image_name = image
             force_build = False
-        elif image:
-            cls._pending[self.session_id] = image
-        await super().start(force_build)
+        try:
+            await super().start(force_build)
+        except BaseException:
+            abandon(cls._setups, self.session_id)
+            raise
 
 
 class DockerSetupSnapshots:
@@ -71,6 +73,7 @@ class DockerSetupSnapshots:
         DockerSnapshotEnvironment._job_tag = uuid.uuid4().hex[:8]
         job.add_hook(TrialEvent.START, self._note_agent)
         job.add_hook(TrialEvent.AGENT_START, self._commit)
+        job.add_hook(TrialEvent.END, self._release)
 
     @staticmethod
     def _session(event: TrialHookEvent) -> str:
@@ -84,10 +87,9 @@ class DockerSetupSnapshots:
     async def _commit(self, event: TrialHookEvent) -> None:
         cls = DockerSnapshotEnvironment
         session = self._session(event)
-        image = cls._pending.pop(session, None)
-        if image is None or image in cls._claimed:
+        image = building(cls._setups, session)
+        if image is None:
             return
-        cls._claimed.add(image)
         project = _sanitize_docker_compose_project_name(session)
         code, out, err = await _docker(
             "ps", "-q",
@@ -105,11 +107,16 @@ class DockerSetupSnapshots:
                 container, image,
             )  # fmt: skip
             if code == 0:
-                cls._ready.add(image)
+                finish(cls._setups, image, session, ready=True)
                 return
         _log.warning(f"docker commit for {session} failed: {err or 'no container'}")
+        finish(cls._setups, image, session, ready=False)
+
+    async def _release(self, event: TrialHookEvent) -> None:
+        # a builder whose agent never started would leave its waiters hanging; the next one builds instead
+        abandon(DockerSnapshotEnvironment._setups, self._session(event))
 
     async def on_job_end(self, job_result: Any) -> None:
         # a setup can leave credentials on disk, so images must not outlive the job
-        for image in DockerSnapshotEnvironment._claimed:
+        for image in DockerSnapshotEnvironment._setups:
             await _docker("rmi", "--force", image)

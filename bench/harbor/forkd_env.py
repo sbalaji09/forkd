@@ -22,6 +22,7 @@ from harbor.environments.definition import (
     require_agent_environment_definition,
 )
 from harbor.trial.hooks import TrialEvent, TrialHookEvent
+from setup_wait import Setup, abandon, acquire, building, finish
 
 _REPO = Path(__file__).resolve().parents[2]
 _BENCH = Path.home() / "forkd-bench"
@@ -74,9 +75,7 @@ class ForkdEnvironment(BaseEnvironment):
     # Set up by SetupSnapshots; one Harbor job per process, so class-level is enough.
     _job_tag: str | None = None
     _agent_keys: dict[str, str] = {}  # sandbox -> agent identity
-    _pending: dict[str, str] = {}  # sandbox -> snapshot to take at AGENT_START
-    _claimed: set[str] = set()  # snapshots being taken or taken
-    _ready: set[str] = set()  # snapshots done
+    _setups: dict[str, Setup] = {}  # snapshot name -> its builder, and whether it is ready
 
     @classmethod
     @override
@@ -141,12 +140,13 @@ class ForkdEnvironment(BaseEnvironment):
         image = await self._ensure_image()
         cls = ForkdEnvironment
         agent_key = cls._agent_keys.get(self._sandbox)
-        snapshot = None
+        snapshot = setup = None
         if cls._job_tag and agent_key:
             digest = hashlib.sha256(f"{image.name}\0{agent_key}".encode()).hexdigest()[:16]
             snapshot = f"setup-{cls._job_tag}-{digest}"
+            setup = await acquire(cls._setups, snapshot, self._sandbox)
 
-        if snapshot in cls._ready:
+        if setup and setup.ready:
             result = await _run(_forkd_bin(), "fork", snapshot)
             self._sandbox = result.stdout.strip()
             self._forked = True
@@ -168,9 +168,11 @@ class ForkdEnvironment(BaseEnvironment):
                 create += ["--cpus", str(math.ceil(cpus))]
             if (memory_mb := self._effective_memory_mb) is not None:
                 create += ["--memory", str(memory_mb)]
-            await _run(*create)
-            if snapshot:
-                cls._pending[self._sandbox] = snapshot
+            try:
+                await _run(*create)
+            except BaseException:
+                abandon(cls._setups, self._sandbox)
+                raise
 
         await self.ensure_dirs(self._mount_targets(writable_only=True))
         await self._upload_environment_dir_after_start()
@@ -293,6 +295,7 @@ class SetupSnapshots:
         cls._job_tag = uuid.uuid4().hex[:8]
         job.add_hook(TrialEvent.START, self._note_agent)
         job.add_hook(TrialEvent.AGENT_START, self._checkpoint)
+        job.add_hook(TrialEvent.END, self._release)
 
     async def _note_agent(self, event: TrialHookEvent) -> None:
         ForkdEnvironment._agent_keys[_sandbox_name(event.config.trial_name)] = (
@@ -302,17 +305,20 @@ class SetupSnapshots:
     async def _checkpoint(self, event: TrialHookEvent) -> None:
         cls = ForkdEnvironment
         sandbox = _sandbox_name(event.config.trial_name)
-        snapshot = cls._pending.pop(sandbox, None)
-        if snapshot is None or snapshot in cls._claimed:
+        snapshot = building(cls._setups, sandbox)
+        if snapshot is None:
             return
-        cls._claimed.add(snapshot)
         result = await _run(_forkd_bin(), "checkpoint", sandbox, "--name", snapshot, check=False)
-        if result.return_code == 0:
-            cls._ready.add(snapshot)
-        else:
+        if result.return_code != 0:
             _log.warning(f"forkd checkpoint {sandbox} failed: {result.stderr}")
+            await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
+        finish(cls._setups, snapshot, sandbox, result.return_code == 0)
+
+    async def _release(self, event: TrialHookEvent) -> None:
+        # a builder whose agent never started would leave its waiters hanging; the next one builds instead
+        abandon(ForkdEnvironment._setups, _sandbox_name(event.config.trial_name))
 
     async def on_job_end(self, job_result: Any) -> None:
         # a setup can leave credentials on disk, so checkpoints must not outlive the job
-        for snapshot in ForkdEnvironment._claimed:
+        for snapshot in ForkdEnvironment._setups:
             await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
