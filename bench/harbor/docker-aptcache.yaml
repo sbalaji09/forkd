@@ -1,0 +1,6 @@
+# Sends apt (and anything else that honours http_proxy) in the main container, including docker exec sessions,
+# through bench/harbor/aptcache.sh's cache. host.docker.internal is Docker Desktop's name for the host.
+services:
+  main:
+    environment:
+      http_proxy: http://host.docker.internal:3142

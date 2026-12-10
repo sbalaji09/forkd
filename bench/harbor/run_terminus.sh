@@ -3,6 +3,8 @@
 # with the order flipped each rep, after a one-trial smoke test on each side. forkd runs with the SetupSnapshots
 # plugin, so trials after the first of each (task, agent) pair fork from the sandbox the agent set itself up in.
 # AGENT, TASKS, K (samples per task), AGENT_TIMEOUT (agent timeout multiplier), REPS and FIRST_REP (to continue a run) override the defaults.
+# APT_CACHE=1 starts the apt cache (aptcache.sh) and sends every config's apt through it: forkd via FORKD_HTTP_CACHE,
+# Docker via docker-aptcache.yaml. Installs then stop depending on the Ubuntu mirror's speed.
 # Stops before the next job once the summed cost_usd of everything it ran passes $CAP_USD. Needs ANTHROPIC_API_KEY
 # in $BENCH/.env.
 set -u
@@ -21,6 +23,12 @@ I=""; for t in $TASKS; do I="$I -i $t"; done
 OUT=$BENCH/jobs/$AGENT-$(date +%Y%m%d-%H%M)
 mkdir -p "$OUT"
 
+CACHE_COMPOSE=""
+if [ -n "${APT_CACHE:-}" ]; then
+  "$HERE/aptcache.sh" start || exit 1
+  export FORKD_HTTP_CACHE=127.0.0.1:3142
+  CACHE_COMPOSE="--extra-docker-compose $HERE/docker-aptcache.yaml"
+fi
 "$REPO/forkd" daemon --pool 1 > "$OUT/daemon.log" 2>&1 &
 DAEMON=$!
 python3 -I "$HERE/memsample.py" "$FORKD_HOME" 5 > "$OUT/memory.tsv" &
@@ -44,10 +52,10 @@ job() { # name env concurrency tasks...
   if [ "$over" = True ]; then echo "stopping before $name: spent \$$(spent) > cap \$$CAP_USD"; exit 0; fi
   case $env in
     forkd) envargs="--env forkd_env:ForkdEnvironment --plugin forkd_env:SetupSnapshots" ;;
-    docker) envargs="--env docker --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
+    docker) envargs="--env docker --force-build --extra-docker-compose $HERE/docker-init.yaml $CACHE_COMPOSE" ;;
     # --force-build so first trials build the Dockerfile like `docker` does (the tasks' published images aren't
     # local, and Docker Hub rate-limits); DockerSnapshotEnvironment.start() turns it off for trials it starts from a commit
-    docker-commit) envargs="--env docker_snapshot_env:DockerSnapshotEnvironment --plugin docker_snapshot_env:DockerSetupSnapshots --force-build --extra-docker-compose $HERE/docker-init.yaml" ;;
+    docker-commit) envargs="--env docker_snapshot_env:DockerSnapshotEnvironment --plugin docker_snapshot_env:DockerSetupSnapshots --force-build --extra-docker-compose $HERE/docker-init.yaml $CACHE_COMPOSE" ;;
   esac
   echo "$(date +%s) start $name" >> "$OUT/jobs.log"
   (cd "$BENCH" && PYTHONPATH="$HERE" venv/bin/harbor run -p src/tb2 -a "$AGENT" -m "$MODEL" --env-file "$BENCH/.env" \
