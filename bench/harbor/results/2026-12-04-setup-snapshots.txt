@@ -144,3 +144,34 @@ docker-n4-r6: 15 trials, 15 passed, 0 exceptions, wall 546.0 s, 99 trials/hour
 # 2026-12-09 23:34, cached clean-win reps 1-3 (jobs/claude-code-20261209-2334, $0.23): INVALID for the docker configs.
 # docker-aptcache.yaml set http_proxy; Claude Code's installer applied it to HTTPS and the cache refused the tunnel, so all 90 docker trials failed in setup. forkd's reps (203, 241, 218 trials/hour, 44/45 passed) are valid but the run is redone in full so the reps stay interleaved.
 # Fixed: Docker sides get an apt config file (bench/harbor/apt-proxy.conf) instead of http_proxy. Checked: claude-code -k 2 on docker-commit, install 33.9 s with apt from the cache (694 served, 12 fetched), trial 2 from the commit in 0.2 s, both passed.
+
+# 2026-12-10 10:45, CLEAN-WIN RUN (criterion fixed beforehand in HARBOR.md): APT_CACHE=1 (apt-only on the Docker side), Docker classic overlay2 store, wait-for-snapshot in both plugins, 6 reps rotated, build 0ce577d, $1.37.
+smoke-forkd: 1 trials, 1 passed, 0 exceptions, wall 72.5 s, 50 trials/hour
+smoke-docker: 1 trials, 1 passed, 0 exceptions, wall 82.1 s, 44 trials/hour
+smoke-docker-commit: 1 trials, 1 passed, 0 exceptions, wall 91.3 s, 39 trials/hour
+forkd-n4-r1: 15 trials, 14 passed, 1 exceptions, wall 255.3 s, 211 trials/hour
+docker-n4-r1: 15 trials, 15 passed, 1 exceptions, wall 471.5 s, 115 trials/hour
+docker-commit-n4-r1: 15 trials, 13 passed, 1 exceptions, wall 255.7 s, 211 trials/hour
+docker-n4-r2: 15 trials, 14 passed, 0 exceptions, wall 395.5 s, 137 trials/hour
+docker-commit-n4-r2: 15 trials, 15 passed, 0 exceptions, wall 243.9 s, 221 trials/hour
+forkd-n4-r2: 15 trials, 15 passed, 0 exceptions, wall 194.9 s, 277 trials/hour
+docker-commit-n4-r3: 15 trials, 14 passed, 2 exceptions, wall 308.1 s, 175 trials/hour
+forkd-n4-r3: 15 trials, 15 passed, 0 exceptions, wall 205.3 s, 263 trials/hour
+docker-n4-r3: 15 trials, 14 passed, 1 exceptions, wall 461.3 s, 117 trials/hour
+forkd-n4-r4: 15 trials, 14 passed, 0 exceptions, wall 222.1 s, 243 trials/hour
+docker-n4-r4: 15 trials, 15 passed, 0 exceptions, wall 386.2 s, 140 trials/hour
+docker-commit-n4-r4: 15 trials, 14 passed, 1 exceptions, wall 271.7 s, 199 trials/hour
+docker-n4-r5: 15 trials, 15 passed, 1 exceptions, wall 366.9 s, 147 trials/hour
+docker-commit-n4-r5: 15 trials, 15 passed, 0 exceptions, wall 237.7 s, 227 trials/hour
+forkd-n4-r5: 15 trials, 15 passed, 0 exceptions, wall 221.7 s, 244 trials/hour
+docker-commit-n4-r6: 15 trials, 15 passed, 0 exceptions, wall 261.6 s, 206 trials/hour
+forkd-n4-r6: 15 trials, 15 passed, 1 exceptions, wall 250.2 s, 216 trials/hour
+docker-n4-r6: 15 trials, 15 passed, 0 exceptions, wall 394.7 s, 137 trials/hour
+| config | concurrent | trials/hour mean [range] (jobs) | trial p50 / p95 | start p50 | agent setup p50 / sum | verifier p50 | stop p50 | passed | peak VM memory |
+|---|---|---|---|---|---|---|---|---|---|
+| docker | 4 | 132 [115-147] (6) | 91.1 / 169.4 s | 1.58 s | 52.3 / 5,220 s | 6.5 s | 0.92 s | 88/90 | 8,149 MB |
+| docker-commit | 4 | 207 [175-227] (6) | 44.8 / 138.8 s | 1.01 s | 0.2 / 1,679 s | 6.2 s | 0.50 s | 86/90 | 8,149 MB |
+| forkd | 4 | 242 [211-277] (6) | 48.0 / 104.4 s | 0.69 s | 0.1 / 1,509 s | 6.5 s | 0.77 s | 88/90 | 8,464 MB |
+# per rep: forkd 211.5 277.1 263.1 243.1 243.6 215.9; docker-commit 211.1 221.4 175.3 198.7 227.2 206.4; docker 114.5 136.5 117.1 139.8 147.2 136.8
+# forkd - docker-commit: +0.3 +55.7 +87.8 +44.4 +16.4 +9.4 (6 of 6; rep 1 is 0.4 s of wall time); mean +35.7, 95% bootstrap CI [13.0, 60.7] (100k resamples, seed 1); sign test p = 1/64
+# installs: 5 per job on forkd and docker-commit, 15 on docker; every install 33-77 s on forkd and docker-commit (cache: 176,511 of 179,935 requests served from cache). Exceptions: agent timeouts at the 90 s cap only.

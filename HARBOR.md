@@ -221,6 +221,16 @@ Each step ends in something checkable. Revise this file if a step's result chang
 
    **Clean-win run, criterion fixed before measuring (2026-12-09).** Changes: Docker on its fastest commit path (classic overlay2 image store: `docker commit` after the claude-code install 9.1-9.6 s, against 29.0-32.4 s with the containerd store used above); one apt-cacher-ng cache on the Mac for all three configs, restricted to the Ubuntu and Debian mirrors (`APT_CACHE=1`; forkd reaches it through the opt-in `FORKD_HTTP_CACHE`), warmed before the run so installs stop depending on the mirror; and later trials of a pair wait for its snapshot instead of installing again, in both plugins. Same 5 tasks, claude-code, `-k 3 -n 4`, 90 s agent cap, 6 reps with the order rotated. forkd counts as a clean win over Docker + commit only if it is ahead in all 6 reps and the 95% bootstrap interval of the per-rep difference in trials/hour excludes zero; otherwise the result is reported as measured.
 
+   Result (2026-12-10, $1.37; a first attempt on 2026-12-09 was invalid for both Docker configs because the cache override set `http_proxy`, which Claude Code's installer applied to its HTTPS download; fixed by an apt-only config file, matching forkd's plain-HTTP-only forwarding):
+
+   | claude-code, `-n 4`, 6 reps, cached installs | trials/hour mean [range] | p50 trial | agent setup, all 90 trials | installs per job | passed |
+   |---|---|---|---|---|---|
+   | forkd + SetupSnapshots | **242** [211-277] | 48.0 s | 1,509 s | 5 | 88/90 |
+   | Docker + `docker commit` (classic store) | 207 [175-227] | 44.8 s | 1,679 s | 5 | 86/90 |
+   | Docker `init: true` (classic store) | 132 [115-147] | 91.1 s | 5,220 s | 15 | 88/90 |
+
+   **Criterion met.** forkd was ahead of Docker + commit in all 6 reps (+0.3, +55.7, +87.8, +44.4, +16.4, +9.4 trials/hour; rep 1 is a near tie, 0.4 s of wall time); mean difference +35.7 trials/hour, 95% bootstrap interval [13.0, 60.7]; 6 of 6 has p = 1/64 under a sign test. forkd does 1.17x the trials/hour of Docker with its fastest commit path and 1.84x plain Docker. With the cache, every install took 33-77 s on both snapshot configs and each did exactly 5 installs per job, so what is left is the snapshot and the sandbox: a 9-10 s `docker commit` that holds each pair's first trial against a ~50 ms checkpoint, and about 0.3 s less start + stop per trial (forkd 0.69 + 0.77 s p50, Docker + commit 1.01 + 0.50 s, with plain Docker's stop slower at 0.92 s).
+
 ## forkd numbers to have in mind (PERF.md, README)
 
 `create` of a 17,846-file repo ~350 ms; first `run` on a sandbox 4.3 ms busy / 13.5 ms after idle; repeat run 2.5 / 11.6 ms; `forkd mcp` repeat 274 µs / 3.1 ms; pool refill ~0.32 s per VM; 8 agents started in 2.9 s against 19.4 s for git worktree + APFS clone + Docker. Kept VM: 123 MB footprint at rest, grows with use, stopped after 5 min idle or under memory pressure.
