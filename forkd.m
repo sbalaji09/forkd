@@ -1111,6 +1111,15 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
             secret.sandboxId = id;
             [made addObject:secret];
         }
+        // Replacement is one value at a time, so a value that contains another would be swapped only in part and
+        // leave a fragment of the real key in the guest; refuse the pair instead of picking an order.
+        for (Secret *x in made) {
+            for (Secret *y in made) {
+                if (x != y && memmem(x.value.bytes, x.value.length, y.value.bytes, y.value.length)) {
+                    return replyLine(client, [NSString stringWithFormat:@"error\t%@ contains %@: one secret's value must not contain another's", x.name, y.name]);
+                }
+            }
+        }
         @synchronized (secretRegistry) {
             secretRegistry[sandbox] = made;
         }

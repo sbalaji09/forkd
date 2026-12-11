@@ -211,6 +211,12 @@ cp "$WORK/r2.meta" "$FORKD_HOME/sandboxes/r2/meta"
 refuse "a sandbox whose meta no longer carries the id it was registered under gets no secrets, even if the daemon still holds them" sh -c "printf 'swap r2\\t00\\n' | nc -U '$FORKD_HOME/daemon.sock' | grep -q '^ok'"
 "$F" rm r2 r2.0 >/dev/null 2>&1
 
+echo "overlapping values"
+export OVERLAP_A=sk-overlap-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+export OVERLAP_B=${OVERLAP_A}-longer
+refuse "two secrets where one value contains the other are refused" "$F" create "$WORK/repo" --name ov1 --secret OVERLAP_A=$HOST --secret OVERLAP_B=$HOST
+check "...and leave no sandbox behind" test ! -e "$FORKD_HOME/sandboxes/ov1"
+
 echo "guest trust"
 "$F" create "$WORK/repo" --name plain >/dev/null 2>&1
 check "curl trusts the CA with no flags" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" | grep -q \"\$MY_TOKEN\""
