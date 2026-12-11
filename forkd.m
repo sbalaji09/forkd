@@ -284,7 +284,10 @@ static int removeTreeLater(NSString *dir) {
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT);
-    char *argv[] = { "sh", "-c", "read -r d; [ -n \"$d\" ] || exit 0; find \"$d\" -type d -exec chmod u+w {} +; rm -rf \"$d\"", NULL };
+    // Only a whole line naming a tmp/rm-<digits> entry is deleted, so a short write can never aim rm at a parent.
+    char *argv[] = { "sh", "-c",
+                     "read -r d || exit 0; case \"$d\" in */tmp/rm-*[!0-9]*|*/tmp/rm-) exit 0;; */tmp/rm-*) ;; *) exit 0;; esac; "
+                     "find \"$d\" -type d -exec chmod u+w {} +; rm -rf \"$d\"", NULL };
     pid_t pid;
     int rc = posix_spawn(&pid, "/bin/sh", &actions, &attr, argv, environ);
     posix_spawn_file_actions_destroy(&actions);
@@ -296,8 +299,8 @@ static int removeTreeLater(NSString *dir) {
         NSString *dest = [tmp stringByAppendingPathComponent:[NSString stringWithFormat:@"rm-%d", pid]];
         moved = rename(dir.UTF8String, dest.UTF8String);
         if (moved == 0) {
-            NSString *line = [dest stringByAppendingString:@"\n"];
-            (void)write(gate[1], line.UTF8String, line.length);
+            const char *line = [dest stringByAppendingString:@"\n"].UTF8String;
+            (void)write(gate[1], line, strlen(line));
         }
     }
     close(gate[1]);
