@@ -1666,6 +1666,18 @@ static void terminateTLS(int fd, ProxyListener *proxy, NSString *name, const str
         refuse(fd, logPath, [name stringByAppendingString:@":443"], @"couldn't load the certificate for this secret host", "502 Bad Gateway");
         return;
     }
+    // The socket the guest's bytes go through. It is bound before the listener exists so its port is known to the
+    // accept handler: only a connection that comes from this port is the proxy's own, anyone else on 127.0.0.1 is cancelled.
+    int loop = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in local = { .sin_family = AF_INET, .sin_len = sizeof local };
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t localLength = sizeof local;
+    if (loop < 0 || bind(loop, (struct sockaddr *)&local, sizeof local) != 0 || getsockname(loop, (struct sockaddr *)&local, &localLength) != 0) {
+        if (loop >= 0) close(loop);
+        refuse(fd, logPath, [name stringByAppendingString:@":443"], @"TLS listener did not start", "502 Bad Gateway");
+        return;
+    }
+    uint16_t loopPort = ntohs(local.sin_port);
     // one-shot listener on loopback, bound to this host's certificate
     nw_listener_t listener = nw_listener_create(({
         nw_parameters_t p = tlsParameters(YES, identity, nil);
@@ -1680,7 +1692,10 @@ static void terminateTLS(int fd, ProxyListener *proxy, NSString *name, const str
         if (state == nw_listener_state_ready || state == nw_listener_state_failed) dispatch_semaphore_signal(listening);
     });
     nw_listener_set_new_connection_handler(listener, ^(nw_connection_t c) {
-        if (guest) {
+        nw_endpoint_t remote = nw_connection_copy_endpoint(c);
+        const struct sockaddr_in *from = remote ? (const struct sockaddr_in *)nw_endpoint_get_address(remote) : NULL;
+        BOOL mine = from && from->sin_family == AF_INET && from->sin_port == htons(loopPort) && from->sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+        if (guest || !mine) {
             nw_connection_cancel(c);
             return;
         }
@@ -1701,14 +1716,21 @@ static void terminateTLS(int fd, ProxyListener *proxy, NSString *name, const str
     if (dispatch_semaphore_wait(listening, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0) port = nw_listener_get_port(listener);
     if (port == 0) {
         nw_listener_cancel(listener);
+        close(loop);
         refuse(fd, logPath, [name stringByAppendingString:@":443"], @"TLS listener did not start", "502 Bad Gateway");
         return;
     }
-    int loop = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(port), .sin_len = sizeof local };
-    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (loop < 0 || connect(loop, (struct sockaddr *)&local, sizeof local) != 0) {
-        if (loop >= 0) close(loop);
+#ifdef FORKD_TESTING
+    // tests/escape/secrets.sh: while this file exists, publish the listener's port and wait, so a test client can race it
+    NSString *hold = [forkdHome() stringByAppendingPathComponent:@"test-hold"];
+    if (access(hold.UTF8String, F_OK) == 0) {
+        [[NSString stringWithFormat:@"%u", port] writeToFile:[forkdHome() stringByAppendingPathComponent:@"test-port"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        usleep(1500000);
+    }
+#endif
+    local.sin_port = htons(port);
+    if (connect(loop, (struct sockaddr *)&local, sizeof local) != 0) {
+        close(loop);
         nw_listener_cancel(listener);
         refuse(fd, logPath, [name stringByAppendingString:@":443"], @"TLS listener did not accept", "502 Bad Gateway");
         return;

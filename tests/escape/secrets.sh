@@ -259,6 +259,40 @@ PY
 check "a request that follows the end of a body in the same read is not dropped" "$F" run s2 -- python3 /workspace/pipe.py
 check "...and the server saw both" test "$(grep -c '"path": "/one"\|"path": "/two"' "$SRVLOG")" = 2
 
+echo "the one-shot TLS listener"
+cat > "$WORK/racer.py" <<'PY'
+import socket, ssl, sys, time
+port_file = sys.argv[1]
+for _ in range(100):
+    try:
+        port = int(open(port_file).read())
+        break
+    except (OSError, ValueError):
+        time.sleep(0.02)
+else:
+    sys.exit(2)
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+c.check_hostname = False
+c.verify_mode = ssl.CERT_NONE
+try:
+    t = c.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=3), server_hostname="secret.test")
+    t.sendall(b"GET /raced HTTP/1.1\r\nHost: secret.test\r\nx-api-key: x\r\n\r\n")
+    sys.exit(0 if t.recv(100).startswith(b"HTTP/1.1") else 1)
+except (OSError, ssl.SSLError):
+    sys.exit(1)
+PY
+touch "$FORKD_HOME/test-hold"
+rm -f "$FORKD_HOME/test-port"
+python3 "$WORK/racer.py" "$FORKD_HOME/test-port" &
+racer=$!
+: > "$SRVLOG"
+check "the guest's own connection works while a local process races for the listener" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" >/dev/null"
+wait "$racer"
+racer_rc=$?
+if [ "$racer_rc" = 1 ]; then ok "a local client that connects to the loopback listener first is refused"; else bad "a local client that connects to the loopback listener first is refused (exit $racer_rc: 0 served, 2 no listener port seen)"; fi
+refuse "...and the racer's request never reached the server" served '"/raced"'
+rm -f "$FORKD_HOME/test-hold"
+
 echo "guest trust"
 "$F" create "$WORK/repo" --name plain >/dev/null 2>&1
 check "curl trusts the CA with no flags" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" | grep -q \"\$MY_TOKEN\""
