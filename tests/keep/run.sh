@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 WORK=$(mktemp -d /tmp/forkd-keep.XXXXXX)
 mkdir -p "$WORK/bin" "$WORK/repo"
 clang -O2 -Wall forkd.c run.c -o "$WORK/bin/forkd"
-clang -fobjc-arc -Wall -DVM_IDLE_SECONDS=2 -framework Foundation -framework Virtualization forkd.m run.c -o "$WORK/bin/forkd-core"
+clang -fobjc-arc -Wall -DVM_IDLE_SECONDS=2 -framework Foundation -framework Virtualization -framework Network -framework Security forkd.m run.c -o "$WORK/bin/forkd-core"
 codesign -s - --entitlements forkd.entitlements -f "$WORK/bin/forkd-core" 2>/dev/null
 ln -s "$PWD/guest" "$WORK/bin/guest"
 export FORKD_HOME=$WORK/home

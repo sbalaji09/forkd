@@ -4,7 +4,7 @@ forkd: forkd.c run.c run.h proto.h
 	clang -O2 -Wall forkd.c run.c -o forkd
 
 forkd-core: forkd.m run.c run.h proto.h forkd.entitlements
-	clang -fobjc-arc -Wall -framework Foundation -framework Virtualization forkd.m run.c -o forkd-core
+	clang -fobjc-arc -Wall -framework Foundation -framework Virtualization -framework Network -framework Security forkd.m run.c -o forkd-core
 	codesign -s - --entitlements forkd.entitlements -f forkd-core
 
 guest:
@@ -18,6 +18,7 @@ test: proto_test.c proto.h
 escape-test: forkd forkd-core
 	tests/escape/run.sh
 	tests/escape/run.sh --cache
+	tests/escape/secrets.sh
 
 keep-test: forkd forkd-core
 	tests/keep/run.sh

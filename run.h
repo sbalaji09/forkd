@@ -34,6 +34,8 @@ int validHostPattern(const char *pattern);
 int isDirectory(const char *path);
 int lockSandbox(const char *name, const char *command);
 int daemonAddress(struct sockaddr_un *addr);
+char *hexEncode(const void *data, size_t length);
+unsigned char *hexDecode(const char *hex, size_t hexLength, size_t *length);
 
 int prepareRun(int argc, char *argv[], int shell, struct runRequest *r);
 int daemonConnect(void);

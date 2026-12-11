@@ -112,7 +112,7 @@ static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
 
 static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name,
                               NSMutableArray<NSString *> *allow, const char **image, const char **cpus, const char **memory,
-                              BOOL *keepVM) {
+                              BOOL *keepVM, NSMutableArray<NSString *> *secrets) {
     *target = NULL;
     *name = NULL;
     for (int i = 1; i < argc; i++) {
@@ -126,6 +126,8 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
             *cpus = argv[++i];
         } else if (memory && strcmp(argv[i], "--memory") == 0 && i + 1 < argc) {
             *memory = argv[++i];
+        } else if (secrets && strcmp(argv[i], "--secret") == 0 && i + 1 < argc) {
+            [secrets addObject:@(argv[++i])];
         } else if (strcmp(argv[i], "--allow-host") == 0 && i + 1 < argc) {
             if (addAllowHost(allow, argv[++i]) != 0) return -1;
         } else if (!*target && argv[i][0] != '-') {
@@ -139,7 +141,7 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
 
 static int cmdInit(int argc, char *argv[]) {
     const char *repo, *name;
-    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil, nil) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil, nil, nil) != 0) return usage();
     char real[PATH_MAX];
     if (!realpath(repo, real) || !isDirectory(real)) {
         fprintf(stderr, "forkd: %s is not a directory\n", repo);
@@ -162,12 +164,16 @@ static int cmdInit(int argc, char *argv[]) {
 }
 
 static int removeTree(NSString *path);
+static NSString *daemonLine(NSString *request);
+static NSString *defaultSecretHost(NSString *name);
+static BOOL validEnvName(NSString *name);
+static BOOL validSecretHost(NSString *host);
 
 static int cmdCreate(int argc, char *argv[]) {
     const char *source, *name, *image = NULL, *cpusArg = NULL, *memoryArg = NULL;
     BOOL keepVM = NO;
-    NSMutableArray<NSString *> *allow = [NSMutableArray array];
-    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg, &keepVM) != 0) return usage();
+    NSMutableArray<NSString *> *allow = [NSMutableArray array], *secretSpecs = [NSMutableArray array];
+    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg, &keepVM, secretSpecs) != 0) return usage();
     long cpus = cpusArg ? strtol(cpusArg, NULL, 10) : 0, memory = memoryArg ? strtol(memoryArg, NULL, 10) : 0;
     if ((cpusArg && (cpus < (long)VZVirtualMachineConfiguration.minimumAllowedCPUCount || cpus > (long)VZVirtualMachineConfiguration.maximumAllowedCPUCount)) ||
         (memoryArg && (memory < (long)(VZVirtualMachineConfiguration.minimumAllowedMemorySize >> 20) || memory > (long)(VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20)))) {
@@ -201,6 +207,35 @@ static int cmdCreate(int argc, char *argv[]) {
         fprintf(stderr, "forkd: sandbox '%s' already exists\n", sandbox.UTF8String);
         return 1;
     }
+    // --secret NAME[=host]: the value comes from this process's environment and goes to the daemon only
+    NSMutableArray<NSString *> *secretMeta = [NSMutableArray array], *secretEntries = [NSMutableArray array];
+    for (NSString *spec in secretSpecs) {
+        NSRange eq = [spec rangeOfString:@"="];
+        NSString *secretName = eq.location == NSNotFound ? spec : [spec substringToIndex:eq.location];
+        NSString *host = eq.location == NSNotFound ? defaultSecretHost(secretName) : [spec substringFromIndex:eq.location + 1].lowercaseString;
+        const char *value = validEnvName(secretName) ? getenv(secretName.UTF8String) : NULL;
+        if (!validEnvName(secretName) || !host || !validSecretHost(host)) {
+            fprintf(stderr, "forkd: invalid --secret '%s' (want NAME or NAME=host; only ANTHROPIC_API_KEY and OPENAI_API_KEY have a default host)\n", spec.UTF8String);
+            return 2;
+        }
+        if (!value || !*value) {
+            fprintf(stderr, "forkd: --secret %s: %s is not set in this environment\n", secretName.UTF8String, secretName.UTF8String);
+            return 2;
+        }
+        char *hex = hexEncode(value, strlen(value));
+        [secretEntries addObject:[NSString stringWithFormat:@"%@:%@:%s", secretName, host, hex]];
+        memset(hex, 0, strlen(hex));
+        free(hex);
+        [secretMeta addObject:[NSString stringWithFormat:@"%@@%@", secretName, host]];
+    }
+    if (secretSpecs.count) {
+        int probe = daemonConnect();
+        if (probe < 0) {
+            fprintf(stderr, "forkd: --secret needs the daemon (forkd daemon): it holds the values so no sandbox file ever does\n");
+            return 1;
+        }
+        close(probe);
+    }
 
     NSString *snapshot = [sandbox stringByAppendingString:@".0"];
     if ([NSFileManager.defaultManager fileExistsAtPath:snapshotDir(snapshot)]) {
@@ -218,12 +253,23 @@ static int cmdCreate(int argc, char *argv[]) {
         removeTree(dir);
         return 1;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@%@", real, snapshot,
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@%@%@", real, snapshot,
                     allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
                     image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @"",
                     cpusArg ? [NSString stringWithFormat:@"cpus=%ld\n", cpus] : @"",
                     memoryArg ? [NSString stringWithFormat:@"memory=%ld\n", memory] : @"",
-                    keepVM ? @"keep=1\n" : @""]);
+                    keepVM ? @"keep=1\n" : @"",
+                    secretMeta.count ? [NSString stringWithFormat:@"secrets=%@\n", [secretMeta componentsJoinedByString:@","]] : @""]);
+    if (secretEntries.count) {
+        NSString *reply = daemonLine([NSString stringWithFormat:@"secret %@\t%@", sandbox, [secretEntries componentsJoinedByString:@","]]);
+        if (![reply isEqualToString:@"ok"]) {
+            fprintf(stderr, "forkd: registering the secrets failed: %s\n",
+                    reply.length ? [reply stringByReplacingOccurrencesOfString:@"error\t" withString:@""].UTF8String : "no reply from the daemon");
+            removeTree(dir);
+            removeTree(snapshotDir(snapshot));
+            return 1;
+        }
+    }
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -360,7 +406,7 @@ static BOOL hasOwnVM(NSString *dir) {
 // the keys that make a sandbox's VM what it is; they ride along into snapshots and forks
 static NSString *vmMeta(NSString *dir) {
     NSMutableString *lines = [NSMutableString string];
-    for (NSString *key in @[@"allow", @"cpus", @"memory", @"keep"]) {
+    for (NSString *key in @[@"allow", @"cpus", @"memory", @"keep", @"secrets"]) {
         NSString *value = readMeta(dir, key);
         if (value) [lines appendFormat:@"%@=%@\n", key, value];
     }
@@ -394,7 +440,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
 
 static int cmdCheckpoint(int argc, char *argv[]) {
     const char *sandbox, *name;
-    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
+    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
     if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
         return 2;
@@ -477,6 +523,13 @@ static int cmdFork(int argc, char *argv[]) {
             if (inherited) vm = [vm stringByAppendingFormat:@"allow=%@\n", inherited];
         }
         writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@", parent, snapshot, vm]);
+        if ([vm containsString:@"secrets="]) {
+            NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@", parent, child]);
+            if (![reply isEqualToString:@"ok"]) {
+                fprintf(stderr, "forkd: %s has secrets but the daemon doesn't hold %s's; runs in %s are refused until you create it again with --secret\n",
+                        child.UTF8String, parent, child.UTF8String);
+            }
+        }
         printf("%s\n", child.UTF8String);
     }
     fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", source, count, snapshot.UTF8String, msSince(start));
@@ -744,6 +797,7 @@ static int cmdRm(int argc, char *argv[]) {
         char reply[16];
         int sock = isSandbox ? askDaemon("stop", name, reply) : -1;
         if (sock >= 0) close(sock);
+        if (isSandbox && readMeta(sandbox, @"secrets")) daemonLine([NSString stringWithFormat:@"secretdrop %s", name]);
         NSString *doomed = isSandbox ? sandbox : snapshot;
         if (removeTreeLater(doomed) != 0 && removeTree(doomed) != 0) {
             failed++;
@@ -809,6 +863,263 @@ static int cmdList(void) {
                kept ? " (checkpoint, kept by gc)" : "");
     }
     return 0;
+}
+
+// ---- secrets: the CA, per-host leaf certificates, and the daemon's in-memory registry ----
+
+static NSString *caDir(void) {
+    return [forkdHome() stringByAppendingPathComponent:@"ca"];
+}
+
+static int opensslIn(NSString *dir, NSArray<NSString *> *args) {
+    char *argv[args.count + 2];
+    argv[0] = "/usr/bin/openssl";
+    for (NSUInteger i = 0; i < args.count; i++) argv[i + 1] = (char *)args[i].UTF8String;
+    argv[args.count + 1] = NULL;
+    return runIn(dir, argv, NULL, YES);
+}
+
+// The CA is made once, in a scratch directory that is renamed into place, so two forkd processes racing to make it
+// end up with one. The key is 0600 inside a 0700 directory under FORKD_HOME; no sandbox or workspace path reaches it.
+static BOOL ensureCA(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = caDir();
+    if ([fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"ca.key"]] && [fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"ca.pem"]]) return YES;
+    NSString *scratch = [NSString stringWithFormat:@"%@.new.%d", dir, getpid()];
+    mode_t oldMask = umask(077);
+    [fm removeItemAtPath:scratch error:nil];
+    [fm createDirectoryAtPath:scratch withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions : @0700 } error:nil];
+    [@"[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\nprompt=no\n[dn]\nCN=forkd local CA\n[v3_ca]\n"
+      "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
+        writeToFile:[scratch stringByAppendingPathComponent:@"ca.cnf"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    int rc = opensslIn(scratch, @[ @"req", @"-x509", @"-newkey", @"ec", @"-pkeyopt", @"ec_paramgen_curve:prime256v1", @"-nodes",
+                                   @"-keyout", @"ca.key", @"-out", @"ca.pem", @"-days", @"3650", @"-config", @"ca.cnf" ]);
+    umask(oldMask);
+    chmod([scratch stringByAppendingPathComponent:@"ca.key"].UTF8String, 0600);
+    chmod([scratch stringByAppendingPathComponent:@"ca.pem"].UTF8String, 0644);
+    if (rc != 0) {
+        fprintf(stderr, "forkd: couldn't create the CA with /usr/bin/openssl\n");
+        [fm removeItemAtPath:scratch error:nil];
+        return NO;
+    }
+    if (rename(scratch.UTF8String, dir.UTF8String) != 0) [fm removeItemAtPath:scratch error:nil];
+    return [fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"ca.key"]];
+}
+
+// The leaf for `host` (a PKCS#12 with its key), made on demand and cached on disk. Only called with a host that
+// passed validHostPattern, so it can't hold a slash or a quote.
+static NSString *ensureLeafFile(NSString *host) {
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [[NSObject alloc] init]; });
+    @synchronized (lock) {
+        if (!ensureCA()) return nil;
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *dir = caDir(), *p12 = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"leaf-%@.p12", host]];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:p12 error:nil];
+        if (attrs && -[attrs.fileModificationDate timeIntervalSinceNow] < 700 * 86400.0) return p12;
+        NSString *scratch = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp-%d", getpid()]];
+        [fm removeItemAtPath:scratch error:nil];
+        mode_t oldMask = umask(077);
+        [fm createDirectoryAtPath:scratch withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions : @0700 } error:nil];
+        [[NSString stringWithFormat:@"[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%@\n[v3_leaf]\nbasicConstraints=CA:FALSE\n"
+          "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%@\n", host, host]
+            writeToFile:[scratch stringByAppendingPathComponent:@"leaf.cnf"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        int rc = opensslIn(scratch, @[ @"req", @"-new", @"-newkey", @"ec", @"-pkeyopt", @"ec_paramgen_curve:prime256v1", @"-nodes",
+                                       @"-keyout", @"leaf.key", @"-out", @"leaf.csr", @"-config", @"leaf.cnf" ]);
+        if (rc == 0) {
+            rc = opensslIn(scratch, @[ @"x509", @"-req", @"-in", @"leaf.csr", @"-CA", [dir stringByAppendingPathComponent:@"ca.pem"],
+                                       @"-CAkey", [dir stringByAppendingPathComponent:@"ca.key"], @"-CAserial", [dir stringByAppendingPathComponent:@"ca.srl"],
+                                       @"-CAcreateserial", @"-days", @"825", @"-extfile", @"leaf.cnf", @"-extensions", @"v3_leaf", @"-out", @"leaf.pem" ]);
+        }
+        if (rc == 0) {
+            rc = opensslIn(scratch, @[ @"pkcs12", @"-export", @"-inkey", @"leaf.key", @"-in", @"leaf.pem", @"-out", @"leaf.p12", @"-passout", @"pass:forkd" ]);
+        }
+        umask(oldMask);
+        BOOL moved = rc == 0 && rename([scratch stringByAppendingPathComponent:@"leaf.p12"].UTF8String, p12.UTF8String) == 0;
+        [fm removeItemAtPath:scratch error:nil];
+        if (!moved) fprintf(stderr, "forkd: couldn't make a certificate for %s\n", host.UTF8String);
+        return moved ? p12 : nil;
+    }
+}
+
+@interface Secret : NSObject
+@property(nonatomic, copy) NSString *name, *host, *placeholder;
+@property(nonatomic, copy) NSData *value;
+@end
+
+@implementation Secret
+@end
+
+// sandbox name -> its secrets. Written on the daemon's main queue, read by proxy threads; nothing else holds a value.
+static NSMutableDictionary<NSString *, NSArray<Secret *> *> *secretRegistry;
+
+static NSArray<Secret *> *secretsFor(NSString *sandbox) {
+    @synchronized (secretRegistry) {
+        return secretRegistry[sandbox];
+    }
+}
+
+#define SECRET_MIN_LENGTH 32
+
+// forkd-ph-<random hex>, as long as the value, so swapping one for the other never changes a length (HTTP framing
+// stays intact when a response echoes the value back).
+static NSString *makePlaceholder(NSUInteger length) {
+    NSUInteger digits = length - 9;
+    unsigned char random[(digits + 1) / 2];
+    arc4random_buf(random, sizeof random);
+    char *hex = hexEncode(random, sizeof random);
+    NSString *placeholder = [NSString stringWithFormat:@"forkd-ph-%.*s", (int)digits, hex];
+    free(hex);
+    return placeholder;
+}
+
+static BOOL validSecretValue(NSData *value) {
+    if (value.length < SECRET_MIN_LENGTH || value.length > 4096) return NO;
+    const unsigned char *b = value.bytes;
+    for (NSUInteger i = 0; i < value.length; i++) {
+        if (b[i] < 0x21 || b[i] > 0x7e) return NO;
+    }
+    return YES;
+}
+
+static BOOL validEnvName(NSString *name) {
+    if (name.length == 0 || name.length > 128) return NO;
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        if (!(c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (i > 0 && c >= '0' && c <= '9'))) return NO;
+    }
+    return YES;
+}
+
+static BOOL validSecretHost(NSString *host) {
+    return validHostPattern(host.UTF8String) && ![host containsString:@"*"];
+}
+
+static NSString *defaultSecretHost(NSString *name) {
+    return @{ @"ANTHROPIC_API_KEY" : @"api.anthropic.com", @"OPENAI_API_KEY" : @"api.openai.com" }[name];
+}
+
+// Replaces every occurrence of `from` in `data` with `to` (same length, so offsets never move).
+static NSData *replaceAll(NSData *data, NSData *from, NSData *to) {
+    NSMutableData *out = [data mutableCopy];
+    if (from.length == 0 || from.length != to.length) return out;
+    unsigned char *base = out.mutableBytes;
+    size_t offset = 0;
+    while (offset + from.length <= out.length) {
+        unsigned char *at = memmem(base + offset, out.length - offset, from.bytes, from.length);
+        if (!at) break;
+        memcpy(at, to.bytes, to.length);
+        offset = (size_t)(at - base) + to.length;
+    }
+    return out;
+}
+
+// One line to the daemon, one line back; nil when no daemon answers.
+static NSString *daemonLine(NSString *request) {
+    int sock = daemonConnect();
+    if (sock < 0) return nil;
+    NSString *line = [request stringByAppendingString:@"\n"];
+    NSMutableData *reply = [NSMutableData data];
+    if (write_all(sock, line.UTF8String, strlen(line.UTF8String)) == 0) {
+        char buf[1024];
+        ssize_t n;
+        while ((n = read(sock, buf, sizeof buf)) > 0) {
+            [reply appendBytes:buf length:(NSUInteger)n];
+            if (buf[n - 1] == '\n') break;
+        }
+    }
+    close(sock);
+    NSString *text = [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding] ?: @"";
+    return [text stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+}
+
+static void replyLine(int client, NSString *text) {
+    NSString *line = [text stringByAppendingString:@"\n"];
+    write_all(client, line.UTF8String, strlen(line.UTF8String));
+    close(client);
+}
+
+// Daemon side of the secret verbs. All of them answer on `client` and close it.
+static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString *rest) {
+    if (!validName(sandbox.UTF8String)) return replyLine(client, @"error\tbad sandbox name");
+    if ([verb isEqualToString:@"secretdrop"]) {
+        @synchronized (secretRegistry) {
+            [secretRegistry removeObjectForKey:sandbox];
+        }
+        return replyLine(client, @"ok");
+    }
+    BOOL exists = isDirectory([sandboxDir(sandbox) stringByAppendingPathComponent:@"workspace"].UTF8String);
+    if ([verb isEqualToString:@"secret"]) {
+        if (!exists) return replyLine(client, @"error\tno such sandbox");
+        NSMutableArray<Secret *> *made = [NSMutableArray array];
+        for (NSString *entry in [rest componentsSeparatedByString:@","]) {
+            if (entry.length == 0) continue;
+            NSArray<NSString *> *parts = [entry componentsSeparatedByString:@":"];
+            size_t valueLength = 0;
+            unsigned char *raw = parts.count == 3 ? hexDecode(parts[2].UTF8String, parts[2].length, &valueLength) : NULL;
+            NSData *value = raw ? [NSData dataWithBytes:raw length:valueLength] : nil;
+            if (raw) {
+                memset(raw, 0, valueLength);
+                free(raw);
+            }
+            if (!value || !validEnvName(parts[0]) || !validSecretHost(parts[1])) return replyLine(client, @"error\tmalformed secret");
+            if (!validSecretValue(value)) {
+                return replyLine(client, [NSString stringWithFormat:@"error\t%@ must be %d to 4096 printable characters without spaces", parts[0], SECRET_MIN_LENGTH]);
+            }
+            if (!ensureLeafFile(parts[1])) return replyLine(client, @"error\tcouldn't make a certificate for the secret's host");
+            Secret *secret = [[Secret alloc] init];
+            secret.name = parts[0];
+            secret.host = parts[1];
+            secret.value = value;
+            secret.placeholder = makePlaceholder(value.length);
+            [made addObject:secret];
+        }
+        @synchronized (secretRegistry) {
+            secretRegistry[sandbox] = made;
+        }
+        return replyLine(client, @"ok");
+    }
+    if ([verb isEqualToString:@"secretfork"]) {
+        NSArray<Secret *> *parents = secretsFor(sandbox);
+        if (!validName(rest.UTF8String) || !isDirectory([sandboxDir(rest) stringByAppendingPathComponent:@"workspace"].UTF8String) || !parents.count) {
+            return replyLine(client, @"none");
+        }
+        NSMutableArray<Secret *> *made = [NSMutableArray array];
+        for (Secret *parent in parents) {
+            Secret *secret = [[Secret alloc] init];
+            secret.name = parent.name;
+            secret.host = parent.host;
+            secret.value = parent.value;
+            secret.placeholder = makePlaceholder(parent.value.length);
+            [made addObject:secret];
+        }
+        @synchronized (secretRegistry) {
+            secretRegistry[rest] = made;
+        }
+        return replyLine(client, @"ok");
+    }
+    // swap: replace every registered value in each hex-encoded string with its placeholder
+    NSArray<Secret *> *secrets = secretsFor(sandbox);
+    if (!secrets.count) {
+        return replyLine(client, @"error\tthis sandbox's secrets aren't registered with the running daemon (did it restart?); create the sandbox again with --secret");
+    }
+    NSMutableString *out = [NSMutableString stringWithString:@"ok\t"];
+    NSArray<NSString *> *items = [rest componentsSeparatedByString:@","];
+    for (NSUInteger i = 0; i < items.count; i++) {
+        size_t length = 0;
+        unsigned char *raw = hexDecode(items[i].UTF8String, items[i].length, &length);
+        if (!raw) return replyLine(client, @"error\tmalformed swap request");
+        NSData *data = [NSData dataWithBytes:raw length:length];
+        free(raw);
+        for (Secret *secret in secrets) data = replaceAll(data, secret.value, [secret.placeholder dataUsingEncoding:NSASCIIStringEncoding]);
+        char *hex = hexEncode(data.bytes, data.length);
+        [out appendFormat:@"%s%s", i ? "," : "", hex];
+        free(hex);
+    }
+    [out appendString:@"\t"];
+    for (NSUInteger i = 0; i < secrets.count; i++) [out appendFormat:@"%s%@=%@", i ? "," : "", secrets[i].name, secrets[i].placeholder];
+    replyLine(client, out);
 }
 
 static void appendNetworkLog(NSString *logPath, NSString *line) {
@@ -1768,12 +2079,41 @@ static void acceptClient(int listener) {
     int client = accept(listener, NULL, NULL);
     if (client < 0) return;
     fcntl(client, F_SETFD, FD_CLOEXEC);
-    char request[PATH_MAX + 16];
-    ssize_t n = read(client, request, sizeof request - 1);
+    // A swap request carries every argument of a command in hex, so it can be large; read to the newline, but not
+    // forever: a client that stalls mid-line must not hang the daemon.
+    struct timeval limit = { .tv_sec = 5 };
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    size_t cap = 1 << 20, n = 0;
+    char *line = malloc(cap);
+    if (!line) abort();
+    while (n < cap - 1) {
+        ssize_t got = read(client, line + n, cap - 1 - n);
+        if (got <= 0) break;
+        n += (size_t)got;
+        if (line[n - 1] == '\n') break;
+    }
+    limit.tv_sec = 0;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     uint64_t received = now();
-    request[n > 0 ? n : 0] = '\0';
-    char *newline = strchr(request, '\n');
+    line[n] = '\0';
+    char *newline = strchr(line, '\n');
     if (newline) *newline = '\0';
+    if (strncmp(line, "secret", 6) == 0 || strncmp(line, "swap ", 5) == 0) {
+        char *verb = line, *space = strchr(line, ' '), *rest = space ? strchr(space + 1, '\t') : NULL;
+        if (space && rest) {
+            *space = '\0';
+            *rest++ = '\0';
+            serveSecret(client, @(verb), @(space + 1), @(rest));
+        } else {
+            replyLine(client, @"error\tbad request");
+        }
+        memset(line, 0, n);
+        free(line);
+        return;
+    }
+    char request[PATH_MAX + 16];
+    snprintf(request, sizeof request, "%s", line);
+    free(line);
     char *tab = strchr(request, '\t');
     if (tab) *tab = '\0';
     char *extra = tab ? strchr(tab + 1, '\t') : NULL;
@@ -2315,6 +2655,7 @@ int main(int argc, char *argv[]) {
         httpCachePort = colon + 1;
     }
     @autoreleasepool {
+        secretRegistry = [NSMutableDictionary dictionary];
         if (argc < 2) return usage();
         const char *command = argv[1];
         const char *changesStore[] = { "create", "fork", "checkpoint", "rm", "gc" };

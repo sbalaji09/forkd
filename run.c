@@ -39,7 +39,7 @@ int usage(void) {
     fprintf(errors(),
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
-            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--cpus <n>] [--memory <MB>] [--keep-vm]\n"
+            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--secret NAME[=host]]... [--cpus <n>] [--memory <MB>] [--keep-vm]\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
             "  forkd diff <sandbox>\n"
@@ -53,7 +53,10 @@ int usage(void) {
             "  forkd shell <sandbox> [--allow-host <host>]... [--cwd <dir>] [--env KEY=VALUE]... [-- <command> [args...]]\n"
             "\n"
             "  --allow-host lets the sandbox reach <host> over HTTPS (port 443) and HTTP (port 80); *.example.com matches\n"
-            "  subdomains, '*' matches any public host. --cwd and --env apply to that command only.\n");
+            "  subdomains, '*' matches any public host. --cwd and --env apply to that command only.\n"
+            "  --secret reads NAME from your environment and gives the sandbox a placeholder instead; the daemon swaps the real\n"
+            "  value into the x-api-key and authorization headers of requests to the secret's host (default host for\n"
+            "  ANTHROPIC_API_KEY: api.anthropic.com, OPENAI_API_KEY: api.openai.com). Needs the daemon.\n");
     return 2;
 }
 
@@ -188,6 +191,122 @@ static off_t fileSize(const char *path) {
     return stat(path, &st) == 0 ? st.st_size : 0;
 }
 
+char *hexEncode(const void *data, size_t length) {
+    static const char digits[] = "0123456789abcdef";
+    char *out = malloc(length * 2 + 1);
+    if (!out) abort();
+    for (size_t i = 0; i < length; i++) {
+        out[2 * i] = digits[((const unsigned char *)data)[i] >> 4];
+        out[2 * i + 1] = digits[((const unsigned char *)data)[i] & 15];
+    }
+    out[length * 2] = '\0';
+    return out;
+}
+
+static int hexDigit(int c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// Decodes exactly `hexLength` hex characters; returns a NUL-terminated buffer (the NUL is not counted in *length).
+unsigned char *hexDecode(const char *hex, size_t hexLength, size_t *length) {
+    if (hexLength % 2) return NULL;
+    unsigned char *out = malloc(hexLength / 2 + 1);
+    if (!out) abort();
+    for (size_t i = 0; i < hexLength / 2; i++) {
+        int hi = hexDigit(hex[2 * i]), lo = hexDigit(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0) {
+            free(out);
+            return NULL;
+        }
+        out[i] = (unsigned char)(hi << 4 | lo);
+    }
+    out[hexLength / 2] = '\0';
+    *length = hexLength / 2;
+    return out;
+}
+
+static int sandboxHasSecrets(const char *dir) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/meta", dir);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[8192];
+    int found = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "secrets=", 8) == 0 && line[8] != '\n') found = 1;
+    }
+    fclose(f);
+    return found;
+}
+
+// Asks the daemon to replace registered secret values in `items` with their placeholders, and to say which
+// NAME=placeholder pairs the sandbox's environment gets. The real values only ever travel host-side, over the
+// daemon's 0600 socket. On success *swapped holds `count` malloc'd strings and *defaults the NAME=placeholder list.
+static int swapSecrets(const char *sandbox, const char **items, int count, char ***swapped, char **defaults) {
+    int sock = daemonConnect();
+    if (sock < 0) {
+        fprintf(errors(), "forkd: sandbox '%s' has secrets, which need the daemon: start it with `forkd daemon`\n", sandbox);
+        return -1;
+    }
+    size_t cap = 64;
+    for (int i = 0; i < count; i++) cap += strlen(items[i]) * 2 + 1;
+    cap += strlen(sandbox) + 16;
+    char *request = malloc(cap);
+    if (!request) abort();
+    size_t len = (size_t)snprintf(request, cap, "swap %s\t", sandbox);
+    for (int i = 0; i < count; i++) {
+        char *hex = hexEncode(items[i], strlen(items[i]));
+        len += (size_t)snprintf(request + len, cap - len, "%s%s", i ? "," : "", hex);
+        free(hex);
+    }
+    request[len++] = '\n';
+    int rc = write_all(sock, request, len);
+    free(request);
+    size_t replyCap = cap + 4096 + (size_t)count * 2, replyLen = 0;
+    char *reply = malloc(replyCap);
+    if (!reply) abort();
+    while (rc == 0 && replyLen < replyCap - 1) {
+        ssize_t n = read(sock, reply + replyLen, replyCap - 1 - replyLen);
+        if (n <= 0) break;
+        replyLen += (size_t)n;
+        if (reply[replyLen - 1] == '\n') break;
+    }
+    reply[replyLen] = '\0';
+    close(sock);
+    char *newline = strchr(reply, '\n');
+    if (newline) *newline = '\0';
+    char *tab1 = strchr(reply, '\t');
+    char *tab2 = tab1 ? strchr(tab1 + 1, '\t') : NULL;
+    if (rc != 0 || !newline || strncmp(reply, "ok\t", 3) != 0 || !tab2) {
+        fprintf(errors(), "forkd: %s\n", tab1 && strncmp(reply, "error", 5) == 0 ? tab1 + 1 : "the daemon didn't answer the secret swap");
+        free(reply);
+        return -1;
+    }
+    *tab2 = '\0';
+    *defaults = strdup(tab2 + 1);
+    *swapped = calloc((size_t)count, sizeof **swapped);
+    if (!*defaults || !*swapped) abort();
+    char *cursor = tab1 + 1;
+    int ok = 1;
+    for (int i = 0; i < count && ok; i++) {
+        char *comma = strchr(cursor, ',');
+        size_t hexLength = comma ? (size_t)(comma - cursor) : strlen(cursor);
+        size_t length;
+        (*swapped)[i] = (char *)hexDecode(cursor, hexLength, &length);
+        ok = (*swapped)[i] != NULL && (i + 1 == count) == (comma == NULL);
+        cursor += hexLength + 1;
+    }
+    free(reply);
+    if (!ok) {
+        fprintf(errors(), "forkd: the daemon's secret swap reply was malformed\n");
+        for (int i = 0; i < count; i++) free((*swapped)[i]);
+        free(*swapped);
+        free(*defaults);
+        return -1;
+    }
+    return 0;
+}
+
 static int packString(struct runRequest *r, const char *s) {
     size_t n = strlen(s) + 1;
     if (r->length + n > MAX_PAYLOAD) {
@@ -230,14 +349,36 @@ int prepareRun(int argc, char *argv[], int shell, struct runRequest *r) {
     r->shell = shell;
     r->length = 0;
     // payload: cwd, KEY=VALUE..., an empty string, then argv; all NUL-terminated
-    for (int k = -1; k <= envCount; k++) {
-        const char *item = k < 0 ? cwd : k < envCount ? env[k] : "";
-        if (!packString(r, item)) return 2;
+    int commandCount = i < argc ? argc - i : 1;
+    int itemCount = 1 + envCount + 1 + commandCount;
+    const char *items[itemCount];
+    int n = 0;
+    items[n++] = cwd;
+    for (int k = 0; k < envCount; k++) items[n++] = env[k];
+    items[n++] = "";
+    if (i >= argc) items[n++] = "sh";
+    for (; i < argc; i++) items[n++] = argv[i];
+
+    // A sandbox with secrets never gets the real value: whatever the caller put in cwd, --env or argv is swapped for
+    // the placeholder before it leaves this process, and the sandbox's environment gets NAME=<placeholder>.
+    char **swapped = NULL, *defaults = NULL;
+    if (sandboxHasSecrets(dir)) {
+        if (swapSecrets(argv[1], items, itemCount, &swapped, &defaults) != 0) return 1;
+        for (int k = 0; k < itemCount; k++) items[k] = swapped[k];
     }
-    if (i >= argc && !packString(r, "sh")) return 2;
-    for (; i < argc; i++) {
-        if (!packString(r, argv[i])) return 2;
+    int packed = packString(r, items[0]);
+    char *pair;
+    char *rest = defaults;
+    while (packed && defaults && (pair = strsep(&rest, ",")) != NULL) {
+        if (pair[0]) packed = packString(r, pair);
     }
+    for (int k = 1; packed && k < itemCount; k++) packed = packString(r, items[k]);
+    if (swapped) {
+        for (int k = 0; k < itemCount; k++) free(swapped[k]);
+        free(swapped);
+        free(defaults);
+    }
+    if (!packed) return 2;
 
     snprintf(r->workspace, sizeof r->workspace, "%s/workspace", dir);
     if (!isDirectory(r->workspace)) {
