@@ -191,6 +191,26 @@ except ssl.SSLError:
 PY
 check "the proxy never agrees to HTTP/2" "$F" run s2 -- python3 /workspace/h2.py
 
+echo "removal: a removed sandbox's secrets are gone, and a re-created name inherits nothing"
+"$F" create "$WORK/repo" --name r1 --secret MY_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
+PHR=$("$F" run r1 -- sh -c 'echo $MY_TOKEN' 2>/dev/null)
+check "the daemon holds r1's secrets while it exists" sh -c "printf 'swap r1\t00\n' | nc -U '$FORKD_HOME/daemon.sock' | grep -q '^ok'"
+check "forkd rm of a sandbox with secrets succeeds and reports no error" sh -c "'$F' rm r1 2>&1 | grep -qx 'removed sandbox r1'"
+refuse "the daemon forgot r1's secrets at rm" sh -c "printf 'swap r1\t00\n' | nc -U '$FORKD_HOME/daemon.sock' | grep -q '^ok'"
+"$F" rm r1.0 >/dev/null 2>&1
+check "the same name can be created again without --secret" "$F" create "$WORK/repo" --name r1 --allow-host $HOST
+: > "$SRVLOG"
+"$F" run r1 -- curl -sk --max-time 10 https://$HOST/v1 -H "x-api-key: $PHR" >/dev/null 2>&1
+refuse "a sandbox re-created under the same name without --secret gets nothing substituted" served "$KEY2"
+refuse "...and its connection to the secret host is not terminated" grep -q "TLS terminated" "$FORKD_HOME/sandboxes/r1/network.log"
+"$F" rm r1 r1.0 >/dev/null 2>&1
+"$F" create "$WORK/repo" --name r2 --secret MY_TOKEN=$HOST >/dev/null 2>&1
+check "the daemon holds r2's secrets while it exists" sh -c "printf 'swap r2\\t00\\n' | nc -U '$FORKD_HOME/daemon.sock' | grep -q '^ok'"
+grep -v '^secretid=' "$FORKD_HOME/sandboxes/r2/meta" > "$WORK/r2.meta"
+cp "$WORK/r2.meta" "$FORKD_HOME/sandboxes/r2/meta"
+refuse "a sandbox whose meta no longer carries the id it was registered under gets no secrets, even if the daemon still holds them" sh -c "printf 'swap r2\\t00\\n' | nc -U '$FORKD_HOME/daemon.sock' | grep -q '^ok'"
+"$F" rm r2 r2.0 >/dev/null 2>&1
+
 echo "guest trust"
 "$F" create "$WORK/repo" --name plain >/dev/null 2>&1
 check "curl trusts the CA with no flags" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" | grep -q \"\$MY_TOKEN\""

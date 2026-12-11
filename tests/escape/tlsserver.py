@@ -2,7 +2,7 @@
 """A local HTTPS/1.1 server standing in for a secret host. Echoes what it received back in a JSON body and in an
 X-Echo-Key response header (the x-api-key it saw), and appends one JSON line per request to LOG.
 usage: tlsserver.py CERT KEY LOG PORTFILE"""
-import http.server, json, ssl, sys
+import gzip, http.server, json, ssl, sys, time
 
 cert, key, log_path, port_path = sys.argv[1:5]
 
@@ -18,7 +18,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with open(log_path, "a") as log:
             log.write(json.dumps(entry) + "\n")
         out = json.dumps(entry).encode()
+        if self.path.startswith("/split/"):
+            # the value cut by a read boundary n bytes into it
+            n = int(self.path.split("/")[2])
+            out = b"echo=" + seen.get("x-api-key", "").encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out[: 5 + n])
+            self.wfile.flush()
+            time.sleep(0.4)
+            self.wfile.write(out[5 + n :])
+            return
         self.send_response(200)
+        if self.path == "/gzip" and "gzip" in seen.get("accept-encoding", ""):
+            out = gzip.compress(out)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", "application/json")
         self.send_header("X-Echo-Key", seen.get("x-api-key", ""))
         self.send_header("Content-Length", str(len(out)))

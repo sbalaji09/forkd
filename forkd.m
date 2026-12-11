@@ -168,6 +168,7 @@ static int cmdInit(int argc, char *argv[]) {
 static int removeTree(NSString *path);
 static NSString *daemonLine(NSString *request);
 static NSString *defaultSecretHost(NSString *name);
+static NSString *newSecretId(void);
 static BOOL validEnvName(NSString *name);
 static BOOL validSecretHost(NSString *host);
 
@@ -239,6 +240,8 @@ static int cmdCreate(int argc, char *argv[]) {
         close(probe);
     }
 
+    NSString *secretId = secretEntries.count ? newSecretId() : nil;
+
     NSString *snapshot = [sandbox stringByAppendingString:@".0"];
     if ([NSFileManager.defaultManager fileExistsAtPath:snapshotDir(snapshot)]) {
         fprintf(stderr, "forkd: checkpoint '%s' already exists\n", snapshot.UTF8String);
@@ -261,9 +264,9 @@ static int cmdCreate(int argc, char *argv[]) {
                     cpusArg ? [NSString stringWithFormat:@"cpus=%ld\n", cpus] : @"",
                     memoryArg ? [NSString stringWithFormat:@"memory=%ld\n", memory] : @"",
                     keepVM ? @"keep=1\n" : @"",
-                    secretMeta.count ? [NSString stringWithFormat:@"secrets=%@\n", [secretMeta componentsJoinedByString:@","]] : @""]);
+                    secretMeta.count ? [NSString stringWithFormat:@"secrets=%@\nsecretid=%@\n", [secretMeta componentsJoinedByString:@","], secretId] : @""]);
     if (secretEntries.count) {
-        NSString *reply = daemonLine([NSString stringWithFormat:@"secret %@\t%@", sandbox, [secretEntries componentsJoinedByString:@","]]);
+        NSString *reply = daemonLine([NSString stringWithFormat:@"secret %@\t%@\t%@", sandbox, secretId, [secretEntries componentsJoinedByString:@","]]);
         if (![reply isEqualToString:@"ok"]) {
             fprintf(stderr, "forkd: registering the secrets failed: %s\n",
                     reply.length ? [reply stringByReplacingOccurrencesOfString:@"error\t" withString:@""].UTF8String : "no reply from the daemon");
@@ -524,9 +527,11 @@ static int cmdFork(int argc, char *argv[]) {
             NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
             if (inherited) vm = [vm stringByAppendingFormat:@"allow=%@\n", inherited];
         }
-        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@", parent, snapshot, vm]);
-        if ([vm containsString:@"secrets="]) {
-            NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@", parent, child]);
+        NSString *childSecretId = [vm containsString:@"secrets="] ? newSecretId() : nil;
+        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@%@", parent, snapshot, vm,
+                             childSecretId ? [NSString stringWithFormat:@"secretid=%@\n", childSecretId] : @""]);
+        if (childSecretId) {
+            NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@\t%@", parent, child, childSecretId]);
             if (![reply isEqualToString:@"ok"]) {
                 fprintf(stderr, "forkd: %s has secrets but the daemon doesn't hold %s's; runs in %s are refused until you create it again with --secret\n",
                         child.UTF8String, parent, child.UTF8String);
@@ -799,7 +804,14 @@ static int cmdRm(int argc, char *argv[]) {
         char reply[16];
         int sock = isSandbox ? askDaemon("stop", name, reply) : -1;
         if (sock >= 0) close(sock);
-        if (isSandbox && readMeta(sandbox, @"secrets")) daemonLine([NSString stringWithFormat:@"secretdrop %s", name]);
+        if (isSandbox && readMeta(sandbox, @"secrets")) {
+            // no daemon means nothing in memory to drop; any other answer than ok means the secrets may still be held
+            NSString *dropped = daemonLine([NSString stringWithFormat:@"secretdrop %s\t", name]);
+            if (dropped && ![dropped isEqualToString:@"ok"]) {
+                fprintf(stderr, "forkd: the daemon did not drop %s's secrets (%s); they stay in its memory until it restarts\n", name, dropped.UTF8String);
+                failed++;
+            }
+        }
         NSString *doomed = isSandbox ? sandbox : snapshot;
         if (removeTreeLater(doomed) != 0 && removeTree(doomed) != 0) {
             failed++;
@@ -949,7 +961,7 @@ static NSString *ensureLeafFile(NSString *host) {
 }
 
 @interface Secret : NSObject
-@property(nonatomic, copy) NSString *name, *host, *placeholder;
+@property(nonatomic, copy) NSString *name, *host, *placeholder, *sandboxId;
 @property(nonatomic, copy) NSData *value;
 @end
 
@@ -959,10 +971,25 @@ static NSString *ensureLeafFile(NSString *host) {
 // sandbox name -> its secrets. Written on the daemon's main queue, read by proxy threads; nothing else holds a value.
 static NSMutableDictionary<NSString *, NSArray<Secret *> *> *secretRegistry;
 
+// Every sandbox that has secrets has a random id in its meta, and its registry entry carries the same id. A sandbox
+// created later under the same name has a different id (or none), so it can't inherit a removed sandbox's secrets even
+// if the drop at `forkd rm` never arrived.
+static NSString *newSecretId(void) {
+    unsigned char random[16];
+    arc4random_buf(random, sizeof random);
+    char *hex = hexEncode(random, sizeof random);
+    NSString *id = @(hex);
+    free(hex);
+    return id;
+}
+
 static NSArray<Secret *> *secretsFor(NSString *sandbox) {
+    NSArray<Secret *> *secrets;
     @synchronized (secretRegistry) {
-        return secretRegistry[sandbox];
+        secrets = secretRegistry[sandbox];
     }
+    NSString *id = readMeta(sandboxDir(sandbox), @"secretid");
+    return id && [id isEqualToString:secrets.firstObject.sandboxId] ? secrets : nil;
 }
 
 #define SECRET_MIN_LENGTH 32
@@ -1057,8 +1084,11 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
     BOOL exists = isDirectory([sandboxDir(sandbox) stringByAppendingPathComponent:@"workspace"].UTF8String);
     if ([verb isEqualToString:@"secret"]) {
         if (!exists) return replyLine(client, @"error\tno such sandbox");
+        NSRange tab = [rest rangeOfString:@"\t"];
+        NSString *id = tab.location == NSNotFound ? nil : [rest substringToIndex:tab.location];
+        if (id.length != 32 || ![id isEqualToString:readMeta(sandboxDir(sandbox), @"secretid")]) return replyLine(client, @"error\tmalformed secret");
         NSMutableArray<Secret *> *made = [NSMutableArray array];
-        for (NSString *entry in [rest componentsSeparatedByString:@","]) {
+        for (NSString *entry in [[rest substringFromIndex:tab.location + 1] componentsSeparatedByString:@","]) {
             if (entry.length == 0) continue;
             NSArray<NSString *> *parts = [entry componentsSeparatedByString:@":"];
             size_t valueLength = 0;
@@ -1078,6 +1108,7 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
             secret.host = parts[1];
             secret.value = value;
             secret.placeholder = makePlaceholder(value.length);
+            secret.sandboxId = id;
             [made addObject:secret];
         }
         @synchronized (secretRegistry) {
@@ -1087,7 +1118,9 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
     }
     if ([verb isEqualToString:@"secretfork"]) {
         NSArray<Secret *> *parents = secretsFor(sandbox);
-        if (!validName(rest.UTF8String) || !isDirectory([sandboxDir(rest) stringByAppendingPathComponent:@"workspace"].UTF8String) || !parents.count) {
+        NSArray<NSString *> *child = [rest componentsSeparatedByString:@"\t"];
+        if (child.count != 2 || !validName(child[0].UTF8String) || !isDirectory([sandboxDir(child[0]) stringByAppendingPathComponent:@"workspace"].UTF8String) ||
+            child[1].length != 32 || ![child[1] isEqualToString:readMeta(sandboxDir(child[0]), @"secretid")] || !parents.count) {
             return replyLine(client, @"none");
         }
         NSMutableArray<Secret *> *made = [NSMutableArray array];
@@ -1097,10 +1130,11 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
             secret.host = parent.host;
             secret.value = parent.value;
             secret.placeholder = makePlaceholder(parent.value.length);
+            secret.sandboxId = child[1];
             [made addObject:secret];
         }
         @synchronized (secretRegistry) {
-            secretRegistry[rest] = made;
+            secretRegistry[child[0]] = made;
         }
         return replyLine(client, @"ok");
     }
