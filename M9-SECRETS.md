@@ -1,0 +1,47 @@
+# M9: secret substitution
+
+Goal: an API key given to forkd never exists inside a sandbox (disk, memory, environment, snapshots), yet an agent in the sandbox can use it. This is what README's "Secret substitution" row and the Security table already promise; LIMITS.md says "API keys passed into a sandbox are visible inside it". It also makes setup snapshots safe to keep between Harbor jobs, which is the reason to build it now (HARBOR.md step 7).
+
+## Why not a base URL or a hash
+
+- A hash can't authenticate: the API needs the real key, and a hash the server accepted would itself be a key.
+- Pointing the agent at a plain-HTTP base URL that forkd upgrades to HTTPS was tested (2026-12-11, Claude Code 2.1.336, fake key, local listener): with `ANTHROPIC_BASE_URL=http://...` and the guest's proxy variables set, Claude Code still opened `CONNECT api.anthropic.com:443` tunnels for its other calls, which forkd can't see into. Any secret-bearing call over a tunnel would need the real key inside the VM.
+- So forkd terminates TLS, but only for hosts named with a secret, and swaps the key in on the way out.
+
+## Design
+
+1. **CA on the host.** `forkd` creates a CA once (`~/.forkd/ca/`, key mode 0600, never shared into a VM) with `/usr/bin/openssl` (LibreSSL, ships with macOS; no new dependency). Leaf certificates per secret host, signed by it, made on demand and cached.
+2. **Secrets live in the daemon's memory only.** `forkd create ... --secret NAME[=host]` (default host from a small built-in table: `ANTHROPIC_API_KEY` -> `api.anthropic.com`, `OPENAI_API_KEY` -> `api.openai.com`) reads the value from the caller's environment and hands it to the daemon over its socket (mode 0600). The daemon keeps `{sandbox: [(name, host, placeholder, value)]}` in memory; nothing is written to `meta` but the name and host. The placeholder is random per sandbox (`forkd-ph-<32 hex>`), made by the daemon. Forks get fresh placeholders. A daemon restart forgets every secret: sandboxes must be re-created or re-registered (stated in LIMITS.md). Secrets need the daemon; a cold run refuses a sandbox with secrets.
+3. **The value never reaches the guest.**
+   - `forkd run --env K=V`: if V equals a registered secret's value for that sandbox, forkd sends the placeholder instead (this covers Harbor, which passes the key from `--env-file` in every exec's environment). The sandbox's environment gets `NAME=<placeholder>` by default.
+   - The host side never writes the value to `network.log`, `console.log` or any file.
+4. **TLS termination for secret hosts only.** A `CONNECT host:443` for a host with a secret in that sandbox is not tunneled: the proxy completes TLS with the guest itself using the leaf certificate (Network.framework TLS listener on loopback, ALPN `http/1.1` only so requests stay parseable), opens its own verified TLS connection to the real host, and relays HTTP/1.1 requests one by one. In each request's **headers only** (`x-api-key`, `authorization`), the placeholder is replaced by the value. Bodies are never rewritten: a key substituted into a body could be echoed back by the model into the VM. Every other host stays an untouched tunnel. All existing checks (allowlist, public address, request shape, smuggling rules) apply before any of this.
+5. **The guest trusts the CA.** At boot, `init` adds the CA certificate (only the certificate) to the guest's trust store and sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` for commands, when the sandbox has secrets.
+6. **Spending limit.** Optional per-sandbox cap on requests through a secret (`--secret-max-requests`), so a runaway or prompt-injected agent can't spend without bound.
+
+## Harbor
+
+`forkd_env.py` creates sandboxes with `--secret ANTHROPIC_API_KEY`; Harbor keeps passing the real key in exec environments and forkd swaps it at the boundary. Setup snapshots then hold only a placeholder that died with its sandbox, so they can outlive the job: cross-job reuse (keyed by task image + agent config + installed agent version) is the next step after this one, not part of it.
+
+## Done when (each is a test that fails before the change)
+
+- The real key appears nowhere in a sandbox after a real Claude Code run through Harbor: byte scan of `root.img`, the workspace, `network.log`, `console.log`, and the guest's `/proc/*/environ`.
+- A request with the placeholder to the secret host reaches the server with the real key (test server with a test CA in `tests/escape`), and the guest sees the placeholder in any echoed header.
+- The placeholder sent to any other host is not substituted; a body containing the placeholder is not substituted; a wrong or old placeholder is not substituted; a fork's placeholder is not the parent's.
+- A `CONNECT` to a secret host on a port other than 443, or after the allowlist forbids it, is refused as before.
+- A guest can't get the CA private key (not in any shared path; scan as above).
+- All existing escape tests pass; `make test`, `image-test`, `mcp-test`, `keep-test` pass.
+- A real Claude Code trial through Harbor passes with `--secret` (Haiku, about $0.01).
+
+## Order
+
+1. CA + leaf certificates, daemon secret registry, `--secret` and the `--env` swap (no TLS yet): test that no value reaches the guest.
+2. TLS termination and header substitution against a local test server: substitution and refusal tests.
+3. Guest trust (`init`), then the Harbor run and the byte scans.
+4. README/LIMITS updates (M9 checked, the visible-keys limit closed, new limits: daemon restart forgets secrets, HTTP/1.1 only to secret hosts, header-only substitution).
+
+## Risks
+
+- forkd gains a TLS server and a CA: a leaked CA key would let someone intercept a guest's TLS to any host. Mitigations: key 0600 under `~/.forkd/ca`, never in a shared path, the guest trusts the CA only when the sandbox has secrets, and termination happens only for secret hosts.
+- Clients that pin certificates or speak only HTTP/2 to the secret host will fail through the proxy (fail closed, not open).
+- New code in the proxy, the most security-sensitive part of forkd: review it line by line and run the escape suite with and without secrets.
