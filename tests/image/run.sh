@@ -109,6 +109,27 @@ wait "$daemon" 2>/dev/null
 daemon=
 check "a missing --image path is refused" sh -c "! '$FORKD' create '$WORK/repo' --name bad --image '$WORK/nope.img'"
 
+echo "rm"
+# the sandbox disk is deleted by a background sh, so rm returns at once and frees the name
+"$FORKD" create "$WORK/repo" --name doomed --image "$WORK/ubuntu.img" >/dev/null 2>&1
+"$FORKD" run doomed -- sh -c 'mkdir -p /workspace/ro/sub && echo x > /workspace/ro/sub/f && chmod 555 /workspace/ro/sub /workspace/ro
+    for i in $(seq 3000); do echo $i > /root/f$i; done
+    for i in $(seq 400); do dd if=/dev/urandom of=/root/big bs=4k count=1 seek=$((i * 997 % 20000)) conv=notrunc 2>/dev/null; done; sync' >/dev/null 2>&1
+t0=$(python3 -c 'import time; print(time.monotonic())')
+"$FORKD" rm doomed >/dev/null 2>&1
+t1=$(python3 -c 'import time; print(time.monotonic())')
+ms=$(python3 -c "print(int(($t1 - $t0) * 1000))")
+echo "      rm of a written image sandbox took $ms ms"
+check "rm of a written image sandbox returns in under 100 ms" test "$ms" -lt 100
+check "the sandbox directory is gone at once" test ! -e "$FORKD_HOME/sandboxes/doomed"
+# create also made snapshots/doomed.0, which rm has always left for gc; gc skips a tmp entry while its delete runs
+"$FORKD" gc >/dev/null 2>&1
+check "the name is reusable at once" "$FORKD" create "$WORK/repo" --name doomed
+for _ in $(seq 1 100); do [ -z "$(ls "$FORKD_HOME/tmp" 2>/dev/null)" ] && break; sleep 0.1; done
+check "the background delete finishes, read-only folder included" test -z "$(ls "$FORKD_HOME/tmp")"
+mkdir -p "$FORKD_HOME/tmp/rm-999999/sub" && chmod 555 "$FORKD_HOME/tmp/rm-999999/sub"
+check "gc removes a leftover tmp entry whose pid is dead" sh -c "'$FORKD' gc | grep -q rm-999999 && [ ! -e '$FORKD_HOME/tmp/rm-999999' ]"
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
