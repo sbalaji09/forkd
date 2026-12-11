@@ -99,12 +99,27 @@ These block real use or are already broken:
   *Fix:* `forkd allow <sandbox> <host>` / `--remove`.
 - [ ] **`network.log` grows forever.**
   *Fix:* rotate it, or let `gc` trim it.
-- [ ] **API keys passed into a sandbox are visible inside it.** Secret substitution is M9.
+- [x] **API keys passed into a sandbox are visible inside it.** Fixed in M9: `forkd create --secret NAME[=host]` keeps the value in the daemon's memory, the sandbox gets a random placeholder as long as the key, and the proxy ends TLS for that host only to swap it into the `x-api-key` and `authorization` headers. Gaps are listed under "Secrets (M9)" below.
+
+## Secrets (M9)
+
+- [ ] **A daemon restart forgets every secret.** Values live only in the daemon's memory, so a sandbox created with `--secret` is refused (`run` says to create it again) until it is re-created. Nothing is written to disk on purpose; the cost is that setup snapshots hold only a placeholder that died with its daemon.
+  *Fix:* a `forkd secret <sandbox>` command that re-registers from the caller's environment.
+- [ ] **Secrets need the daemon.** `create --secret` and every `run` of a sandbox with secrets are refused without one: a cold run would have nowhere safe to keep the value.
+- [ ] **Only HTTP/1.1 reaches a secret host.** The proxy offers ALPN `http/1.1` only; a client that speaks only HTTP/2 to that host fails the handshake (closed, not open). Requests with `Transfer-Encoding` (chunked bodies) or `Upgrade` (WebSocket) are refused inside the tunnel, under the same smuggling rules as plain HTTP.
+- [ ] **Substitution is headers only.** The placeholder becomes the value in `x-api-key` and `authorization` and nowhere else: not in other headers, the URL, or a body. A client that puts its key in a body or query string is not served. Bodies are never rewritten on purpose, so the model can't be handed the value by echoing it.
+- [ ] **Clients that pin certificates, or ignore `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS`, fail closed** to a secret host (the handshake with forkd's certificate fails and `network.log` says so). The CA is installed as a bundle next to the system one, not in it, so a program that reads only the system store won't trust it.
+- [ ] **Response scrubbing is best effort.** A copy of the value in a response (a server that echoes headers) is turned back into the placeholder, but not if the response is compressed, or if a read ends within the first few bytes of the value and the rest arrives later.
+- [ ] **Only `forkd run`/`shell` arguments, `--env` and `--cwd` are swapped.** A value you write into the workspace yourself, or pipe in, is not recognised. Values must be 32 to 4096 printable characters with no spaces.
+- [ ] **The guest holds the CA certificate and the placeholder.** Anything in the VM can use the placeholder against that host while the sandbox lives; the cap on that spend (`--secret-max-requests`) isn't built. A secret host must also be in the sandbox's allowlist or it is refused as before.
+- [ ] **One CA for every sandbox, unconstrained, on your disk.** `~/.forkd/ca/ca.key` is mode 0600 in a 0700 directory and never shared into a VM, but anyone who can read it can make certificates the guests trust. Guests trust it only when their sandbox has secrets.
+- [ ] **Network.framework can't serve TLS on an fd we already hold**, so each terminated connection goes through a one-shot listener on 127.0.0.1 and a relay thread. Another local process could connect to that port during the few milliseconds it is open, but it would only get its own request relayed.
+- [ ] **Test-only upstream switch.** `FORKD_TEST_UPSTREAM` and `FORKD_TEST_CA` exist only in a binary built with `-DFORKD_TESTING` (see `tests/escape/secrets.sh`); the shipped `forkd-core` contains neither.
 
 ## Escape tests (M5)
 
 - [ ] **Run by hand** with `make escape-test`, not on every commit. CI needs an Apple silicon Mac with virtualization, and the controls need internet access.
-- [ ] **Not covered yet:** resource exhaustion (fork bomb, filling the disk, using all memory), a hostile guest sending malformed vsock frames to the host, secret exfiltration (M9), and the daemon socket.
+- [ ] **Not covered yet:** resource exhaustion (fork bomb, filling the disk, using all memory), a hostile guest sending malformed vsock frames to the host, and the daemon socket. Secret substitution has its own tests (`tests/escape/secrets.sh`, run by `make escape-test`).
 
 ## MCP server (`forkd mcp`, M6)
 

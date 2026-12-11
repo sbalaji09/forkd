@@ -45,3 +45,20 @@ Goal: an API key given to forkd never exists inside a sandbox (disk, memory, env
 - forkd gains a TLS server and a CA: a leaked CA key would let someone intercept a guest's TLS to any host. Mitigations: key 0600 under `~/.forkd/ca`, never in a shared path, the guest trusts the CA only when the sandbox has secrets, and termination happens only for secret hosts.
 - Clients that pin certificates or speak only HTTP/2 to the secret host will fail through the proxy (fail closed, not open).
 - New code in the proxy, the most security-sensitive part of forkd: review it line by line and run the escape suite with and without secrets.
+
+## Status: built (2026-12-11)
+
+Steps 1 to 3 and the docs are done and tested (`tests/escape/secrets.sh`, run by `make escape-test`; the Ubuntu and Debian image checks are in `tests/image/run.sh`). The real Claude Code trial through Harbor did not pass: the key in `~/forkd-bench/.env` is rejected by api.anthropic.com with 401 when called straight from the host, with forkd not involved. The trial did run the whole path (Claude Code trusted the CA, `network.log` shows `TLS terminated for secret ANTHROPIC_API_KEY` with one header substitution per request, the API answered 401), and the byte scans of its sandbox found zero occurrences of the key. A passing trial needs a valid key.
+
+What differed from the plan:
+
+- **The CA reaches the guest with each command, not at boot.** A warm VM boots before any sandbox is assigned to it, so `init` can't know at boot. The client sends the CA certificate as `FORKD_CA_PEM` in the exec payload, and `init` installs it and removes the variable. The effect is the one planned: only sandboxes with secrets get the CA and the three variables (plus `CURL_CA_BUNDLE`).
+- **The CA is bundled, not merged into the system store.** `init` writes `/etc/forkd/ca-bundle.pem` (system bundle plus the CA) and points the variables at it. Programs that read only the system store fail closed.
+- **RSA, not EC, for the CA and leaves.** LibreSSL's EC keys carry explicit curve parameters that guest OpenSSL rejects, its default digest is SHA-1, and Security.framework aborts importing an EC key from a LibreSSL PKCS#12.
+- **Placeholders are as long as the value** (`forkd-ph-` plus random hex), not a fixed 32 hex. That lets the proxy turn an echoed value in a response back into the placeholder without changing any length. Values must be 32 to 4096 printable characters.
+- **The swap covers argv and `--cwd` as well as `--env`**, and replaces the value anywhere inside a string (`Bearer <value>` works).
+- **The swap is a daemon round trip.** The client asks the daemon (`swap`) because only the daemon holds values; the same line protocol carries `secret`, `secretfork` and `secretdrop`. `forkd rm` drops a sandbox's secrets from memory.
+- **Responses are scrubbed**, which the plan implied ("the guest sees the placeholder in any echoed header") but didn't spell out.
+- **The upstream connects to the address that passed the public-address check**, with the host name only for certificate verification, so a second DNS answer can't redirect it.
+- **Test-only upstream:** a `-DFORKD_TESTING` build reads `FORKD_TEST_UPSTREAM` and `FORKD_TEST_CA`; the shipped binary has neither.
+- **Not built:** the spending limit (`--secret-max-requests`), which the plan marked optional.

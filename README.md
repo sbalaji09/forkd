@@ -95,7 +95,7 @@ forkd create my-app --name a1 \
 forkd run a1 -- claude -p "Add input validation to the signup form"
 ```
 
-Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. forkd substitutes the real key only on requests to `api.anthropic.com`.
+Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. The daemon (`forkd daemon`, required for secrets) holds the real key in memory and swaps it in only in the `x-api-key` and `authorization` headers of requests to `api.anthropic.com`. `forkd run --env ANTHROPIC_API_KEY=<real key>` is swapped for the placeholder before it leaves your Mac.
 
 **Agent outside, commands inside.** The agent runs on your Mac and sends every command into sandboxes through the MCP server:
 
@@ -328,7 +328,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
 - [ ] **M7: `forkd race`.** N agents, test, rank, merge
 - [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
-- [ ] **M9: Secret substitution.** Placeholder tokens, TLS termination for allowlisted hosts
+- [x] **M9: Secret substitution.** Placeholder tokens, TLS termination for secret hosts, header-only substitution (see M9-SECRETS.md)
 - [ ] **M10: Dev environment per fork + dashboard**
 - [ ] **M11: `forkd.gym`.** Python environment API, throughput benchmark vs. Docker
 - [ ] **M12: Full fork.** Save and restore running VMs into N children
