@@ -177,8 +177,7 @@ These block real use or are already broken:
   *Fix:* move into `~/.forkd/trash/` and let `gc` empty it after a while.
 - [ ] **`rm --force` leaves orphans.** Children of a removed sandbox keep `parent=<removed>`, so their `merge` fails with "nowhere to merge into". There's no way to re-point them.
   *Fix:* `forkd reparent <child> <new-parent>`, or have `--force` re-point children to the removed sandbox's own parent.
-- [ ] **Deleting a big sandbox is slow.** It unlinks every file one by one (a `node_modules` is 100k+ files).
-  *Fix:* rename into trash instantly, delete in the background.
+- [x] **Deleting a big sandbox is slow.** `rm` now renames the sandbox into `tmp/` and a detached `sh` deletes it, so `rm` returns in 12-22 ms even when APFS takes 0.2-1.3 s to free a fragmented root-image clone (Harbor claude-code trials: 706 ms p50 before).
 - [ ] **No report of disk space freed.** Clones share blocks, so a sandbox's "size" isn't what deleting it frees, and APFS has no cheap way to ask.
 - [ ] **Disk space from a removed sandbox comes back a moment after `rm` returns**, because a background `sh` finishes the delete. `forkd gc` finishes deletes that a crash or reboot interrupted (the leftovers sit in `tmp/rm-<pid>`).
 - [ ] **Stale temp detection uses process IDs.** `gc` keeps a temp entry if a process with that ID is alive; if the ID got reused by an unrelated process, the stale entry survives until that process exits.
