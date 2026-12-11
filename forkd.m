@@ -263,6 +263,47 @@ static int removeTree(NSString *path) {
     return 0;
 }
 
+// Moves dir to tmp/rm-<pid> and deletes it from a detached sh, so rm returns before the filesystem finishes
+// freeing a fragmented clone. The pid is the sh's own: gc skips tmp entries whose pid is alive, so it never
+// deletes under a running sh, and finishes the delete if the sh died (crash, reboot) first.
+// The sh waits on its stdin for the new path, which the parent sends after the rename; an empty stdin means
+// the rename failed and it exits. Returns -1, with dir untouched, if the move or the spawn failed.
+extern char **environ;
+static int removeTreeLater(NSString *dir) {
+    NSString *tmp = [forkdHome() stringByAppendingPathComponent:@"tmp"];
+    [NSFileManager.defaultManager createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
+    int gate[2];
+    if (pipe(gate) != 0) return -1;
+    fcntl(gate[1], F_SETFD, FD_CLOEXEC);
+    int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, gate[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, devnull, STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, devnull, STDERR_FILENO);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT);
+    char *argv[] = { "sh", "-c", "read -r d; [ -n \"$d\" ] || exit 0; find \"$d\" -type d -exec chmod u+w {} +; rm -rf \"$d\"", NULL };
+    pid_t pid;
+    int rc = posix_spawn(&pid, "/bin/sh", &actions, &attr, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    close(gate[0]);
+    if (devnull >= 0) close(devnull);
+    int moved = -1;
+    if (rc == 0) {
+        NSString *dest = [tmp stringByAppendingPathComponent:[NSString stringWithFormat:@"rm-%d", pid]];
+        moved = rename(dir.UTF8String, dest.UTF8String);
+        if (moved == 0) {
+            NSString *line = [dest stringByAppendingString:@"\n"];
+            (void)write(gate[1], line.UTF8String, line.length);
+        }
+    }
+    close(gate[1]);
+    return moved;
+}
+
 static void lockStore(void) {
     [NSFileManager.defaultManager createDirectoryAtPath:forkdHome() withIntermediateDirectories:YES attributes:nil error:nil];
     int fd = open([forkdHome() stringByAppendingPathComponent:@"lock"].UTF8String, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -700,7 +741,8 @@ static int cmdRm(int argc, char *argv[]) {
         char reply[16];
         int sock = isSandbox ? askDaemon("stop", name, reply) : -1;
         if (sock >= 0) close(sock);
-        if (removeTree(isSandbox ? sandbox : snapshot) != 0) {
+        NSString *doomed = isSandbox ? sandbox : snapshot;
+        if (removeTreeLater(doomed) != 0 && removeTree(doomed) != 0) {
             failed++;
             continue;
         }
