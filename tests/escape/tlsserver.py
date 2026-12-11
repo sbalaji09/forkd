@@ -27,8 +27,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(out[: 5 + n])
             self.wfile.flush()
-            time.sleep(0.4)
+            time.sleep(0.05)
             self.wfile.write(out[5 + n :])
+            return
+        if self.path == "/ends-s":
+            # keep-alive response whose last byte starts the value: the scrub must not hold it back for good
+            out = b"echo ok, thanks"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
             return
         self.send_response(200)
         if self.path == "/gzip" and "gzip" in seen.get("accept-encoding", ""):

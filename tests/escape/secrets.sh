@@ -243,6 +243,11 @@ for cut in 1 2 3 9; do
     check "...and arrives as the placeholder" contains "$out" "echo=$PH2"
 done
 
+SECONDS=0
+out=$(g s2 https://$HOST/ends-s -H "x-api-key: $PH2")
+check "a keep-alive response ending in a byte that starts the value arrives whole" test "$out" = "echo ok, thanks"
+check "...and promptly (the hold is bounded, not until the next read)" test "$SECONDS" -lt 5
+
 echo "pipelined requests"
 cat > "$FORKD_HOME/sandboxes/s2/workspace/pipe.py" <<'PY'
 import os, socket, ssl, sys, time

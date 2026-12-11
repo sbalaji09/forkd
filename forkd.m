@@ -1488,6 +1488,26 @@ static NSData *nwRead(nw_connection_t c) {
     return result;
 }
 
+// Like nwRead, but when nothing arrives within `nanoseconds` (0 = never) it runs `onTimeout` once and keeps waiting.
+static NSData *nwReadOrElse(nw_connection_t c, uint64_t nanoseconds, void (^onTimeout)(void)) {
+    __block NSData *result = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    nw_connection_receive(c, 1, 65536, ^(dispatch_data_t content, nw_content_context_t context, bool complete, nw_error_t error) {
+        if (content && dispatch_data_get_size(content) > 0) {
+            const void *bytes;
+            size_t size;
+            dispatch_data_t mapped = dispatch_data_create_map(content, &bytes, &size);
+            result = [NSData dataWithBytes:bytes length:size];
+            (void)mapped;
+        }
+        dispatch_semaphore_signal(done);
+    });
+    if (nanoseconds && dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, nanoseconds)) != 0) onTimeout();
+    else if (nanoseconds) return result;
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return result;
+}
+
 static BOOL nwWrite(nw_connection_t c, const void *bytes, size_t length) {
     if (length == 0) return YES;
     __block BOOL ok = YES;
@@ -1619,9 +1639,11 @@ static BOOL parseTunnelRequest(char *request, char *end, const char *host, char 
     return YES;
 }
 
+#define SCRUB_HOLD_MS 200
+
 // Responses go back with any copy of a value replaced by its placeholder (same length, so framing is intact), in case
 // the server echoes a header or body. A tail that could be the start of a value (one byte or more) is held for the next
-// read. This is a best-effort backstop: a server that re-encodes the value (base64, chunk framing inside it) defeats it.
+// read, for at most SCRUB_HOLD_MS. This is a best-effort backstop: a server that re-encodes the value (base64, chunk framing inside it) defeats it.
 static NSData *scrubResponse(NSMutableData *pending, NSArray<Secret *> *secrets, BOOL final) {
     for (Secret *secret in secrets) {
         NSData *swapped = replaceAll(pending, secret.value, [secret.placeholder dataUsingEncoding:NSASCIIStringEncoding]);
@@ -1770,7 +1792,12 @@ static void terminateTLS(int fd, ProxyListener *proxy, NSString *name, const str
         [[[NSThread alloc] initWithBlock:^{
             NSMutableData *pending = [NSMutableData data];
             NSData *chunk;
-            while ((chunk = nwRead(up)) != nil) {
+            // bytes held back for a possible value are let go if the rest doesn't come within SCRUB_HOLD_MS, so a
+            // response that ends in a byte that starts the value isn't cut short on a keep-alive connection
+            while ((chunk = nwReadOrElse(up, pending.length ? SCRUB_HOLD_MS * NSEC_PER_MSEC : 0, ^{
+                NSData *held = scrubResponse(pending, secrets, YES);
+                nwWrite(down, held.bytes, held.length);
+            })) != nil) {
                 [pending appendData:chunk];
                 NSData *emit = scrubResponse(pending, secrets, NO);
                 if (!nwWrite(down, emit.bytes, emit.length)) break;
