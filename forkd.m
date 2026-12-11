@@ -927,7 +927,7 @@ static NSString *ensureLeafFile(NSString *host) {
         mode_t oldMask = umask(077);
         [fm createDirectoryAtPath:scratch withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions : @0700 } error:nil];
         [[NSString stringWithFormat:@"[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%@\n[v3_leaf]\nbasicConstraints=CA:FALSE\n"
-          "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%@\n", host, host]
+          "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%@\nauthorityKeyIdentifier=keyid\n", host, host]
             writeToFile:[scratch stringByAppendingPathComponent:@"leaf.cnf"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
         // RSA, not EC: Security.framework can't import an EC key from a LibreSSL-made PKCS#12 (it aborts)
         int rc = opensslIn(scratch, @[ @"req", @"-new", @"-newkey", @"rsa:2048", @"-nodes",

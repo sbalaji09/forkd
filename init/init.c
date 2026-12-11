@@ -259,6 +259,62 @@ static int parse_request(char *args, uint32_t length, struct request *q) {
     return argc > 0 ? 0 : -1;
 }
 
+static int file_equals(const char *path, const char *text) {
+    char buf[8192];
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return strcmp(buf, text) == 0;
+}
+
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fputs(text, f);
+    fclose(f);
+}
+
+// A sandbox with secrets gets forkd's CA certificate (never a key) with each command. Trusting it lets the host's
+// proxy answer TLS for the secret's host; every other host is still verified against the system store. The
+// certificate goes in a bundle next to the system one so curl, Python and Node all find it through their usual
+// variables, and the variable that carried it is removed so the command never sees it.
+static void install_ca(struct request *q) {
+    static const char var[] = "FORKD_CA_PEM=";
+    static const char *system_bundles[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem", NULL };
+    char **e = q->env;
+    while (*e && strncmp(*e, var, sizeof var - 1) != 0) e++;
+    if (!*e) return;
+    const char *pem = *e + sizeof var - 1;
+    for (char **p = e; *p; p++) *p = p[1];
+
+    mkdir("/etc/forkd", 0755);
+    int changed = !file_equals("/etc/forkd/ca.pem", pem);
+    if (changed) write_file("/etc/forkd/ca.pem", pem);
+    if (changed || access("/etc/forkd/ca-bundle.pem", R_OK) != 0) {
+        FILE *out = fopen("/etc/forkd/ca-bundle.pem", "w");
+        if (out) {
+            for (const char **b = system_bundles; *b; b++) {
+                FILE *in = fopen(*b, "r");
+                if (!in) continue;
+                char chunk[4096];
+                size_t n;
+                while ((n = fread(chunk, 1, sizeof chunk, in)) > 0) fwrite(chunk, 1, n, out);
+                fclose(in);
+                break;
+            }
+            fputs("\n", out);
+            fputs(pem, out);
+            fclose(out);
+        }
+    }
+    setenv("SSL_CERT_FILE", "/etc/forkd/ca-bundle.pem", 1);
+    setenv("REQUESTS_CA_BUNDLE", "/etc/forkd/ca-bundle.pem", 1);
+    setenv("CURL_CA_BUNDLE", "/etc/forkd/ca-bundle.pem", 1);
+    setenv("NODE_EXTRA_CA_CERTS", "/etc/forkd/ca.pem", 1);
+}
+
 // per-command values go in after init's own env so they win
 static void apply_request(const struct request *q) {
     if (q->cwd[0] && chdir(q->cwd) != 0) {
@@ -279,6 +335,7 @@ static void run_command(int conn, char *args, uint32_t length) {
         send_exit(conn, 127);
         return;
     }
+    install_ca(&q);
     printf("init: exec %s\n", q.argv[0]);
     mark(G_EXEC_LOGGED);
 
@@ -371,6 +428,7 @@ static void run_pty(int conn, char *args, uint32_t length) {
         send_exit(conn, 127);
         return;
     }
+    install_ca(&q);
     printf("init: exec %s (pty)\n", q.argv[0]);
 
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);

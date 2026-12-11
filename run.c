@@ -372,6 +372,24 @@ int prepareRun(int argc, char *argv[], int shell, struct runRequest *r) {
     while (packed && defaults && (pair = strsep(&rest, ",")) != NULL) {
         if (pair[0]) packed = packString(r, pair);
     }
+    // The guest has to trust forkd's CA for the proxy's certificates, but a warm VM is booted before any sandbox is
+    // assigned to it, so the certificate (public part only) rides along with each command and init installs it.
+    if (packed && defaults) {
+        char path[PATH_MAX], pem[8192];
+        snprintf(path, sizeof path, "%s/ca/ca.pem", forkdHomePath());
+        FILE *f = fopen(path, "r");
+        size_t got = f ? fread(pem, 1, sizeof pem - 1, f) : 0;
+        if (f) fclose(f);
+        pem[got] = '\0';
+        if (got == 0 || !strstr(pem, "BEGIN CERTIFICATE")) {
+            fprintf(errors(), "forkd: can't read the CA certificate %s\n", path);
+            packed = 0;
+        } else {
+            char entry[sizeof pem + 16];
+            snprintf(entry, sizeof entry, "FORKD_CA_PEM=%s", pem);
+            packed = packString(r, entry);
+        }
+    }
     for (int k = 1; packed && k < itemCount; k++) packed = packString(r, items[k]);
     if (swapped) {
         for (int k = 0; k < itemCount; k++) free(swapped[k]);

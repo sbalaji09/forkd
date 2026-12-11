@@ -167,6 +167,10 @@ class ForkdEnvironment(BaseEnvironment):
                 "--allow-host", "*",
                 "--keep-vm",
             ]  # fmt: skip
+            # The daemon holds the key; the sandbox gets a placeholder. Harbor still passes the real key in every
+            # exec's environment, and `forkd run` swaps it for the placeholder before it reaches the guest.
+            if os.environ.get("ANTHROPIC_API_KEY"):
+                create += ["--secret", "ANTHROPIC_API_KEY"]
             if (cpus := self._effective_cpus) is not None:
                 create += ["--cpus", str(math.ceil(cpus))]
             if (memory_mb := self._effective_memory_mb) is not None:

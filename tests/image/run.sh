@@ -13,7 +13,7 @@ daemon=
 
 cleanup() {
     [ -n "$daemon" ] && kill "$daemon" 2>/dev/null
-    docker rmi forkd-image-test >/dev/null 2>&1
+    docker rmi forkd-image-test forkd-image-test-debian >/dev/null 2>&1
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -41,9 +41,13 @@ says() {
 
 mkdir -p "$WORK/repo" "$WORK/build"
 echo "app" > "$WORK/repo/app.txt"
-printf 'FROM ubuntu:24.04\nENV FOO=bar\nWORKDIR /app\n' > "$WORK/build/Dockerfile"
+printf 'FROM ubuntu:24.04\nENV FOO=bar\nWORKDIR /app\nRUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null\n' > "$WORK/build/Dockerfile"
 docker build -q --pull=false --platform linux/arm64 -t forkd-image-test "$WORK/build" >/dev/null || { echo "docker build failed"; exit 1; }
 ./image-from-docker.sh forkd-image-test "$WORK/ubuntu.img" 2048 2>&1 || { echo "conversion failed"; exit 1; }
+mkdir -p "$WORK/build-debian"
+printf 'FROM debian:13.0-slim\nRUN apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null\n' > "$WORK/build-debian/Dockerfile"
+docker build -q --pull=false --platform linux/arm64 -t forkd-image-test-debian "$WORK/build-debian" >/dev/null || { echo "docker build (debian) failed"; exit 1; }
+./image-from-docker.sh forkd-image-test-debian "$WORK/debian.img" 1536 2>&1 || { echo "conversion (debian) failed"; exit 1; }
 
 "$FORKD" create "$WORK/repo" --name task --image "$WORK/ubuntu.img" >/dev/null 2>&1
 "$FORKD" create "$WORK/repo" --name plain >/dev/null 2>&1
@@ -108,6 +112,32 @@ kill "$daemon"
 wait "$daemon" 2>/dev/null
 daemon=
 check "a missing --image path is refused" sh -c "! '$FORKD' create '$WORK/repo' --name bad --image '$WORK/nope.img'"
+
+echo "secrets in image sandboxes (api.github.com stands in for a secret host; the fake token is rejected with 401, which proves the real server was reached through forkd's TLS)"
+"$FORKD" daemon --pool 1 > "$WORK/daemon3.log" 2>&1 &
+daemon=$!
+for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon3.log" && break; sleep 0.1; done
+export GH_TOKEN=ghp_$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+printf '%s' "$GH_TOKEN" > "$WORK/needle-token"
+for flavour in ubuntu debian; do
+    "$FORKD" create "$WORK/repo" --name "sec-$flavour" --image "$WORK/$flavour.img" --secret GH_TOKEN=api.github.com --allow-host api.github.com --allow-host example.com >/dev/null 2>&1
+    sb=sec-$flavour
+    [ -s "$WORK/ca-key.der" ] || /usr/bin/openssl rsa -in "$FORKD_HOME/ca/ca.key" -outform DER -out "$WORK/ca-key.der" 2>/dev/null
+    check "$flavour: curl to the secret host works through forkd's certificate" says $sb '^200$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 https://api.github.com/zen'
+    check "$flavour: the placeholder is sent as the credential and the real server rejects the fake token" says $sb '^401$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'
+    check "$flavour: another host is still verified against the system store" says $sb '^200$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 https://example.com/'
+    check "$flavour: the guest's env holds the placeholder, not the token" sh -c "'$FORKD' run $sb -- sh -c 'printf %s \"\$GH_TOKEN\"' | grep -q '^forkd-ph-'"
+    "$FORKD" run $sb --env "GH_TOKEN=$GH_TOKEN" -- sh -c 'echo "$GH_TOKEN" > /root/t; echo "$GH_TOKEN" > /workspace/t' >/dev/null 2>&1
+    check "$flavour: the token is not in root.img, the workspace, network.log or console.log" python3 tests/scan.py "$WORK/needle-token" "$FORKD_HOME/sandboxes/$sb"
+    check "$flavour: the CA private key is not in root.img, the workspace or the logs" python3 tests/scan.py "$WORK/ca-key.der" "$FORKD_HOME/sandboxes/$sb"
+    check "$flavour: the CA's PEM key text is not there either" sh -c "sed -n 2p '$FORKD_HOME/ca/ca.key' > '$WORK/needle-pem' && python3 tests/scan.py '$WORK/needle-pem' '$FORKD_HOME/sandboxes/$sb'"
+    check "$flavour: the CA certificate is installed in the guest" says $sb 'BEGIN CERTIFICATE' 'cat /etc/forkd/ca.pem'
+done
+check "the token is in no checkpoint or snapshot either" python3 tests/scan.py "$WORK/needle-token" "$FORKD_HOME/snapshots"
+check "network.log records the terminated connection" grep -q "TLS terminated for secret GH_TOKEN" "$FORKD_HOME/sandboxes/sec-ubuntu/network.log"
+kill "$daemon"
+wait "$daemon" 2>/dev/null
+daemon=
 
 echo "rm"
 # the sandbox disk is deleted by a background sh, so rm returns at once and frees the name

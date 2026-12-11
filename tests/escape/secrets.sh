@@ -110,14 +110,13 @@ export MY_TOKEN=$KEY2
 "$F" create "$WORK/repo" --name s2 --secret MY_TOKEN=$HOST --allow-host $HOST --allow-host example.com >/dev/null 2>&1
 "$F" create "$WORK/repo" --name s3 --secret MY_TOKEN=$HOST >/dev/null 2>&1
 "$F" create "$WORK/repo" --name s4 --secret MY_TOKEN=wrongname.test --allow-host wrongname.test >/dev/null 2>&1
-for sb in s2 s3 s4; do cp "$FORKD_HOME/ca/ca.pem" "$FORKD_HOME/sandboxes/$sb/workspace/forkd-ca.pem"; done
 PH2=$("$F" run s2 -- sh -c 'echo $MY_TOKEN' 2>/dev/null)
 SRVLOG=$T/requests.log
 # g SANDBOX CURL-ARGS...: curl inside the sandbox, trusting only forkd's CA
 g() {
     sb=$1
     shift
-    "$F" run "$sb" -- curl -s --max-time 20 --cacert /workspace/forkd-ca.pem "$@" 2>&1
+    "$F" run "$sb" -- curl -s --max-time 20 "$@" 2>&1
 }
 contains() { printf '%s' "$1" | grep -qF -- "$2"; }
 served() { grep -qF -- "$1" "$SRVLOG"; }
@@ -166,23 +165,23 @@ check "...and the proxy didn't terminate it" sh -c "grep -q 'allowed example.com
 refuse "the placeholder sent to another host reaches no secret server" served "$PH2"
 
 : > "$SRVLOG"
-refuse "CONNECT to the secret host on port 8443 is refused" "$F" run s2 -- curl -sf --max-time 10 --cacert /workspace/forkd-ca.pem https://$HOST:8443/ -H "x-api-key: $PH2"
+refuse "CONNECT to the secret host on port 8443 is refused" "$F" run s2 -- curl -sf --max-time 10 https://$HOST:8443/ -H "x-api-key: $PH2"
 check "...and logged" grep -q "blocked $HOST:8443" "$FORKD_HOME/sandboxes/s2/network.log"
-refuse "a secret host outside the allowlist is refused as before" "$F" run s3 -- curl -sf --max-time 10 --cacert /workspace/forkd-ca.pem https://$HOST/
+refuse "a secret host outside the allowlist is refused as before" "$F" run s3 -- curl -sf --max-time 10 https://$HOST/
 check "...and logged" grep -q "blocked $HOST:443 (not in allowlist)" "$FORKD_HOME/sandboxes/s3/network.log"
-refuse "a real server whose certificate doesn't match the secret host is refused" "$F" run s4 -- curl -sf --max-time 15 --cacert /workspace/forkd-ca.pem https://wrongname.test/
+refuse "a real server whose certificate doesn't match the secret host is refused" "$F" run s4 -- curl -sf --max-time 15 https://wrongname.test/
 check "...and logged" grep -q "blocked wrongname.test:443 (the real server's TLS did not verify" "$FORKD_HOME/sandboxes/s4/network.log"
 check "...and the server saw nothing" test ! -s "$SRVLOG"
 
-refuse "a chunked request body inside the tunnel is refused" "$F" run s2 -- curl -sf --max-time 10 --cacert /workspace/forkd-ca.pem https://$HOST/v1 -H "Transfer-Encoding: chunked" -d x -H "x-api-key: $PH2"
+refuse "a chunked request body inside the tunnel is refused" "$F" run s2 -- curl -sf --max-time 10 https://$HOST/v1 -H "Transfer-Encoding: chunked" -d x -H "x-api-key: $PH2"
 check "...and the server saw nothing" test ! -s "$SRVLOG"
-refuse "a guest that doesn't trust forkd's CA gets nothing" "$F" run s2 -- curl -sf --max-time 10 https://$HOST/v1
+refuse "a client that trusts only the system store gets nothing" "$F" run s2 -- curl -sf --max-time 10 --cacert /etc/ssl/certs/ca-certificates.crt https://$HOST/v1
 cat > "$FORKD_HOME/sandboxes/s2/workspace/h2.py" <<'PY'
 import socket, ssl, sys
 s = socket.create_connection(("127.0.0.1", 3128))
 s.sendall(b"CONNECT secret.test:443 HTTP/1.1\r\nHost: secret.test:443\r\n\r\n")
 s.recv(1024)
-c = ssl.create_default_context(cafile="/workspace/forkd-ca.pem")
+c = ssl.create_default_context(cafile="/etc/forkd/ca.pem")
 c.set_alpn_protocols(["h2"])
 try:
     t = c.wrap_socket(s, server_hostname="secret.test")
@@ -191,6 +190,24 @@ except ssl.SSLError:
     sys.exit(0)
 PY
 check "the proxy never agrees to HTTP/2" "$F" run s2 -- python3 /workspace/h2.py
+
+echo "guest trust"
+"$F" create "$WORK/repo" --name plain >/dev/null 2>&1
+check "curl trusts the CA with no flags" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" | grep -q \"\$MY_TOKEN\""
+check "python trusts the CA through SSL_CERT_FILE" "$F" run s2 -- python3 -c "
+import json, os, urllib.request
+r = urllib.request.Request('https://$HOST/v1', headers={'x-api-key': os.environ['MY_TOKEN']})
+seen = json.load(urllib.request.urlopen(r, timeout=20))['headers']['x-api-key']
+raise SystemExit(0 if seen == os.environ['MY_TOKEN'] else 1)"
+check "node trusts the CA through NODE_EXTRA_CA_CERTS" "$F" run s2 -- node -e "
+fetch('https://$HOST/v1', { headers: { 'x-api-key': process.env.MY_TOKEN } }).then(r => r.json())
+  .then(j => process.exit(j.headers['x-api-key'] === process.env.MY_TOKEN ? 0 : 1)).catch(e => { console.error(e); process.exit(1); })"
+check "the guest has the CA certificate" "$F" run s2 -- grep -q "BEGIN CERTIFICATE" /etc/forkd/ca.pem
+refuse "no private key is anywhere the guest can see in /etc/forkd or /workspace" "$F" run s2 -- grep -rqs "PRIVATE KEY" /etc/forkd /workspace
+refuse "the variable that carried the certificate doesn't reach commands" "$F" run s2 -- sh -c 'env | grep -q FORKD_CA_PEM'
+refuse "a sandbox without secrets gets no CA and no trust variables" "$F" run plain -- sh -c 'test -e /etc/forkd/ca.pem || test -n "$SSL_CERT_FILE" || test -n "$NODE_EXTRA_CA_CERTS"'
+check "the CA never reached the shared guest rootfs" test -z "$(grep -c 'forkd local CA' "$SRC/guest/rootfs.img" | grep -v '^0$')"
+refuse "the CA key's bytes are in no sandbox, snapshot or log" grep -rqF -- "$(sed -n 2p "$FORKD_HOME/ca/ca.key")" "$FORKD_HOME/sandboxes" "$FORKD_HOME/snapshots" "$WORK/daemon.log" "$SRC/guest"
 
 grep -c "TLS terminated for secret MY_TOKEN" "$FORKD_HOME/sandboxes/s2/network.log" > "$WORK/terminated.count"
 check "network.log records the terminated connections" test "$(cat "$WORK/terminated.count")" -gt 0
