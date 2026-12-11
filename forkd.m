@@ -900,7 +900,6 @@ static BOOL ensureCA(void) {
     NSString *dir = caDir();
     if ([fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"ca.key"]] && [fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"ca.pem"]]) return YES;
     NSString *scratch = [NSString stringWithFormat:@"%@.new.%d", dir, getpid()];
-    mode_t oldMask = umask(077);
     [fm removeItemAtPath:scratch error:nil];
     [fm createDirectoryAtPath:scratch withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions : @0700 } error:nil];
     [@"[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\nprompt=no\n[dn]\nCN=forkd local CA\n[v3_ca]\n"
@@ -910,7 +909,6 @@ static BOOL ensureCA(void) {
     // default digest is SHA-1
     int rc = opensslIn(scratch, @[ @"req", @"-x509", @"-newkey", @"rsa:3072", @"-sha256", @"-nodes",
                                    @"-keyout", @"ca.key", @"-out", @"ca.pem", @"-days", @"3650", @"-config", @"ca.cnf" ]);
-    umask(oldMask);
     chmod([scratch stringByAppendingPathComponent:@"ca.key"].UTF8String, 0600);
     chmod([scratch stringByAppendingPathComponent:@"ca.pem"].UTF8String, 0644);
     if (rc != 0) {
@@ -936,7 +934,6 @@ static NSString *ensureLeafFile(NSString *host) {
         if (attrs && -[attrs.fileModificationDate timeIntervalSinceNow] < 700 * 86400.0) return p12;
         NSString *scratch = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp-%d", getpid()]];
         [fm removeItemAtPath:scratch error:nil];
-        mode_t oldMask = umask(077);
         [fm createDirectoryAtPath:scratch withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions : @0700 } error:nil];
         [[NSString stringWithFormat:@"[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%@\n[v3_leaf]\nbasicConstraints=CA:FALSE\n"
           "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%@\nauthorityKeyIdentifier=keyid\n", host, host]
@@ -952,7 +949,8 @@ static NSString *ensureLeafFile(NSString *host) {
         if (rc == 0) {
             rc = opensslIn(scratch, @[ @"pkcs12", @"-export", @"-inkey", @"leaf.key", @"-in", @"leaf.pem", @"-out", @"leaf.p12", @"-passout", @"pass:forkd" ]);
         }
-        umask(oldMask);
+        // explicit modes instead of a process-wide umask: the daemon has other threads creating files meanwhile
+        if (rc == 0) chmod([scratch stringByAppendingPathComponent:@"leaf.p12"].UTF8String, 0600);
         BOOL moved = rc == 0 && rename([scratch stringByAppendingPathComponent:@"leaf.p12"].UTF8String, p12.UTF8String) == 0;
         [fm removeItemAtPath:scratch error:nil];
         if (!moved) fprintf(stderr, "forkd: couldn't make a certificate for %s\n", host.UTF8String);
@@ -1147,6 +1145,7 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
         }
         return replyLine(client, @"ok");
     }
+    if (![verb isEqualToString:@"swap"]) return replyLine(client, @"error\tbad request");
     // swap: replace every registered value in each hex-encoded string with its placeholder
     NSArray<Secret *> *secrets = secretsFor(sandbox);
     if (!secrets.count) {
@@ -1873,7 +1872,8 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     }
     NSString *name = @(host).lowercaseString;
     NSString *target = [NSString stringWithFormat:@"%@:%u", name, port];
-    if (!validHostPattern(name.UTF8String) || [name isEqualToString:@"*"]) {
+    // name is nil when the host isn't valid UTF-8 (a guest can send any bytes here)
+    if (!name || !validHostPattern(name.UTF8String) || [name isEqualToString:@"*"]) {
         refuse(fd, logPath, target, @"malformed host", "400 Bad Request");
         return;
     }
@@ -2613,6 +2613,15 @@ static void acceptClient(int listener) {
     line[n] = '\0';
     char *newline = strchr(line, '\n');
     if (newline) *newline = '\0';
+    // @(...) is nil for bytes that aren't UTF-8, and every verb below builds strings from the line: refuse such a line
+    // here, before any of them can hand a nil to code that expects a string
+    if (![NSString stringWithUTF8String:line]) {
+        memset(line, 0, n);
+        free(line);
+        sendWithFd(client, "bad request", -1);
+        close(client);
+        return;
+    }
     if (strncmp(line, "secret", 6) == 0 || strncmp(line, "swap ", 5) == 0) {
         char *verb = line, *space = strchr(line, ' '), *rest = space ? strchr(space + 1, '\t') : NULL;
         if (space && rest) {

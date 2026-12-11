@@ -84,6 +84,8 @@ refuse "a wildcard secret host is refused" "$F" create "$WORK/repo" --name bad4 
 check "meta records the name and host" grep -qx 'secrets=ANTHROPIC_API_KEY@api.anthropic.com' "$FORKD_HOME/sandboxes/s1/meta"
 refuse "meta does not hold the value" grep -rq -- "$KEY" "$FORKD_HOME/sandboxes/s1" "$FORKD_HOME/snapshots"
 check "the CA key is mode 0600" test "$(stat -f %Lp "$FORKD_HOME/ca/ca.key")" = 600
+check "the CA directory is mode 0700" test "$(stat -f %Lp "$FORKD_HOME/ca")" = 700
+check "a leaf certificate's key file is mode 0600" test "$(stat -f %Lp "$FORKD_HOME/ca/leaf-api.anthropic.com.p12")" = 600
 
 echo "the value never reaches the guest"
 "$F" run s1 --env "FOO=$KEY" --env "BAR=Bearer $KEY" -- sh -c 'env; for p in /proc/[0-9]*; do tr "\0" "\n" < $p/environ 2>/dev/null; done; echo "$KEY_ARG"' > "$WORK/guest-env.txt" 2>&1
@@ -292,6 +294,23 @@ racer_rc=$?
 if [ "$racer_rc" = 1 ]; then ok "a local client that connects to the loopback listener first is refused"; else bad "a local client that connects to the loopback listener first is refused (exit $racer_rc: 0 served, 2 no listener port seen)"; fi
 refuse "...and the racer's request never reached the server" served '"/raced"'
 rm -f "$FORKD_HOME/test-hold"
+
+echo "malformed input"
+for bytes in 'secret \377\377\tx' 'secretfork \377\tx\ty' 'secretdrop \377\t' 'swap s2\t\377' 'swap s2\t' 'secretx s2\tx' 'run /x\t\377' 'begin \377\t1'; do
+    printf "$bytes\n" | nc -U "$FORKD_HOME/daemon.sock" >/dev/null 2>&1
+done
+check "the daemon survives malformed secret and run lines" kill -0 "$daemon"
+check "...and serves the next request" "$F" run s2 -- true
+cat > "$FORKD_HOME/sandboxes/s2/workspace/badhost.py" <<'PY'
+import socket
+s = socket.create_connection(("127.0.0.1", 3128))
+s.sendall(b"CONNECT \xff\xfe.test:443 HTTP/1.1\r\nHost: x\r\n\r\n")
+s.settimeout(5)
+print(s.recv(200).split(b"\r\n")[0].decode())
+PY
+check "a CONNECT whose host is not UTF-8 gets a 400 from the proxy" sh -c "'$F' run s2 -- python3 /workspace/badhost.py | grep -q '400'"
+check "...and the daemon is still up" kill -0 "$daemon"
+check "...and still serves" "$F" run s2 -- true
 
 echo "guest trust"
 "$F" create "$WORK/repo" --name plain >/dev/null 2>&1
