@@ -56,7 +56,9 @@ int usage(void) {
             "  subdomains, '*' matches any public host. --cwd and --env apply to that command only.\n"
             "  --secret reads NAME from your environment and gives the sandbox a placeholder instead; the daemon swaps the real\n"
             "  value into the x-api-key and authorization headers of requests to the secret's host (default host for\n"
-            "  ANTHROPIC_API_KEY: api.anthropic.com, OPENAI_API_KEY: api.openai.com). Needs the daemon.\n");
+            "  ANTHROPIC_API_KEY: api.anthropic.com, OPENAI_API_KEY: api.openai.com). Needs the daemon. The scrub of values\n"
+            "  echoed back in responses is a best-effort backstop (it misses base64 and the like): name only hosts that don't\n"
+            "  reflect credentials.\n");
     return 2;
 }
 

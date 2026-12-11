@@ -95,7 +95,7 @@ forkd create my-app --name a1 \
 forkd run a1 -- claude -p "Add input validation to the signup form"
 ```
 
-Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. The daemon (`forkd daemon`, required for secrets) holds the real key in memory and swaps it in only in the `x-api-key` and `authorization` headers of requests to `api.anthropic.com`. `forkd run --env ANTHROPIC_API_KEY=<real key>` is swapped for the placeholder before it leaves your Mac.
+Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. The daemon (`forkd daemon`, required for secrets) holds the real key in memory and swaps it in only in the `x-api-key` and `authorization` headers of requests to `api.anthropic.com`. `forkd run --env ANTHROPIC_API_KEY=<real key>` is swapped for the placeholder before it leaves your Mac. Name only hosts that don't reflect credentials in their responses: forkd turns an echoed key back into the placeholder, but only as a best-effort backstop (it can't see through base64 or other re-encodings).
 
 **Agent outside, commands inside.** The agent runs on your Mac and sends every command into sandboxes through the MCP server:
 

@@ -217,6 +217,18 @@ export OVERLAP_B=${OVERLAP_A}-longer
 refuse "two secrets where one value contains the other are refused" "$F" create "$WORK/repo" --name ov1 --secret OVERLAP_A=$HOST --secret OVERLAP_B=$HOST
 check "...and leave no sandbox behind" test ! -e "$FORKD_HOME/sandboxes/ov1"
 
+echo "response scrubbing (best effort)"
+: > "$SRVLOG"
+out=$(g s2 --compressed https://$HOST/gzip -H "x-api-key: $PH2")
+refuse "a server that gzips its echo can't hide the value from the scrub" contains "$out" "$KEY2"
+check "...because the proxy asked for an uncompressed response" served '"accept-encoding": "identity"'
+check "...and the guest still gets the placeholder back" contains "$out" "$PH2"
+for cut in 1 2 3 9; do
+    out=$(g s2 https://$HOST/split/$cut -H "x-api-key: $PH2")
+    refuse "a value cut $cut byte(s) into a read is still scrubbed" contains "$out" "$KEY2"
+    check "...and arrives as the placeholder" contains "$out" "echo=$PH2"
+done
+
 echo "guest trust"
 "$F" create "$WORK/repo" --name plain >/dev/null 2>&1
 check "curl trusts the CA with no flags" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" | grep -q \"\$MY_TOKEN\""

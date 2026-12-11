@@ -1562,8 +1562,9 @@ static void substituteInPlace(char *buf, size_t length, Secret *secret) {
 
 // Turns an origin-form HTTP/1.1 request head from inside the TLS tunnel into the head to send upstream, under the
 // same rules as parsePlainHTTP (no Transfer-Encoding, one clear Content-Length, no folded or odd header lines),
-// plus: no Upgrade (the connection would stop being HTTP), Host rewritten to the checked host, and the placeholder
-// replaced by the value in the x-api-key and authorization headers and nowhere else.
+// plus: no Upgrade (the connection would stop being HTTP), Host rewritten to the checked host, Accept-Encoding forced
+// to identity (a compressed response can't be scrubbed), and the placeholder replaced by the value in the x-api-key
+// and authorization headers and nowhere else.
 static BOOL parseTunnelRequest(char *request, char *end, const char *host, char *out, size_t cap, size_t *outLength,
                                long long *bodyLength, NSArray<Secret *> *secrets, int *substitutions) {
     char method[16], target[8192], minor[2];
@@ -1592,7 +1593,8 @@ static BOOL parseTunnelRequest(char *request, char *end, const char *host, char 
             for (char *p = line + 11; p + 5 <= eol; p++) closeAfter |= strncasecmp(p, "close", 5) == 0;
         }
         if (strncasecmp(line, "host:", 5) != 0 && strncasecmp(line, "connection:", 11) != 0 &&
-            strncasecmp(line, "proxy-connection:", 17) != 0 && strncasecmp(line, "proxy-authorization:", 20) != 0) {
+            strncasecmp(line, "proxy-connection:", 17) != 0 && strncasecmp(line, "proxy-authorization:", 20) != 0 &&
+            strncasecmp(line, "accept-encoding:", 16) != 0) {
             size_t start = (size_t)n;
             n += snprintf(out + n, cap - n, "%.*s\r\n", (int)(eol - line), line);
             if (n > 0 && (size_t)n < cap && (strncasecmp(line, "x-api-key:", 10) == 0 || strncasecmp(line, "authorization:", 14) == 0)) {
@@ -1607,14 +1609,15 @@ static BOOL parseTunnelRequest(char *request, char *end, const char *host, char 
         }
         line = eol + 2;
     }
-    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "Host: %s\r\n%s\r\n", host, closeAfter ? "Connection: close\r\n" : "");
+    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "Host: %s\r\nAccept-Encoding: identity\r\n%s\r\n", host, closeAfter ? "Connection: close\r\n" : "");
     if (n <= 0 || (size_t)n >= cap) return NO;
     *outLength = (size_t)n;
     return YES;
 }
 
 // Responses go back with any copy of a value replaced by its placeholder (same length, so framing is intact), in case
-// the server echoes a header or body. A tail that could be the start of a value is held for the next read.
+// the server echoes a header or body. A tail that could be the start of a value (one byte or more) is held for the next
+// read. This is a best-effort backstop: a server that re-encodes the value (base64, chunk framing inside it) defeats it.
 static NSData *scrubResponse(NSMutableData *pending, NSArray<Secret *> *secrets, BOOL final) {
     for (Secret *secret in secrets) {
         NSData *swapped = replaceAll(pending, secret.value, [secret.placeholder dataUsingEncoding:NSASCIIStringEncoding]);
@@ -1625,7 +1628,7 @@ static NSData *scrubResponse(NSMutableData *pending, NSArray<Secret *> *secrets,
         const unsigned char *b = pending.bytes;
         for (Secret *secret in secrets) {
             const unsigned char *v = secret.value.bytes;
-            for (NSUInteger k = MIN(secret.value.length - 1, pending.length); k >= 4 && k > hold; k--) {
+            for (NSUInteger k = MIN(secret.value.length - 1, pending.length); k >= 1 && k > hold; k--) {
                 if (memcmp(b + pending.length - k, v, k) == 0) {
                     hold = k;
                     break;
