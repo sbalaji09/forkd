@@ -292,21 +292,33 @@ static void install_ca(struct request *q) {
     mkdir("/etc/forkd", 0755);
     int changed = !file_equals("/etc/forkd/ca.pem", pem);
     if (changed) write_file("/etc/forkd/ca.pem", pem);
-    if (changed || access("/etc/forkd/ca-bundle.pem", R_OK) != 0) {
-        FILE *out = fopen("/etc/forkd/ca-bundle.pem", "w");
+    // the system bundle can appear or change after the first command (ca-certificates installed later), so compare
+    // it with the forkd bundle by stat instead of reading it each time
+    const char *system_bundle = NULL;
+    struct stat sys, cur;
+    for (const char **b = system_bundles; *b; b++) {
+        if (stat(*b, &sys) == 0) { system_bundle = *b; break; }
+    }
+    int stale = stat("/etc/forkd/ca-bundle.pem", &cur) != 0;
+    if (!stale && system_bundle)
+        stale = sys.st_mtime > cur.st_mtime || cur.st_size != sys.st_size + 1 + (off_t)strlen(pem);
+    if (changed || stale) {
+        // written aside and renamed so a concurrent command never reads a half-written bundle
+        char tmp[64];
+        snprintf(tmp, sizeof tmp, "/etc/forkd/ca-bundle.pem.%d", (int)getpid());
+        FILE *out = fopen(tmp, "w");
         if (out) {
-            for (const char **b = system_bundles; *b; b++) {
-                FILE *in = fopen(*b, "r");
-                if (!in) continue;
+            FILE *in = system_bundle ? fopen(system_bundle, "r") : NULL;
+            if (in) {
                 char chunk[4096];
                 size_t n;
                 while ((n = fread(chunk, 1, sizeof chunk, in)) > 0) fwrite(chunk, 1, n, out);
                 fclose(in);
-                break;
             }
             fputs("\n", out);
             fputs(pem, out);
-            fclose(out);
+            if (fclose(out) == 0) rename(tmp, "/etc/forkd/ca-bundle.pem");
+            else unlink(tmp);
         }
     }
     setenv("SSL_CERT_FILE", "/etc/forkd/ca-bundle.pem", 1);

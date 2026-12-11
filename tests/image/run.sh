@@ -135,6 +135,16 @@ for flavour in ubuntu debian; do
 done
 check "the token is in no checkpoint or snapshot either" python3 tests/scan.py "$WORK/needle-token" "$FORKD_HOME/snapshots"
 check "network.log records the terminated connection" grep -q "TLS terminated for secret GH_TOKEN" "$FORKD_HOME/sandboxes/sec-ubuntu/network.log"
+
+echo "a system bundle installed after the first command still ends up in the forkd bundle"
+"$FORKD" create "$WORK/repo" --name sec-late --image "$WORK/ubuntu.img" --secret GH_TOKEN=api.github.com --allow-host example.com >/dev/null 2>&1
+"$FORKD" run sec-late -- sh -c 'mv /etc/ssl/certs/ca-certificates.crt /root/system-bundle && rm /etc/forkd/ca-bundle.pem' >/dev/null 2>&1
+"$FORKD" run sec-late -- true >/dev/null 2>&1
+check "with no system bundle the forkd bundle holds only forkd's CA" says sec-late '^1$' 'grep -c BEGIN /etc/forkd/ca-bundle.pem'
+"$FORKD" run sec-late -- cp /root/system-bundle /etc/ssl/certs/ca-certificates.crt >/dev/null 2>&1
+check "once the system bundle is back the forkd bundle has its roots and forkd's CA" sh -c "
+    '$FORKD' run sec-late -- sh -c 'test \$(grep -c BEGIN /etc/forkd/ca-bundle.pem) -gt 100 && grep -q -x -f /etc/forkd/ca.pem /etc/forkd/ca-bundle.pem && echo bundle-ok' | grep -q bundle-ok"
+check "a host that is not a secret verifies against that bundle alone" says sec-late '^200$' 'curl -s -o /dev/null -w "%{http_code}\n" --cacert "$CURL_CA_BUNDLE" --capath /nonexistent --max-time 30 https://example.com/'
 kill "$daemon"
 wait "$daemon" 2>/dev/null
 daemon=
