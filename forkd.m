@@ -1,4 +1,6 @@
 #import <Foundation/Foundation.h> // gives the basics: strings, URLs, arrays, and NSLog
+#import <Network/Network.h>
+#import <Security/Security.h>
 #import <Virtualization/Virtualization.h> // Apple's VM framework where every VZ... class lives
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -892,7 +894,9 @@ static BOOL ensureCA(void) {
     [@"[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\nprompt=no\n[dn]\nCN=forkd local CA\n[v3_ca]\n"
       "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
         writeToFile:[scratch stringByAppendingPathComponent:@"ca.cnf"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
-    int rc = opensslIn(scratch, @[ @"req", @"-x509", @"-newkey", @"ec", @"-pkeyopt", @"ec_paramgen_curve:prime256v1", @"-nodes",
+    // RSA and SHA-256 explicitly: LibreSSL's EC keys carry explicit curve parameters that guest OpenSSL rejects, and its
+    // default digest is SHA-1
+    int rc = opensslIn(scratch, @[ @"req", @"-x509", @"-newkey", @"rsa:3072", @"-sha256", @"-nodes",
                                    @"-keyout", @"ca.key", @"-out", @"ca.pem", @"-days", @"3650", @"-config", @"ca.cnf" ]);
     umask(oldMask);
     chmod([scratch stringByAppendingPathComponent:@"ca.key"].UTF8String, 0600);
@@ -925,12 +929,13 @@ static NSString *ensureLeafFile(NSString *host) {
         [[NSString stringWithFormat:@"[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%@\n[v3_leaf]\nbasicConstraints=CA:FALSE\n"
           "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%@\n", host, host]
             writeToFile:[scratch stringByAppendingPathComponent:@"leaf.cnf"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
-        int rc = opensslIn(scratch, @[ @"req", @"-new", @"-newkey", @"ec", @"-pkeyopt", @"ec_paramgen_curve:prime256v1", @"-nodes",
+        // RSA, not EC: Security.framework can't import an EC key from a LibreSSL-made PKCS#12 (it aborts)
+        int rc = opensslIn(scratch, @[ @"req", @"-new", @"-newkey", @"rsa:2048", @"-nodes",
                                        @"-keyout", @"leaf.key", @"-out", @"leaf.csr", @"-config", @"leaf.cnf" ]);
         if (rc == 0) {
             rc = opensslIn(scratch, @[ @"x509", @"-req", @"-in", @"leaf.csr", @"-CA", [dir stringByAppendingPathComponent:@"ca.pem"],
                                        @"-CAkey", [dir stringByAppendingPathComponent:@"ca.key"], @"-CAserial", [dir stringByAppendingPathComponent:@"ca.srl"],
-                                       @"-CAcreateserial", @"-days", @"825", @"-extfile", @"leaf.cnf", @"-extensions", @"v3_leaf", @"-out", @"leaf.pem" ]);
+                                       @"-CAcreateserial", @"-sha256", @"-days", @"825", @"-extfile", @"leaf.cnf", @"-extensions", @"v3_leaf", @"-out", @"leaf.pem" ]);
         }
         if (rc == 0) {
             rc = opensslIn(scratch, @[ @"pkcs12", @"-export", @"-inkey", @"leaf.key", @"-in", @"leaf.pem", @"-out", @"leaf.p12", @"-passout", @"pass:forkd" ]);
@@ -1358,6 +1363,405 @@ static void relayHTTP(int fd, int upstream, const char *host, char *request, siz
     }
 }
 
+// ---- TLS termination for hosts that have a secret ----
+//
+// Network.framework, not SecureTransport: SecureTransport is deprecated and Network.framework can both serve TLS
+// (from a listener) and verify an upstream server with the system trust store. Network.framework can't serve TLS on
+// an fd we already hold, so each terminated CONNECT gets a one-shot listener on 127.0.0.1: the guest's bytes are
+// relayed to it, and it hands back decrypted bytes through blocking wrappers (below), so the HTTP code reads like
+// relayHTTP's.
+
+static dispatch_queue_t nwQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("forkd.tls", DISPATCH_QUEUE_CONCURRENT); });
+    return queue;
+}
+
+#ifdef FORKD_TESTING
+// Test builds only (the shipped binary has none of this): FORKD_TEST_UPSTREAM=port sends every terminated host to
+// 127.0.0.1:port, and FORKD_TEST_CA=file is the only CA trusted for it.
+static SecCertificateRef testAnchor(void) {
+    static SecCertificateRef anchor;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *path = getenv("FORKD_TEST_CA");
+        NSString *pem = path ? [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:nil] : nil;
+        NSArray *lines = [pem componentsSeparatedByString:@"\n"];
+        NSMutableString *b64 = [NSMutableString string];
+        for (NSString *line in lines) {
+            if (![line hasPrefix:@"-----"]) [b64 appendString:line];
+        }
+        NSData *der = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+        if (der) anchor = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)der);
+    });
+    return anchor;
+}
+#endif
+
+static sec_identity_t leafIdentity(NSString *host) {
+    static NSMutableDictionary<NSString *, id> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    @synchronized (cache) {
+        id cached = cache[host];
+        if (cached) return cached;
+        NSString *p12 = ensureLeafFile(host);
+        NSData *data = p12 ? [NSData dataWithContentsOfFile:p12] : nil;
+        if (!data) return nil;
+        CFArrayRef items = NULL;
+        NSDictionary *options = @{ (__bridge id)kSecImportExportPassphrase : @"forkd", (__bridge id)kSecImportToMemoryOnly : @YES };
+        if (SecPKCS12Import((__bridge CFDataRef)data, (__bridge CFDictionaryRef)options, &items) != errSecSuccess || !items || CFArrayGetCount(items) < 1) {
+            if (items) CFRelease(items);
+            return nil;
+        }
+        NSDictionary *item = (__bridge NSDictionary *)CFArrayGetValueAtIndex(items, 0);
+        sec_identity_t identity = sec_identity_create((__bridge SecIdentityRef)item[(__bridge id)kSecImportItemIdentity]);
+        CFRelease(items);
+        if (identity) cache[host] = identity;
+        return identity;
+    }
+}
+
+// Blocking receive: the next bytes, or nil at end of stream or on error.
+static NSData *nwRead(nw_connection_t c) {
+    __block NSData *result = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    nw_connection_receive(c, 1, 65536, ^(dispatch_data_t content, nw_content_context_t context, bool complete, nw_error_t error) {
+        if (content && dispatch_data_get_size(content) > 0) {
+            const void *bytes;
+            size_t size;
+            dispatch_data_t mapped = dispatch_data_create_map(content, &bytes, &size);
+            result = [NSData dataWithBytes:bytes length:size];
+            (void)mapped;
+        }
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return result;
+}
+
+static BOOL nwWrite(nw_connection_t c, const void *bytes, size_t length) {
+    if (length == 0) return YES;
+    __block BOOL ok = YES;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_data_t data = dispatch_data_create(bytes, length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    nw_connection_send(c, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, false, ^(nw_error_t error) {
+        ok = error == NULL;
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return ok;
+}
+
+// Waits for `c` to be ready; NO if it fails, is cancelled, or `seconds` pass.
+static BOOL nwStart(nw_connection_t c, int seconds) {
+    __block BOOL ready = NO;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    nw_connection_set_queue(c, nwQueue());
+    nw_connection_set_state_changed_handler(c, ^(nw_connection_state_t state, nw_error_t error) {
+        if (state == nw_connection_state_ready) ready = YES;
+        // "waiting" with an error is Network.framework retrying a connection that can't succeed (a certificate that
+        // doesn't verify, say); fail now instead of waiting out the timeout
+        if (state == nw_connection_state_ready || state == nw_connection_state_failed || state == nw_connection_state_cancelled ||
+            (state == nw_connection_state_waiting && error)) {
+            dispatch_semaphore_signal(done);
+        }
+    });
+    nw_connection_start(c);
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC)) != 0) return NO;
+    return ready;
+}
+
+static nw_parameters_t tlsParameters(BOOL server, sec_identity_t identity, NSString *serverName) {
+    return nw_parameters_create_secure_tcp(^(nw_protocol_options_t tls) {
+        sec_protocol_options_t options = nw_tls_copy_sec_protocol_options(tls);
+        // HTTP/1.1 only, so a request stays one parseable head plus a Content-Length body
+        sec_protocol_options_add_tls_application_protocol(options, "http/1.1");
+        sec_protocol_options_set_min_tls_protocol_version(options, tls_protocol_version_TLSv12);
+        if (server) {
+            sec_protocol_options_set_local_identity(options, identity);
+        } else {
+            sec_protocol_options_set_tls_server_name(options, serverName.UTF8String);
+#ifdef FORKD_TESTING
+            if (testAnchor()) {
+                sec_protocol_options_set_verify_block(options, ^(sec_protocol_metadata_t metadata, sec_trust_t trust, sec_protocol_verify_complete_t complete) {
+                    SecTrustRef ref = sec_trust_copy_ref(trust);
+                    SecPolicyRef policy = SecPolicyCreateSSL(true, (__bridge CFStringRef)serverName);
+                    SecTrustSetPolicies(ref, policy);
+                    CFRelease(policy);
+                    SecTrustSetAnchorCertificates(ref, (__bridge CFArrayRef) @[ (__bridge id)testAnchor() ]);
+                    SecTrustSetAnchorCertificatesOnly(ref, true);
+                    CFErrorRef failure = NULL;
+                    bool trusted = SecTrustEvaluateWithError(ref, &failure);
+                    if (failure) {
+                        CFRelease(failure);
+                    }
+                    CFRelease(ref);
+                    complete(trusted);
+                }, nwQueue());
+            }
+#endif
+        }
+    }, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+}
+
+static void substituteInPlace(char *buf, size_t length, Secret *secret) {
+    NSData *from = [secret.placeholder dataUsingEncoding:NSASCIIStringEncoding];
+    size_t offset = 0;
+    while (offset + from.length <= length) {
+        char *at = memmem(buf + offset, length - offset, from.bytes, from.length);
+        if (!at) break;
+        memcpy(at, secret.value.bytes, secret.value.length);
+        offset = (size_t)(at - buf) + secret.value.length;
+    }
+}
+
+// Turns an origin-form HTTP/1.1 request head from inside the TLS tunnel into the head to send upstream, under the
+// same rules as parsePlainHTTP (no Transfer-Encoding, one clear Content-Length, no folded or odd header lines),
+// plus: no Upgrade (the connection would stop being HTTP), Host rewritten to the checked host, and the placeholder
+// replaced by the value in the x-api-key and authorization headers and nowhere else.
+static BOOL parseTunnelRequest(char *request, char *end, const char *host, char *out, size_t cap, size_t *outLength,
+                               long long *bodyLength, NSArray<Secret *> *secrets, int *substitutions) {
+    char method[16], target[8192], minor[2];
+    if (sscanf(request, "%15[A-Z] %8191s HTTP/1.%1[1]", method, target, minor) != 3 || target[0] != '/') return NO;
+    *bodyLength = 0;
+    BOOL sawLength = NO, closeAfter = NO;
+    int n = snprintf(out, cap, "%s %s HTTP/1.1\r\n", method, target);
+    char *line = strstr(request, "\r\n") + 2;
+    while (n > 0 && (size_t)n < cap && line < end + 2) {
+        char *eol = strstr(line, "\r\n");
+        if (*line == ' ' || *line == '\t') return NO;
+        size_t nameLength = strcspn(line, ": \t\r\n");
+        if (nameLength == 0 || line[nameLength] != ':' || memchr(line, '\n', eol - line) || memchr(line, '\r', eol - line) ||
+            strncasecmp(line, "transfer-encoding:", 18) == 0 || strncasecmp(line, "upgrade:", 8) == 0) {
+            *bodyLength = -1;
+        } else if (strncasecmp(line, "content-length:", 15) == 0) {
+            char *digits = line + 15 + strspn(line + 15, " \t");
+            char *digitsEnd = digits + strspn(digits, "0123456789");
+            if (sawLength || digitsEnd == digits || digitsEnd - digits > 15 || digitsEnd + strspn(digitsEnd, " \t") != eol) {
+                *bodyLength = -1;
+            } else if (*bodyLength == 0) {
+                *bodyLength = strtoll(digits, NULL, 10);
+            }
+            sawLength = YES;
+        } else if (strncasecmp(line, "connection:", 11) == 0) {
+            for (char *p = line + 11; p + 5 <= eol; p++) closeAfter |= strncasecmp(p, "close", 5) == 0;
+        }
+        if (strncasecmp(line, "host:", 5) != 0 && strncasecmp(line, "connection:", 11) != 0 &&
+            strncasecmp(line, "proxy-connection:", 17) != 0 && strncasecmp(line, "proxy-authorization:", 20) != 0) {
+            size_t start = (size_t)n;
+            n += snprintf(out + n, cap - n, "%.*s\r\n", (int)(eol - line), line);
+            if (n > 0 && (size_t)n < cap && (strncasecmp(line, "x-api-key:", 10) == 0 || strncasecmp(line, "authorization:", 14) == 0)) {
+                for (Secret *secret in secrets) {
+                    char *value = out + start + nameLength + 1;
+                    size_t before = (size_t)(eol - line) - nameLength - 1;
+                    NSData *marker = [secret.placeholder dataUsingEncoding:NSASCIIStringEncoding];
+                    if (memmem(value, before, marker.bytes, marker.length)) (*substitutions)++;
+                    substituteInPlace(value, before, secret);
+                }
+            }
+        }
+        line = eol + 2;
+    }
+    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "Host: %s\r\n%s\r\n", host, closeAfter ? "Connection: close\r\n" : "");
+    if (n <= 0 || (size_t)n >= cap) return NO;
+    *outLength = (size_t)n;
+    return YES;
+}
+
+// Responses go back with any copy of a value replaced by its placeholder (same length, so framing is intact), in case
+// the server echoes a header or body. A tail that could be the start of a value is held for the next read.
+static NSData *scrubResponse(NSMutableData *pending, NSArray<Secret *> *secrets, BOOL final) {
+    for (Secret *secret in secrets) {
+        NSData *swapped = replaceAll(pending, secret.value, [secret.placeholder dataUsingEncoding:NSASCIIStringEncoding]);
+        [pending setData:swapped];
+    }
+    NSUInteger hold = 0;
+    if (!final) {
+        const unsigned char *b = pending.bytes;
+        for (Secret *secret in secrets) {
+            const unsigned char *v = secret.value.bytes;
+            for (NSUInteger k = MIN(secret.value.length - 1, pending.length); k >= 4 && k > hold; k--) {
+                if (memcmp(b + pending.length - k, v, k) == 0) {
+                    hold = k;
+                    break;
+                }
+            }
+        }
+    }
+    NSData *emit = [pending subdataWithRange:NSMakeRange(0, pending.length - hold)];
+    [pending replaceBytesInRange:NSMakeRange(0, pending.length - hold) withBytes:NULL length:0];
+    return emit;
+}
+
+static char *readHeadNW(nw_connection_t c, char *buf, size_t *length) {
+    char *end = strstr(buf, "\r\n\r\n");
+    while (!end && *length < HTTP_HEAD_MAX - 1) {
+        NSData *chunk = nwRead(c);
+        if (!chunk) return NULL;
+        size_t take = MIN(chunk.length, HTTP_HEAD_MAX - 1 - *length);
+        memcpy(buf + *length, chunk.bytes, take);
+        *length += take;
+        buf[*length] = '\0';
+        end = strstr(buf, "\r\n\r\n");
+    }
+    return end;
+}
+
+// Called after every proxy check passed for `name`:443 and the guest got "200 Connection established" is NOT yet sent.
+// `dest` is the already-validated public address. Terminates the guest's TLS, verifies the real server's, and relays
+// requests one at a time.
+static void terminateTLS(int fd, ProxyListener *proxy, NSString *name, const struct sockaddr *dest, NSArray<Secret *> *secrets,
+                         char *early, size_t earlyLength) {
+    NSString *logPath = proxy.logPath;
+    sec_identity_t identity = leafIdentity(name);
+    if (!identity) {
+        refuse(fd, logPath, [name stringByAppendingString:@":443"], @"couldn't load the certificate for this secret host", "502 Bad Gateway");
+        return;
+    }
+    // one-shot listener on loopback, bound to this host's certificate
+    nw_listener_t listener = nw_listener_create(({
+        nw_parameters_t p = tlsParameters(YES, identity, nil);
+        nw_parameters_set_local_endpoint(p, nw_endpoint_create_host("127.0.0.1", "0"));
+        p;
+    }));
+    __block nw_connection_t guest = nil;
+    dispatch_semaphore_t listening = dispatch_semaphore_create(0), accepted = dispatch_semaphore_create(0), handshaken = dispatch_semaphore_create(0);
+    __block BOOL guestReady = NO;
+    nw_listener_set_queue(listener, nwQueue());
+    nw_listener_set_state_changed_handler(listener, ^(nw_listener_state_t state, nw_error_t error) {
+        if (state == nw_listener_state_ready || state == nw_listener_state_failed) dispatch_semaphore_signal(listening);
+    });
+    nw_listener_set_new_connection_handler(listener, ^(nw_connection_t c) {
+        if (guest) {
+            nw_connection_cancel(c);
+            return;
+        }
+        guest = c;
+        nw_connection_set_queue(c, nwQueue());
+        nw_connection_set_state_changed_handler(c, ^(nw_connection_state_t state, nw_error_t error) {
+            if (state == nw_connection_state_ready) guestReady = YES;
+            if (state == nw_connection_state_ready || state == nw_connection_state_failed || state == nw_connection_state_cancelled) {
+                dispatch_semaphore_signal(handshaken);
+            }
+        });
+        nw_connection_start(c);
+        dispatch_semaphore_signal(accepted);
+        nw_listener_cancel(listener);
+    });
+    nw_listener_start(listener);
+    uint16_t port = 0;
+    if (dispatch_semaphore_wait(listening, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0) port = nw_listener_get_port(listener);
+    if (port == 0) {
+        nw_listener_cancel(listener);
+        refuse(fd, logPath, [name stringByAppendingString:@":443"], @"TLS listener did not start", "502 Bad Gateway");
+        return;
+    }
+    int loop = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(port), .sin_len = sizeof local };
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (loop < 0 || connect(loop, (struct sockaddr *)&local, sizeof local) != 0) {
+        if (loop >= 0) close(loop);
+        nw_listener_cancel(listener);
+        refuse(fd, logPath, [name stringByAppendingString:@":443"], @"TLS listener did not accept", "502 Bad Gateway");
+        return;
+    }
+    const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
+    write_all(fd, ok, strlen(ok));
+    if (earlyLength) write_all(loop, early, earlyLength);
+    dispatch_semaphore_t relayDone = dispatch_semaphore_create(0);
+    [[[NSThread alloc] initWithBlock:^{
+        relayBytes(fd, loop);
+        dispatch_semaphore_signal(relayDone);
+    }] start];
+
+    NSString *target = [name stringByAppendingString:@":443"];
+    nw_connection_t upstream = nil;
+    BOOL ready = dispatch_semaphore_wait(accepted, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0 &&
+                 dispatch_semaphore_wait(handshaken, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC)) == 0 && guestReady;
+    if (!ready) {
+        appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@ (the guest did not complete TLS with forkd's certificate: it doesn't trust the CA, pins certificates, or offers only HTTP/2)", target]);
+    } else {
+        nw_endpoint_t endpoint = nw_endpoint_create_address(dest);
+        upstream = nw_connection_create(endpoint, tlsParameters(NO, nil, name));
+        if (!nwStart(upstream, 20)) {
+            appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@ (the real server's TLS did not verify, or it doesn't speak HTTP/1.1)", target]);
+            nw_connection_cancel(upstream);
+            upstream = nil;
+        }
+    }
+    __block int requests = 0, substitutions = 0;
+    if (upstream) {
+        dispatch_semaphore_t responsesDone = dispatch_semaphore_create(0);
+        nw_connection_t up = upstream, down = guest;
+        [[[NSThread alloc] initWithBlock:^{
+            NSMutableData *pending = [NSMutableData data];
+            NSData *chunk;
+            while ((chunk = nwRead(up)) != nil) {
+                [pending appendData:chunk];
+                NSData *emit = scrubResponse(pending, secrets, NO);
+                if (!nwWrite(down, emit.bytes, emit.length)) break;
+            }
+            NSData *rest = scrubResponse(pending, secrets, YES);
+            nwWrite(down, rest.bytes, rest.length);
+            nw_connection_cancel(down);
+            dispatch_semaphore_signal(responsesDone);
+        }] start];
+
+        char *request = malloc(HTTP_HEAD_MAX), *rewritten = malloc(HTTP_HEAD_MAX + 512);
+        size_t length = 0;
+        request[0] = '\0';
+        for (;;) {
+            char *end = readHeadNW(guest, request, &length);
+            size_t rewrittenLength = 0;
+            long long bodyLength = 0;
+            if (!end) {
+                if (length >= HTTP_HEAD_MAX - 1) appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@ (oversized request)", target]);
+                break;
+            }
+            if (!parseTunnelRequest(request, end, name.UTF8String, rewritten, HTTP_HEAD_MAX + 512, &rewrittenLength, &bodyLength, secrets, &substitutions) || bodyLength < 0) {
+                appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@ (malformed request, Transfer-Encoding, Upgrade, or an unclear Content-Length inside the TLS tunnel)", target]);
+                break;
+            }
+            requests++;
+            char *body = end + 4;
+            size_t buffered = (size_t)(request + length - body);
+            size_t fromBuffer = (long long)buffered < bodyLength ? buffered : (size_t)bodyLength;
+            if (!nwWrite(upstream, rewritten, rewrittenLength) || !nwWrite(upstream, body, fromBuffer)) break;
+            bodyLength -= (long long)fromBuffer;
+            length = buffered - fromBuffer;
+            memmove(request, body + fromBuffer, length);
+            request[length] = '\0';
+            BOOL failed = NO;
+            while (bodyLength > 0 && !failed) {
+                NSData *chunk = nwRead(guest);
+                if (!chunk) {
+                    failed = YES;
+                    break;
+                }
+                size_t take = MIN((long long)chunk.length, bodyLength);
+                failed = !nwWrite(upstream, chunk.bytes, take);
+                bodyLength -= (long long)take;
+            }
+            if (failed) break;
+        }
+        memset(rewritten, 0, HTTP_HEAD_MAX + 512);
+        free(request);
+        free(rewritten);
+        // the guest is gone or refused: nothing is left to deliver responses to
+        nw_connection_cancel(upstream);
+        dispatch_semaphore_wait(responsesDone, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
+    }
+    if (guest) nw_connection_cancel(guest);
+    nw_listener_cancel(listener);
+    shutdown(fd, SHUT_RDWR);
+    dispatch_semaphore_wait(relayDone, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    close(loop);
+    appendNetworkLog(logPath, [NSString stringWithFormat:@"closed %@ (TLS terminated: %d request%s, %d header substitution%s)", target,
+                               requests, requests == 1 ? "" : "s", substitutions, substitutions == 1 ? "" : "s"]);
+}
+
 static void proxyConnection(int fd, ProxyListener *proxy) {
     NSString *logPath = proxy.logPath;
     NSArray<NSString *> *allow;
@@ -1406,9 +1810,29 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         return;
     }
 
+    // A CONNECT to a host this sandbox has a secret for is not tunneled: forkd ends the TLS itself (terminateTLS), so it
+    // can swap the placeholder in. Everything above has already applied to it; the address check below still does too.
+    NSMutableArray<Secret *> *hostSecrets = [NSMutableArray array];
+    if (!plainHTTP) {
+        for (Secret *secret in secretsFor(logPath.stringByDeletingLastPathComponent.lastPathComponent)) {
+            if ([secret.host isEqualToString:name]) [hostSecrets addObject:secret];
+        }
+    }
+    BOOL terminate = hostSecrets.count > 0;
+    struct sockaddr_storage dest;
+    BOOL haveDest = NO;
+#ifdef FORKD_TESTING
+    const char *testPort = terminate ? getenv("FORKD_TEST_UPSTREAM") : NULL;
+    if (testPort) {
+        struct sockaddr_in local = { .sin_family = AF_INET, .sin_len = sizeof local, .sin_port = htons((uint16_t)atoi(testPort)) };
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        memcpy(&dest, &local, sizeof local);
+        haveDest = YES;
+    }
+#endif
     struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
     struct addrinfo *results = NULL;
-    if (getaddrinfo(host, plainHTTP ? "80" : "443", &hints, &results) != 0) {
+    if (!haveDest && getaddrinfo(host, plainHTTP ? "80" : "443", &hints, &results) != 0) {
         refuse(fd, logPath, target, @"name did not resolve", "502 Bad Gateway");
         return;
     }
@@ -1422,9 +1846,15 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     }
     int upstream = -1;
     BOOL sawPrivate = NO;
-    for (struct addrinfo *r = results; r && upstream < 0; r = r->ai_next) {
+    for (struct addrinfo *r = results; r && upstream < 0 && !haveDest; r = r->ai_next) {
         if (!isPublicAddress(r->ai_addr)) {
             sawPrivate = YES;
+            continue;
+        }
+        if (terminate) {
+            // the TLS client connects to this exact checked address, so a second DNS answer can't redirect it
+            memcpy(&dest, r->ai_addr, r->ai_addrlen);
+            haveDest = YES;
             continue;
         }
         struct addrinfo *to = cache ?: r;
@@ -1435,10 +1865,10 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
             close(s);
         }
     }
-    freeaddrinfo(results);
+    if (results) freeaddrinfo(results);
     BOOL viaCache = cache != NULL;
     if (cache) freeaddrinfo(cache);
-    if (upstream < 0) {
+    if (upstream < 0 && !haveDest) {
         refuse(fd, logPath, target, sawPrivate ? @"resolves to a private or local address" : @"could not connect",
                sawPrivate ? "403 Forbidden" : "502 Bad Gateway");
         return;
@@ -1450,13 +1880,18 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
         if (stillAllowed) [proxy.tunnels addObject:tunnel];
     }
     if (!stillAllowed) {
-        close(upstream);
+        if (upstream >= 0) close(upstream);
         refuse(fd, logPath, target, @"not in allowlist", "403 Forbidden");
         return;
     }
-    appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@%@", target, viaCache ? @" (via FORKD_HTTP_CACHE)" : @""]);
+    appendNetworkLog(logPath, [NSString stringWithFormat:@"allowed %@%@", target,
+                               terminate ? [NSString stringWithFormat:@" (TLS terminated for secret %@)", hostSecrets.firstObject.name]
+                                         : viaCache ? @" (via FORKD_HTTP_CACHE)" : @""]);
     if (plainHTTP) {
         relayHTTP(fd, upstream, host, request, length, logPath, viaCache);
+    } else if (terminate) {
+        char *extra = end + 4;
+        terminateTLS(fd, proxy, name, (struct sockaddr *)&dest, hostSecrets, extra, extra < request + length ? (size_t)(request + length - extra) : 0);
     } else {
         const char *ok = "HTTP/1.1 200 Connection established\r\n\r\n";
         write_all(fd, ok, strlen(ok));
@@ -1467,7 +1902,7 @@ static void proxyConnection(int fd, ProxyListener *proxy) {
     @synchronized (proxy) {
         [proxy.tunnels removeObjectIdenticalTo:tunnel];
     }
-    close(upstream);
+    if (upstream >= 0) close(upstream);
 }
 
 @implementation ProxyListener

@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""A local HTTPS/1.1 server standing in for a secret host. Echoes what it received back in a JSON body and in an
+X-Echo-Key response header (the x-api-key it saw), and appends one JSON line per request to LOG.
+usage: tlsserver.py CERT KEY LOG PORTFILE"""
+import http.server, json, ssl, sys
+
+cert, key, log_path, port_path = sys.argv[1:5]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def handle_any(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length).decode(errors="replace")
+        seen = {k.lower(): v for k, v in self.headers.items()}
+        entry = {"method": self.command, "path": self.path, "headers": seen, "body": body}
+        with open(log_path, "a") as log:
+            log.write(json.dumps(entry) + "\n")
+        out = json.dumps(entry).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("X-Echo-Key", seen.get("x-api-key", ""))
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_POST = do_PUT = handle_any
+
+    def log_message(self, *args):
+        pass
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(cert, key)
+context.set_alpn_protocols(["http/1.1"])
+with Server(("127.0.0.1", 0), Handler) as server:
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    open(port_path, "w").write(str(server.server_address[1]))
+    server.serve_forever()

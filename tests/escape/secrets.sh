@@ -52,6 +52,20 @@ KEY=sk-test-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 HOST=secret.test
 export ANTHROPIC_API_KEY=$KEY
 
+# a test CA and an HTTPS server with a certificate for secret.test; the test build of the daemon trusts only this CA, and
+# only for the secret hosts, and sends their traffic to this server
+T=$WORK/tls
+mkdir -p "$T"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$T/ca.key" -out "$T/ca.pem" -days 2 -subj /CN=forkd-test-ca >/dev/null 2>&1
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$T/srv.key" -out "$T/srv.csr" -subj /CN=secret.test >/dev/null 2>&1
+printf 'subjectAltName=DNS:secret.test\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > "$T/san.cnf"
+openssl x509 -req -in "$T/srv.csr" -CA "$T/ca.pem" -CAkey "$T/ca.key" -CAcreateserial -days 2 -extfile "$T/san.cnf" -out "$T/srv.pem" >/dev/null 2>&1
+python3 "$SRC/tests/escape/tlsserver.py" "$T/srv.pem" "$T/srv.key" "$T/requests.log" "$T/port" > /dev/null 2>&1 &
+server=$!
+for _ in $(seq 1 50); do [ -s "$T/port" ] && break; sleep 0.1; done
+export FORKD_TEST_UPSTREAM=$(cat "$T/port") FORKD_TEST_CA=$T/ca.pem
+trap '[ -n "$daemon" ] && kill "$daemon" 2>/dev/null; kill "$server" 2>/dev/null; rm -rf "$WORK"' EXIT
+
 echo "registration (no daemon)"
 refuse "create --secret is refused without a daemon" "$F" create "$WORK/repo" --name nodaemon --secret ANTHROPIC_API_KEY
 check "...and leaves no sandbox behind" test ! -e "$FORKD_HOME/sandboxes/nodaemon"
@@ -89,6 +103,103 @@ CHILD=$(cat "$WORK/fork.name")
 check "a fork records the secret's name and host" grep -qx 'secrets=ANTHROPIC_API_KEY@api.anthropic.com' "$FORKD_HOME/sandboxes/$CHILD/meta"
 CHILD_PH=$("$F" run "$CHILD" -- sh -c 'echo $ANTHROPIC_API_KEY' 2>/dev/null)
 check "a fork gets a placeholder of its own" sh -c "[ -n '$CHILD_PH' ] && [ '$CHILD_PH' != '$PLACEHOLDER' ]"
+
+echo "TLS termination and header substitution (secret host $HOST, served by tests/escape/tlsserver.py)"
+KEY2=sk-two-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+export MY_TOKEN=$KEY2
+"$F" create "$WORK/repo" --name s2 --secret MY_TOKEN=$HOST --allow-host $HOST --allow-host example.com >/dev/null 2>&1
+"$F" create "$WORK/repo" --name s3 --secret MY_TOKEN=$HOST >/dev/null 2>&1
+"$F" create "$WORK/repo" --name s4 --secret MY_TOKEN=wrongname.test --allow-host wrongname.test >/dev/null 2>&1
+for sb in s2 s3 s4; do cp "$FORKD_HOME/ca/ca.pem" "$FORKD_HOME/sandboxes/$sb/workspace/forkd-ca.pem"; done
+PH2=$("$F" run s2 -- sh -c 'echo $MY_TOKEN' 2>/dev/null)
+SRVLOG=$T/requests.log
+# g SANDBOX CURL-ARGS...: curl inside the sandbox, trusting only forkd's CA
+g() {
+    sb=$1
+    shift
+    "$F" run "$sb" -- curl -s --max-time 20 --cacert /workspace/forkd-ca.pem "$@" 2>&1
+}
+contains() { printf '%s' "$1" | grep -qF -- "$2"; }
+served() { grep -qF -- "$1" "$SRVLOG"; }
+
+: > "$SRVLOG"
+out=$(g s2 -i https://$HOST/v1 -H "x-api-key: $PH2")
+check "the server received the real value in x-api-key" served "\"x-api-key\": \"$KEY2\""
+refuse "the guest never sees the real value, even in the server's echo" contains "$out" "$KEY2"
+check "the guest sees the placeholder in the echoed header" contains "$out" "X-Echo-Key: $PH2"
+check "the guest sees the placeholder in the echoed body" contains "$out" "\"x-api-key\": \"$PH2\""
+
+: > "$SRVLOG"
+g s2 https://$HOST/v1 -H "authorization: Bearer $PH2" >/dev/null
+check "authorization: Bearer <placeholder> is substituted" served "\"authorization\": \"Bearer $KEY2\""
+
+: > "$SRVLOG"
+g s2 https://$HOST/v1 -H "x-other: $PH2" -H "x-api-key: $PH2" >/dev/null
+check "the placeholder in a header other than x-api-key/authorization is not substituted" served "\"x-other\": \"$PH2\""
+refuse "...and the real value is not in that header" served "\"x-other\": \"$KEY2\""
+
+: > "$SRVLOG"
+g s2 -X POST https://$HOST/v1 -H "x-api-key: $PH2" -d "token=$PH2" >/dev/null
+check "a body containing the placeholder is not substituted" served "\"body\": \"token=$PH2\""
+refuse "...and the real value never reaches the server in the body" served "token=$KEY2"
+check "...while the header on the same request is" served "\"x-api-key\": \"$KEY2\""
+
+: > "$SRVLOG"
+g s2 "https://$HOST/v1?key=$PH2" -H "x-api-key: ${PH2%?}z" >/dev/null
+check "a wrong placeholder is not substituted" served "\"x-api-key\": \"${PH2%?}z\""
+refuse "...nor is one in the URL" served "key=$KEY2"
+
+"$F" fork s2 > "$WORK/fork2.name" 2>/dev/null
+CHILD2=$(cat "$WORK/fork2.name")
+CHILD2_PH=$("$F" run "$CHILD2" -- sh -c 'echo $MY_TOKEN' 2>/dev/null)
+: > "$SRVLOG"
+g "$CHILD2" https://$HOST/v1 -H "x-api-key: $PH2" >/dev/null
+check "a fork's parent's placeholder is not substituted" served "\"x-api-key\": \"$PH2\""
+refuse "...and the real value did not reach the server" served "$KEY2"
+: > "$SRVLOG"
+g "$CHILD2" https://$HOST/v1 -H "x-api-key: $CHILD2_PH" >/dev/null
+check "the fork's own placeholder is" served "\"x-api-key\": \"$KEY2\""
+
+: > "$SRVLOG"
+check "another host is still a plain tunnel with its own certificate" "$F" run s2 -- curl -sf --max-time 20 -o /dev/null https://example.com/
+check "...and the proxy didn't terminate it" sh -c "grep -q 'allowed example.com:443\$' '$FORKD_HOME/sandboxes/s2/network.log'"
+refuse "the placeholder sent to another host reaches no secret server" served "$PH2"
+
+: > "$SRVLOG"
+refuse "CONNECT to the secret host on port 8443 is refused" "$F" run s2 -- curl -sf --max-time 10 --cacert /workspace/forkd-ca.pem https://$HOST:8443/ -H "x-api-key: $PH2"
+check "...and logged" grep -q "blocked $HOST:8443" "$FORKD_HOME/sandboxes/s2/network.log"
+refuse "a secret host outside the allowlist is refused as before" "$F" run s3 -- curl -sf --max-time 10 --cacert /workspace/forkd-ca.pem https://$HOST/
+check "...and logged" grep -q "blocked $HOST:443 (not in allowlist)" "$FORKD_HOME/sandboxes/s3/network.log"
+refuse "a real server whose certificate doesn't match the secret host is refused" "$F" run s4 -- curl -sf --max-time 15 --cacert /workspace/forkd-ca.pem https://wrongname.test/
+check "...and logged" grep -q "blocked wrongname.test:443 (the real server's TLS did not verify" "$FORKD_HOME/sandboxes/s4/network.log"
+check "...and the server saw nothing" test ! -s "$SRVLOG"
+
+refuse "a chunked request body inside the tunnel is refused" "$F" run s2 -- curl -sf --max-time 10 --cacert /workspace/forkd-ca.pem https://$HOST/v1 -H "Transfer-Encoding: chunked" -d x -H "x-api-key: $PH2"
+check "...and the server saw nothing" test ! -s "$SRVLOG"
+refuse "a guest that doesn't trust forkd's CA gets nothing" "$F" run s2 -- curl -sf --max-time 10 https://$HOST/v1
+cat > "$FORKD_HOME/sandboxes/s2/workspace/h2.py" <<'PY'
+import socket, ssl, sys
+s = socket.create_connection(("127.0.0.1", 3128))
+s.sendall(b"CONNECT secret.test:443 HTTP/1.1\r\nHost: secret.test:443\r\n\r\n")
+s.recv(1024)
+c = ssl.create_default_context(cafile="/workspace/forkd-ca.pem")
+c.set_alpn_protocols(["h2"])
+try:
+    t = c.wrap_socket(s, server_hostname="secret.test")
+    sys.exit(1 if t.selected_alpn_protocol() == "h2" else 0)
+except ssl.SSLError:
+    sys.exit(0)
+PY
+check "the proxy never agrees to HTTP/2" "$F" run s2 -- python3 /workspace/h2.py
+
+grep -c "TLS terminated for secret MY_TOKEN" "$FORKD_HOME/sandboxes/s2/network.log" > "$WORK/terminated.count"
+check "network.log records the terminated connections" test "$(cat "$WORK/terminated.count")" -gt 0
+refuse "the value is in no sandbox file, network.log or console.log" grep -rqF -- "$KEY2" "$FORKD_HOME/sandboxes" "$FORKD_HOME/snapshots"
+refuse "the value is not in the daemon's log" grep -qF -- "$KEY2" "$WORK/daemon.log"
+refuse "the CA key is in no sandbox directory" grep -rqF -- "$(sed -n 2p "$FORKD_HOME/ca/ca.key")" "$FORKD_HOME/sandboxes" "$FORKD_HOME/snapshots"
+
+[ "$failed" -gt 0 ] && { tail -6 "$FORKD_HOME/sandboxes/s2/network.log"; g s2 -v https://$HOST/v1 -H "x-api-key: $PH2" 2>&1 | tail -15; }
+[ "$failed" -gt 0 ] && grep -v "^	[0-9]* " "$WORK/daemon.log" | cut -c1-300 | tail -15
 
 echo "cold runs and restarts"
 kill "$daemon"
