@@ -1789,6 +1789,18 @@ static void terminateTLS(int fd, ProxyListener *proxy, NSString *name, const str
                 size_t take = MIN((long long)chunk.length, bodyLength);
                 failed = !nwWrite(upstream, chunk.bytes, take);
                 bodyLength -= (long long)take;
+                // bytes past the body are the start of the next request (pipelined); length is 0 here, since the whole
+                // buffer went into this body
+                if (!failed && chunk.length > take) {
+                    if (chunk.length - take >= HTTP_HEAD_MAX) {
+                        appendNetworkLog(logPath, [NSString stringWithFormat:@"blocked %@ (oversized request)", target]);
+                        failed = YES;
+                    } else {
+                        length = chunk.length - take;
+                        memcpy(request, (const char *)chunk.bytes + take, length);
+                        request[length] = '\0';
+                    }
+                }
             }
             if (failed) break;
         }

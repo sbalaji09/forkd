@@ -229,6 +229,36 @@ for cut in 1 2 3 9; do
     check "...and arrives as the placeholder" contains "$out" "echo=$PH2"
 done
 
+echo "pipelined requests"
+cat > "$FORKD_HOME/sandboxes/s2/workspace/pipe.py" <<'PY'
+import os, socket, ssl, sys, time
+s = socket.create_connection(("127.0.0.1", 3128))
+s.sendall(b"CONNECT secret.test:443 HTTP/1.1\r\nHost: secret.test:443\r\n\r\n")
+s.recv(1024)
+c = ssl.create_default_context(cafile="/etc/forkd/ca.pem")
+t = c.wrap_socket(s, server_hostname="secret.test")
+t.settimeout(5)
+ph = os.environ["MY_TOKEN"]
+head = ("POST /one HTTP/1.1\r\nHost: secret.test\r\nx-api-key: %s\r\nContent-Length: 3\r\n\r\n" % ph).encode()
+second = ("GET /two HTTP/1.1\r\nHost: secret.test\r\nx-api-key: %s\r\n\r\n" % ph).encode()
+t.sendall(head + b"a")
+time.sleep(0.5)
+t.sendall(b"bc" + second)
+data = b""
+try:
+    while data.count(b"HTTP/1.1 200") < 2:
+        more = t.recv(65536)
+        if not more:
+            break
+        data += more
+except (socket.timeout, ssl.SSLError):
+    pass
+sys.exit(0 if data.count(b"HTTP/1.1 200") == 2 else 1)
+PY
+: > "$SRVLOG"
+check "a request that follows the end of a body in the same read is not dropped" "$F" run s2 -- python3 /workspace/pipe.py
+check "...and the server saw both" test "$(grep -c '"path": "/one"\|"path": "/two"' "$SRVLOG")" = 2
+
 echo "guest trust"
 "$F" create "$WORK/repo" --name plain >/dev/null 2>&1
 check "curl trusts the CA with no flags" "$F" run s2 -- sh -c "curl -sf --max-time 20 https://$HOST/v1 -H \"x-api-key: \$MY_TOKEN\" | grep -q \"\$MY_TOKEN\""
