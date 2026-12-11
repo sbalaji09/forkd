@@ -213,6 +213,18 @@ cp "$WORK/r2.meta" "$FORKD_HOME/sandboxes/r2/meta"
 refuse "a sandbox whose meta no longer carries the id it was registered under gets no secrets, even if the daemon still holds them" sh -c "printf 'swap r2\\t00\\n' | nc -U '$FORKD_HOME/daemon.sock' | grep -q '^ok'"
 "$F" rm r2 r2.0 >/dev/null 2>&1
 
+echo "a checkpoint's secrets follow the sandbox that made it, not its name"
+export CK_TOKEN=sk-ck-old-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+"$F" create "$WORK/repo" --name ck1 --secret CK_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
+"$F" checkpoint ck1 --name ck1-snap >/dev/null 2>&1
+check "a fork of the checkpoint while its source lives gets secrets" sh -c "'$F' fork ck1-snap >'$WORK/ckfork1.name' 2>/dev/null && '$F' run \$(cat '$WORK/ckfork1.name') -- true"
+"$F" rm "$(cat "$WORK/ckfork1.name")" ck1 ck1.0 >/dev/null 2>&1
+export CK_TOKEN=sk-ck-new-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+"$F" create "$WORK/repo" --name ck1 --secret CK_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
+"$F" fork ck1-snap > "$WORK/ckfork2.name" 2>/dev/null
+refuse "after the source is removed and its name re-created with other secrets, a fork of the old checkpoint gets none" "$F" run "$(cat "$WORK/ckfork2.name")" -- true
+"$F" rm ck1 ck1.0 ck1-snap >/dev/null 2>&1
+
 echo "overlapping values"
 export OVERLAP_A=sk-overlap-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export OVERLAP_B=${OVERLAP_A}-longer

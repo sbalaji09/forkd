@@ -439,7 +439,10 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
         removeTree(dir);
         return nil;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n%@%@", sandbox, keep ? @"checkpoint=1\n" : @"", vmMeta(sandboxDir(sandbox))]);
+    // which registration this snapshot's secrets came from: a later sandbox of the same name has a different id
+    NSString *sourceId = readMeta(sandboxDir(sandbox), @"secretid");
+    writeMeta(dir, [NSString stringWithFormat:@"source=%@\n%@%@%@", sandbox, keep ? @"checkpoint=1\n" : @"", vmMeta(sandboxDir(sandbox)),
+                    sourceId ? [NSString stringWithFormat:@"sourcesecretid=%@\n", sourceId] : @""]);
     return name;
 }
 
@@ -531,7 +534,8 @@ static int cmdFork(int argc, char *argv[]) {
         writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@%@", parent, snapshot, vm,
                              childSecretId ? [NSString stringWithFormat:@"secretid=%@\n", childSecretId] : @""]);
         if (childSecretId) {
-            NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@\t%@", parent, child, childSecretId]);
+            NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@\t%@\t%@", parent, child, childSecretId,
+                                                               readMeta(snapshotDir(snapshot), @"sourcesecretid") ?: @""]);
             if (![reply isEqualToString:@"ok"]) {
                 fprintf(stderr, "forkd: %s has secrets but the daemon doesn't hold %s's; runs in %s are refused until you create it again with --secret\n",
                         child.UTF8String, parent, child.UTF8String);
@@ -1126,8 +1130,9 @@ static void serveSecret(int client, NSString *verb, NSString *sandbox, NSString 
     if ([verb isEqualToString:@"secretfork"]) {
         NSArray<Secret *> *parents = secretsFor(sandbox);
         NSArray<NSString *> *child = [rest componentsSeparatedByString:@"\t"];
-        if (child.count != 2 || !validName(child[0].UTF8String) || !isDirectory([sandboxDir(child[0]) stringByAppendingPathComponent:@"workspace"].UTF8String) ||
-            child[1].length != 32 || ![child[1] isEqualToString:readMeta(sandboxDir(child[0]), @"secretid")] || !parents.count) {
+        if (child.count != 3 || !validName(child[0].UTF8String) || !isDirectory([sandboxDir(child[0]) stringByAppendingPathComponent:@"workspace"].UTF8String) ||
+            child[1].length != 32 || ![child[1] isEqualToString:readMeta(sandboxDir(child[0]), @"secretid")] || !parents.count ||
+            ![parents[0].sandboxId isEqualToString:child[2]]) {
             return replyLine(client, @"none");
         }
         NSMutableArray<Secret *> *made = [NSMutableArray array];
