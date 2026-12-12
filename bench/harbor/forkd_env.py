@@ -41,6 +41,50 @@ def _forkd_bin() -> Path:
     return _REPO / "forkd"
 
 
+# env vars whose values forkd keeps in the daemon (each has a default host); the trial's sandboxes and forks get a
+# placeholder for each one set in this process
+_SECRET_ENVS = ("ANTHROPIC_API_KEY",)
+_PINNED_VERSION = re.compile(r"\d+\.\d+\.\d+\S*")
+_CLEAN_MARK = "scanned-clean"  # in a kept snapshot's dir: its scan found no secret, so a later job may fork it
+
+
+def _secret_args() -> list[str]:
+    return [arg for name in _SECRET_ENVS if os.environ.get(name) for arg in ("--secret", name)]
+
+
+def _pinned_version(agent: Any) -> str | None:
+    """The agent version a trial asks for, or None when it takes whatever is latest (so its install can differ per job)."""
+    version = agent.kwargs.get("version")
+    return version if isinstance(version, str) and _PINNED_VERSION.fullmatch(version) else None
+
+
+def _contains_any(path: Path, needles: list[bytes]) -> bool:
+    """True when `path` holds any needle. Streams in chunks and carries the last len-1 bytes over, so a match across a chunk edge is found."""
+    keep = max(len(n) for n in needles) - 1
+    tail = b""
+    with path.open("rb") as f:
+        while chunk := f.read(8 << 20):
+            data = tail + chunk
+            if any(n in data for n in needles):
+                return True
+            tail = data[-keep:] if keep else b""
+    return False
+
+
+def _snapshot_leaks(snapshot_dir: Path) -> list[str]:
+    """Names of the files of a snapshot (root.img and the workspace tree) that hold a real secret value from this process's environment."""
+    needles = [v.encode() for name in _SECRET_ENVS if (v := os.environ.get(name))]
+    if not needles:
+        return []
+    files = [snapshot_dir / "root.img"]
+    files += [Path(d, f) for d, _, fs in os.walk(snapshot_dir / "workspace") for f in fs]
+    return [
+        str(f.relative_to(snapshot_dir))
+        for f in files
+        if f.is_file() and not f.is_symlink() and _contains_any(f, needles)
+    ]
+
+
 async def _run(*args: str | Path, check: bool = True) -> ExecResult:
     process = await asyncio.create_subprocess_exec(
         *map(str, args),
@@ -74,7 +118,8 @@ class ForkdEnvironment(BaseEnvironment):
 
     # Set up by SetupSnapshots; one Harbor job per process, so class-level is enough.
     _job_tag: str | None = None
-    _agent_keys: dict[str, str] = {}  # sandbox -> agent identity
+    _agent_keys: dict[str, tuple[str, str | None]] = {}  # sandbox -> (agent identity, pinned agent version)
+    _kept: set[str] = set()  # snapshots that outlive the job
     _setups: dict[str, Setup] = {}  # snapshot name -> its builder, and whether it is ready
 
     @classmethod
@@ -139,18 +184,27 @@ class ForkdEnvironment(BaseEnvironment):
     async def start(self, force_build: bool):
         image = await self._ensure_image()
         cls = ForkdEnvironment
-        agent_key = cls._agent_keys.get(self._sandbox)
+        agent = cls._agent_keys.get(self._sandbox)
         snapshot = setup = None
-        if cls._job_tag and agent_key:
-            digest = hashlib.sha256(f"{image.name}\0{agent_key}".encode()).hexdigest()[:16]
-            snapshot = f"setup-{cls._job_tag}-{digest}"
+        if cls._job_tag and agent:
+            key, version = agent
+            if version:
+                # pinned: the install is the same in every job, so the snapshot is named without the job and kept
+                digest = hashlib.sha256(f"{image.name}\0{key}\0{version}".encode()).hexdigest()[:16]
+                snapshot = f"setup-{digest}"
+                cls._kept.add(snapshot)
+                await self._adopt_kept(snapshot)
+            else:
+                digest = hashlib.sha256(f"{image.name}\0{key}".encode()).hexdigest()[:16]
+                snapshot = f"setup-{cls._job_tag}-{digest}"
             if snapshot in cls._setups and not cls._setups[snapshot].ready:
                 self.logger.info(f"waiting for {snapshot} to be built")
             setup = await acquire(cls._setups, snapshot, self._sandbox)
             self.logger.info(f"{snapshot}: {'forking' if setup.ready else 'building'}")
 
         if setup and setup.ready:
-            result = await _run(_forkd_bin(), "fork", snapshot)
+            # the checkpoint's source may be gone, so each fork registers its own secrets from this environment
+            result = await _run(_forkd_bin(), "fork", snapshot, *_secret_args())
             self._sandbox = result.stdout.strip()
             self._forked = True
             # the checkpoint holds the first trial's logs; this trial must not inherit them
@@ -169,8 +223,7 @@ class ForkdEnvironment(BaseEnvironment):
             ]  # fmt: skip
             # The daemon holds the key; the sandbox gets a placeholder. Harbor still passes the real key in every
             # exec's environment, and `forkd run` swaps it for the placeholder before it reaches the guest.
-            if os.environ.get("ANTHROPIC_API_KEY"):
-                create += ["--secret", "ANTHROPIC_API_KEY"]
+            create += _secret_args()
             if (cpus := self._effective_cpus) is not None:
                 create += ["--cpus", str(math.ceil(cpus))]
             if (memory_mb := self._effective_memory_mb) is not None:
@@ -183,6 +236,20 @@ class ForkdEnvironment(BaseEnvironment):
 
         await self.ensure_dirs(self._mount_targets(writable_only=True))
         await self._upload_environment_dir_after_start()
+
+    async def _adopt_kept(self, snapshot: str) -> None:
+        """A kept snapshot from an earlier job counts as ready only if its scan passed; anything else on disk is removed and rebuilt."""
+        cls = ForkdEnvironment
+        if snapshot in cls._setups:
+            return
+        dir = _forkd_home() / "snapshots" / snapshot
+        if not dir.exists():
+            return
+        if (dir / _CLEAN_MARK).exists():
+            cls._setups[snapshot] = Setup(builder="disk", ready=True)
+        else:
+            self.logger.warning(f"{snapshot} on disk was never scanned clean; removing it")
+            await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
 
     @override
     async def stop(self, delete: bool):
@@ -305,8 +372,10 @@ class SetupSnapshots:
         job.add_hook(TrialEvent.END, self._release)
 
     async def _note_agent(self, event: TrialHookEvent) -> None:
+        agent = event.config.agent
         ForkdEnvironment._agent_keys[_sandbox_name(event.config.trial_name)] = (
-            event.config.agent.concurrency_key
+            agent.concurrency_key,
+            _pinned_version(agent),
         )
 
     async def _checkpoint(self, event: TrialHookEvent) -> None:
@@ -316,16 +385,30 @@ class SetupSnapshots:
         if snapshot is None:
             return
         result = await _run(_forkd_bin(), "checkpoint", sandbox, "--name", snapshot, check=False)
-        if result.return_code != 0:
+        ok = result.return_code == 0
+        if not ok:
             _log.warning(f"forkd checkpoint {sandbox} failed: {result.stderr}")
+        else:
+            # a snapshot is only reusable if no real secret value got into its disk or workspace
+            snapshot_dir = _forkd_home() / "snapshots" / snapshot
+            leaks = await asyncio.to_thread(_snapshot_leaks, snapshot_dir)
+            if leaks:
+                _log.warning(f"{snapshot} holds a real secret value in {', '.join(leaks)}; removing it, not using it")
+                ok = False
+            else:
+                (snapshot_dir / _CLEAN_MARK).touch()
+        if not ok:
             await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
-        finish(cls._setups, snapshot, sandbox, result.return_code == 0)
+        finish(cls._setups, snapshot, sandbox, ok)
 
     async def _release(self, event: TrialHookEvent) -> None:
         # a builder whose agent never started would leave its waiters hanging; the next one builds instead
         abandon(ForkdEnvironment._setups, _sandbox_name(event.config.trial_name))
 
     async def on_job_end(self, job_result: Any) -> None:
-        # a setup can leave credentials on disk, so checkpoints must not outlive the job
+        # a setup can leave credentials on disk, so checkpoints must not outlive the job; the exception is a pinned
+        # agent's, which was scanned for the real secret values and holds only placeholders that died with their sandbox
         for snapshot in ForkdEnvironment._setups:
+            if snapshot in ForkdEnvironment._kept:
+                continue
             await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
