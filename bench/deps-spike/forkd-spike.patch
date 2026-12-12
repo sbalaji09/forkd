@@ -1,0 +1,46 @@
+--- forkd.m	2026-12-12 00:27:20
++++ forkd.m	2026-12-11 23:37:54
+@@ -2297,8 +2297,20 @@
+             fprintf(stderr, "forkd: %s: %s\n", rootURL.path.UTF8String, diskError.localizedDescription.UTF8String);
+             return nil;
+         }
+-        config.storageDevices = @[ [[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk] ];
++        NSMutableArray *devices = [NSMutableArray arrayWithObject:[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk]];
++        const char *extra = getenv("FORKD_SPIKE_DISKS");
++        for (NSString *spec in extra ? [@(extra) componentsSeparatedByString:@","] : @[]) {
++            NSArray *parts = [spec componentsSeparatedByString:@":"];
++            NSError *e = nil;
++            VZDiskImageStorageDeviceAttachment *a = [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:[NSURL fileURLWithPath:parts[0]]
++                readOnly:[parts[1] isEqualToString:@"ro"] cachingMode:VZDiskImageCachingModeAutomatic
++                synchronizationMode:VZDiskImageSynchronizationModeFsync error:&e];
++            if (!a) { fprintf(stderr, "spike disk %s: %s\n", spec.UTF8String, e.localizedDescription.UTF8String); return nil; }
++            [devices addObject:[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:a]];
++        }
++        config.storageDevices = devices;
+     }
++    if (getenv("FORKD_SPIKE_USB")) config.usbControllers = @[ [[VZXHCIControllerConfiguration alloc] init] ];
+ 
+     VZVirtioFileSystemDeviceConfiguration *fs =
+         [[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:@"workspace"];
+@@ -2334,6 +2346,21 @@
+             if (startError) {
+                 fprintf(stderr, "forkd: start failed: %s\n", startError.localizedDescription.UTF8String);
+                 exit(255);
++            }
++            const char *usb = getenv("FORKD_SPIKE_USB");
++            if (usb) {
++                double delay = atof(getenv("FORKD_SPIKE_USB_DELAY") ?: "3");
++                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), vmQueue, ^{
++                    NSError *e = nil;
++                    VZDiskImageStorageDeviceAttachment *a = [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:[NSURL fileURLWithPath:@(usb)]
++                        readOnly:YES cachingMode:VZDiskImageCachingModeAutomatic synchronizationMode:VZDiskImageSynchronizationModeFsync error:&e];
++                    VZUSBMassStorageDevice *dev = [[VZUSBMassStorageDevice alloc] initWithConfiguration:
++                        [[VZUSBMassStorageDeviceConfiguration alloc] initWithAttachment:a]];
++                    uint64_t t0 = now();
++                    [vm.usbControllers.firstObject attachDevice:dev completionHandler:^(NSError *err) {
++                        fprintf(stderr, "spike: usb attach %s in %.2f ms\n", err ? err.localizedDescription.UTF8String : "ok", (now() - t0) / 1e6);
++                    }];
++                });
+             }
+             talkToGuest(vm, 50);
+         }];
