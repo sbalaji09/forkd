@@ -231,6 +231,14 @@ What the numbers say:
 - **`create` now clones once** (PERF step 5): sandboxes from an unchanged base share one snapshot, so 8 creates make 9 clones instead of 16. Interleaved runs of the old and new binary, 10 each: 3.34 s → 2.31 s p50.
 - **The warm pool removes VM startup** (0.60 s → 0.03 s for all 8).
 
+### Dependencies on a disk image: the test, fixed before the run (2026-12-12)
+
+`node_modules` now comes from a read-only ext4 image built once per lockfile, with a private overlay per sandbox, instead of a clone per sandbox. `bench/interleave.py` compares it with the plain-worktree baselines, rotating the order every round.
+
+- **Rows:** git worktree + `cp -c`; git worktree + one `clonefile()` of `node_modules`; git worktree + a symlink to one shared `node_modules` (not isolated: the floor a skeptic would quote); forkd before the image (6e0068d^); forkd after; and forkd after for the first create of a new base, with the image build included.
+- **Metrics:** time until 8 agents are created; time until all 8 have finished their first real command (`node` requiring next, react-dom and typescript; on the Mac for the worktree rows, in the sandbox for forkd); and `next build` in one agent (on the Mac for the worktree rows, in a default 1-vCPU, 512 MB sandbox for forkd).
+- **Win criterion:** forkd after's p50 is below git worktree + one `clonefile()` in every round, on both of the first two metrics. The gap to the symlink row is reported either way. `next build` is reported as measured, whoever wins it.
+
 Memory with 8 agents running (from `make bench` on 2026-11-24, RSS; the 2026-12-11 runs measured 1.4 GB for forkd's 8 VMs):
 
 | | RAM |
