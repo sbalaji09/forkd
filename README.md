@@ -269,7 +269,7 @@ Trade-offs of the image:
 
 ### Work inside a sandbox, against the Mac (2026-12-12)
 
-Measured on the same M4 (10 cores: 4 performance, 6 efficiency) on AC power, after the default VM went from 1 vCPU / 512 MB to 2 vCPU / 1 GB. `next build` of the benchmark app; the first command is `node` requiring next, react-dom and typescript right after create. Medians; scripts and round counts in PERF.md (`bench/nextbuild.py`).
+Measured on the same M4 (10 cores: 4 performance, 6 efficiency) on AC power, after the default VM went from 1 vCPU / 512 MB to 2 vCPU / 1 GB. `next build` of the benchmark app. A **first command** is a sandbox's first, right after create (once per agent); a **repeat command** runs in a sandbox whose VM is already up, as most of an agent's commands do. Medians; scripts and round counts in PERF.md (`bench/nextbuild.py`).
 
 | | Mac (git worktree) | sandbox, 1 vCPU 512 MB (old default) | sandbox, 2 vCPU 1 GB (default) |
 |---|---:|---:|---:|
@@ -279,7 +279,19 @@ Measured on the same M4 (10 cores: 4 performance, 6 efficiency) on AC power, aft
 | first command, 8 agents at once (until all done) | 0.24 s | 0.73 s | 0.83 s |
 | peak memory of 8 VMs building | - | 4.4 GB | 6.1 GB |
 
+Repeat commands in a kept VM (2 vCPU, 1 GB), one warm-up then 10 runs alternating with a git worktree on the Mac, median wall from the host including `forkd run`'s own cost:
+
+| Repeat command | Mac | sandbox | sandbox / Mac |
+|---|---:|---:|---:|
+| `node -e 1` | 0.020 s | 0.062 s | 3.1× |
+| `node` requiring next, react-dom, typescript | 0.112 s | 0.172 s | 1.5× |
+| `tsc --noEmit` on the app | 0.856 s | 1.653 s | 1.9× |
+| `git status` | 0.011 s | 0.007 s | 0.6× |
+| `git diff` | 0.010 s | 0.005 s | 0.4× |
+
 Where forkd is still slower, and why:
+
+- **Anything that runs node, even in a kept VM.** Starting node costs ~42 ms more, mostly the guest's Alpine Node package (62 ms to start against 36 ms for the official musl build and 26 ms for glibc). JavaScript-heavy work like `tsc` costs ~21% more CPU on musl than on glibc, and ~11% more in the VM than on the Mac with the same Node 24.24.0 build. The Node version isn't the cause (PERF.md has the split).
 
 - **One `next build` is 17% slower** (8.27 vs 7.09 s). The same build uses 21% more CPU time in the guest (Node 24 under virtualization vs Node 23 natively; not broken down further), and next keeps ~1.5 CPUs busy at 2 vCPUs vs 1.4 on the Mac. 4 vCPUs gets within 6% (7.50 s) but is slower when 8 agents build at once (24.99 s).
 - **8 builds at once are 7% slower** (22.67 vs 21.11 s): both sides are limited by the same 10 cores.
