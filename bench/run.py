@@ -12,6 +12,8 @@ Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and
        bench/run.py --memory [--pressure]   (phys_footprint of 8 kept sandboxes at rest and after loading the repo's
                                           dependencies in node; with --pressure, also simulates memory pressure with
                                           `sudo memory_pressure -S` (asks for a password) and times the stops; no Docker)
+       bench/run.py --create [--reps N]   (where `forkd create` spends its time: N rounds of 8 creates like the start
+                                          benchmark, each traced step's median, first create of a round apart; no Docker)
        bench/run.py --burst [--runs N] [--sandboxes K]   (N back-to-back `forkd run -- true`, default 40, spread
                                           over K sandboxes, default 1, without waiting between runs; no Docker)
 """
@@ -631,7 +633,56 @@ def memory_bench(pressure):
 
 
 
+CREATE_STEPS = [("process start, exec forkd-core", "main"), ("store lock", "locked"), ("parse, checks", "setup"),
+                ("git init (temp)", "gitinit"), ("find snapshot, copy index", "findsnapshot"),
+                ("git add -A (before)", "add"), ("git write-tree (before)", "writetree"),
+                ("clone base -> snapshot (first only)", "clonesnapshot"), ("clone -> workspace", "clone"),
+                ("git add -A (after)", "add#2"), ("git write-tree (after)", "writetree#2"),
+                ("save index", "saveindex"), ("remove temp", "cleanup"), ("write meta", "meta"),
+                ("print, exit, reap", "end")]
+STEP_LABEL = {key: label for label, key in CREATE_STEPS}
+
+
+def create_trace(reps):
+    setup()
+    names = [f"agent{i}" for i in range(AGENTS)]
+    first, later = {}, {}
+    for rep in range(reps):
+        shutil.rmtree(HOME, ignore_errors=True)
+        os.makedirs(os.path.join(HOME, "tmp"))
+        for i, name in enumerate(names):
+            spawn = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+            r = subprocess.run([FORKD, "create", REPO, "--name", name], env=dict(ENV, FORKD_TRACE=str(spawn)),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=True)
+            end = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+            line = next(l for l in r.stderr.splitlines() if l.startswith("forkd trace: "))
+            marks, seen = {}, {}
+            for kv in line[len("forkd trace: "):].split():
+                k, v = kv.split("=")
+                seen[k] = seen.get(k, 0) + 1
+                marks[k if seen[k] == 1 else f"{k}#{seen[k]}"] = int(v)
+            marks["end"] = end
+            prev = spawn
+            into = first if i == 0 else later
+            for key, t in marks.items():
+                into.setdefault(STEP_LABEL[key], []).append((t - prev) / 1e6)
+                prev = t
+            into.setdefault("total", []).append((end - spawn) / 1e6)
+        sh(FORKD, "rm", *names)
+        wait_for_deletes()
+    print(f"\n`forkd create` of the benchmark repo, {reps} rounds of {AGENTS}, median ms per step\n")
+    print("| Step | first create of a round | each later create |")
+    print("|---|---:|---:|")
+    for label in [l for l, _ in CREATE_STEPS] + ["total"]:
+        cell = lambda d: f"{statistics.median(d[label]):.1f}" if label in d else "-"
+        print(f"| {label} | {cell(first)} | {cell(later)} |")
+
+
 def main():
+    if "--create" in sys.argv:
+        if not os.access(FORKD, os.X_OK):
+            sys.exit("build forkd first: make && make guest")
+        return create_trace(int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 10)
     if "--latency" in sys.argv:
         if not os.access(FORKD, os.X_OK):
             sys.exit("build forkd first: make && make guest")

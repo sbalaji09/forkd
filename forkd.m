@@ -168,6 +168,12 @@ static int cmdInit(int argc, char *argv[]) {
 static int removeTree(NSString *path);
 static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index);
 static NSArray<NSString *> *listNames(NSString *subdir);
+
+// FORKD_TRACE: steps of a store command, printed on stderr as one line for bench/run.py --create
+static NSMutableString *traceMarks;
+static void mark(const char *step) {
+    if (traceMarks) [traceMarks appendFormat:@" %s=%llu", step, now()];
+}
 static int runIn(NSString *dir, char *argv[], char *envp[], BOOL quiet);
 static NSString *daemonLine(NSString *request);
 static NSString *defaultSecretHost(NSString *name);
@@ -228,6 +234,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
     [fm createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
     char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
     BOOL haveGit = runIn(tmp, init, NULL, YES) == 0;
+    mark("gitinit");
 
     NSString *newestIndex = nil;
     NSDate *newest = nil;
@@ -244,6 +251,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
         }
     }
     if (newestIndex) [fm copyItemAtPath:newestIndex toPath:index error:nil];
+    mark("findsnapshot");
     NSString *tree = haveGit ? gitTree(gitDir, base, index) : nil;
     NSString *shared = tree ? byTree[tree] : nil;
     NSString *snapshot = nil;
@@ -251,6 +259,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
 
     if (shared) {
         if (cloneInto(base, dir) == 0) {
+            mark("clone");
             if ([gitTree(gitDir, base, index) isEqualToString:tree]) {
                 rename(index.UTF8String, [snapshotDir(shared) stringByAppendingPathComponent:@"base.index"].UTF8String);
                 snapshot = shared;
@@ -268,6 +277,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
     } else {
         snapshot = newSnapshotName(sandbox);
         if (cloneInto(base, snapshotDir(snapshot)) == 0) {
+            mark("clonesnapshot");
             *made = YES;
             BOOL unchanged = tree && [gitTree(gitDir, base, index) isEqualToString:tree];
             writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@", sandbox,
@@ -277,11 +287,14 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
                 removeTree(snapshotDir(snapshot));
                 snapshot = nil;
             }
+            mark("clone");
         } else {
             snapshot = nil;
         }
     }
+    mark("saveindex");
     removeTree(tmp);
+    mark("cleanup");
     return snapshot;
 }
 
@@ -332,6 +345,7 @@ static int cmdCreate(int argc, char *argv[]) {
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     BOOL madeSnapshot;
+    mark("setup");
     NSString *snapshot = baseSnapshot(@(real), sandbox, dir, &madeSnapshot);
     if (!snapshot) return 1;
     if (image && clonefile(imageReal, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
@@ -356,6 +370,8 @@ static int cmdCreate(int argc, char *argv[]) {
             return 1;
         }
     }
+    mark("meta");
+    if (traceMarks) fprintf(stderr, "forkd trace: main=%llu%s\n", hostMarks[T_MAIN], traceMarks.UTF8String);
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -735,7 +751,12 @@ static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) 
     char **envp = envWith(vars);
     char *add[] = { "git", "add", "-A", NULL };
     char *writeTree[] = { "git", "write-tree", "--missing-ok", NULL };
-    NSString *tree = runIn(workTree, add, envp, YES) == 0 ? runCapture(workTree, writeTree, envp) : nil;
+    NSString *tree = nil;
+    if (runIn(workTree, add, envp, YES) == 0) {
+        mark("add");
+        tree = runCapture(workTree, writeTree, envp);
+        mark("writetree");
+    }
     freeEnv(envp, vars.count);
     if (!tree) fprintf(stderr, "forkd: git couldn't read %s\n", workTree.UTF8String);
     return tree;
@@ -3344,9 +3365,11 @@ int main(int argc, char *argv[]) {
         if (argc < 2) return usage();
         const char *command = argv[1];
         const char *changesStore[] = { "create", "fork", "checkpoint", "rm", "gc" };
+        if (tracing) traceMarks = [NSMutableString string];
         for (size_t i = 0; i < sizeof changesStore / sizeof changesStore[0]; i++) {
             if (strcmp(command, changesStore[i]) == 0) lockStore();
         }
+        mark("locked");
         if (strcmp(command, "init") == 0) return cmdInit(argc - 1, argv + 1);
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
         if (strcmp(command, "checkpoint") == 0) return cmdCheckpoint(argc - 1, argv + 1);

@@ -242,6 +242,27 @@ Where a repeat call goes (`--mcp --trace`, separate 200-call runs, so totals dif
 
 **Why idle misses 1 ms:** every hop gets slower together, from the MCP server's JSON parsing to the guest's exec: four processes (MCP server, daemon, the VM's vCPU thread, the guest command) each wake on an idle core. No single step is worth more than a quarter of it.
 
+### Where `create` spends its time (measured 2026-12-11, M4, on AC power)
+
+`bench/run.py --create` runs 10 rounds of 8 creates of the benchmark repo (17,851 files in `node_modules`), each with `FORKD_TRACE` set so `create` prints a timestamp after every step. Median ms per step:
+
+| Step | first create of a round | each later create |
+|---|---:|---:|
+| process start (client execs `forkd-core`) | 7.4 | 6.4 |
+| store lock, parse, checks | 0.1 | 0.1 |
+| `git init` of a temp repo | 11.6 | 11.0 |
+| find the shared snapshot, copy its index | 0.1 | 1.9 |
+| `git add -A` + `write-tree` of the base, before the clone | 20.3 | 14.9 |
+| clone base → snapshot (first create only) | 220.1 | - |
+| clone base → workspace | 226.6 | 203.9 |
+| `git add -A` + `write-tree` again, after the clone | 16.9 | 16.6 |
+| remove temp, write meta, exit | 8.8 | 2.3 |
+| **total** | **514.3** | **259.2** |
+
+For 8 agents: 1.87 s of cloning (9 directory clones), 0.36 s of git (44 ms × 8, plus the first create's 49 ms), 0.05 s of process starts. Handing each sandbox a warm VM isn't part of `create`; it's the benchmark's "starting environments" phase, 0.03 s for all 8 (per-step breakdown: `make bench-latency`).
+
+Interleaved on the same day (`bench/interleave.py --before 202bb24`, 10 rounds): forkd 2.47 s p50, git worktree + one `clonefile()` 1.91 s. The 0.56 s gap is the first create's extra clone (0.22 s), git (0.36 s) and process starts; the clone forkd shares with the worktree baseline is 80% of its time, so cutting git alone can at best tie.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
