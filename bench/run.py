@@ -619,7 +619,7 @@ def memory_bench(pressure):
         daemon.terminate()
         daemon.wait()
 
-    print(f"\n{AGENTS} kept sandboxes (512 MB VMs), phys_footprint of their VM processes, --pool {AGENTS} (pool VMs not counted)\n")
+    print(f"\n{AGENTS} kept sandboxes (default-size VMs), phys_footprint of their VM processes, --pool {AGENTS} (pool VMs not counted)\n")
     print("| State | VMs running | total | per VM, min / median / max |")
     print("|---|---:|---:|---|")
     for label, mbs in rows.items():

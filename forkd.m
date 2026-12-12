@@ -668,7 +668,7 @@ static int lockAndPause(const char *sandbox, const char *command) {
     return fd;
 }
 
-static const int defaultCPUs = 1, defaultMemoryMB = 512;
+static const int defaultCPUs = 2, defaultMemoryMB = 1024;
 
 static int metaInt(NSString *dir, NSString *key, int fallback) {
     NSString *value = readMeta(dir, key);
