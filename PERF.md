@@ -263,6 +263,20 @@ For 8 agents: 1.87 s of cloning (9 directory clones), 0.36 s of git (44 ms × 8,
 
 Interleaved on the same day (`bench/interleave.py --before 202bb24`, 10 rounds): forkd 2.47 s p50, git worktree + one `clonefile()` 1.91 s. The 0.56 s gap is the first create's extra clone (0.22 s), git (0.36 s) and process starts; the clone forkd shares with the worktree baseline is 80% of its time, so cutting git alone can at best tie.
 
+### Dependencies on a disk image: spike (2026-12-11, M4, on AC power)
+
+By hand, with a scratch build of forkd (extra disks and USB attach from environment variables) and a scratch initrd with the loop and USB storage modules added; nothing here is in forkd yet. Benchmark repo, 17,851 files in `node_modules`.
+
+- **Build (1a).** `mke2fs -t ext4 -O ^has_journal -d node_modules` in an Alpine container: 4.3–5.9 s reading through Docker's file share, 1.0–1.1 s from a Linux disk. 640 MB image, 418 MB allocated.
+- **Works (1b).** Image attached read-only, `overlay` on `/workspace/node_modules` with an ext4 upper: `require('next')` and `next build` work; writes and deletes land in the upper (deletes as whiteouts); writing to the lower fails with "Read-only file system"; the image's hash on the Mac is unchanged and nothing appears in the Mac's copy of the workspace.
+- **First command (1c).** `node` requiring next, react-dom and typescript, in a fresh 1-vCPU VM, mounts included, 6 rounds rotated, median: overlay on a virtio-blk image 261 ms (mounts 16 ms), overlay on a virtio-fs lower 272 ms, today's virtio-fs workspace 258 ms. No read speedup: the command is parsing, not reading, and the Mac's page cache is warm. The same command with the Mac's own node takes 110 ms.
+- **Heavier command.** `next build` in a 2-vCPU, 2 GB VM, 3 rounds rotated, median: image on virtio-blk 8.62 s, image loop-mounted from virtio-fs 8.50 s, virtio-fs workspace 9.67 s (13% slower).
+- **USB hot-plug (1d).** Works on macOS 26.2: `attachDevice` returns in under 4 ms; the guest starts enumerating ~230–270 ms after the call (upper bound: guest and host clocks don't share an origin) and has `/dev/sda` 18–23 ms later once `usb_storage.delay_use=0` (1.07 s with the default 1 s).
+- **Overlay over a virtio-fs lower (1e).** Mounts and works; 16 ms to mount.
+- **Images loop-mounted from virtio-fs (not in the plan).** Both the read-only image and a per-sandbox upper image as files on a virtio-fs share, `mount -o loop`: 8 ms to mount, first command 254 ms, `next build` 8.50 s. Needs no disk attached at boot and no USB, so the generic warm pool and the existing runtime share swap keep working.
+
+Every option has the same unsolved part the plan didn't mention: the per-sandbox writable upper has to reach a VM that booted before it knew its sandbox, so a per-base pool (option 1) still needs a runtime attach for the upper. Loop-mounting files from a virtio-fs share covers both the image and the upper.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
