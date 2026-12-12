@@ -294,6 +294,31 @@ Every option has the same unsolved part the plan didn't mention: the per-sandbox
 - **The dependency image already saved 1.1 s** (8%) over `node_modules` on virtio-fs.
 - **The same build takes 21% more CPU time in the guest** (12.1 s vs 10.0 s). Not broken down: the guest runs Node 24.24 under virtualization, the Mac Node 23.11 natively.
 
+### `next build` by VM size, and 8 at once (measured 2026-12-12, M4 with 10 cores, on AC power)
+
+`bench/nextbuild.py --sizes`, 3 rounds in rotating order, one agent, median wall seconds (CPUs busy in brackets). The Mac: 7.09 s.
+
+| vCPUs | 512 MB | 1 GB | 2 GB | 4 GB |
+|---:|---:|---:|---:|---:|
+| 1 | 12.30 (0.98) | 10.83 (0.99) | 10.60 (0.99) | 10.30 (0.98) |
+| 2 | 9.26 (1.47) | 8.27 (1.46) | 8.05 (1.45) | 7.95 (1.45) |
+| 4 | 8.49 (1.80) | 7.50 (1.85) | 7.33 (1.82) | 7.33 (1.79) |
+| 8 | 34.64 (0.74) | 7.81 (2.07) | 7.76 (2.04) | 7.70 (1.99) |
+
+- **512 MB costs time at every CPU count** (1.5 s at 1 vCPU) and collapses at 8 vCPUs (34.6 s, presumably more build workers than fit; inferred, not traced).
+- **Past 2 vCPUs the gain is small**: next keeps about 1.5 CPUs busy at 2 and 1.8 at 4, near the Mac's 1.42.
+
+`bench/nextbuild.py --parallel 2x1024,4x1024`, 8 builds at once (8 sandboxes, or 8 git worktrees on the Mac), 5 rounds in rotating order, median:
+
+| 8 at once | wall until all 8 are done | peak phys_footprint of the 8 VMs |
+|---|---:|---:|
+| 2 vCPU, 1 GB each | 22.67 s | 6,113 MB |
+| 4 vCPU, 1 GB each | 24.99 s | 6,471 MB |
+| 1 vCPU, 512 MB each (default) | 24.23 s | 4,440 MB |
+| 8 git worktrees on the Mac | 21.11 s | - |
+
+With 8 builds the 10 cores are the limit on both sides; 4 vCPUs each (32 on 10 cores) is slower than 2. 2 vCPU / 1 GB is the best of the three: 7% behind the Mac for 8 at once, 17% behind for one (8.27 vs 7.09 s), for 1.7 GB more peak memory across 8 building agents.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):

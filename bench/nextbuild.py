@@ -2,6 +2,11 @@
 """Where `next build` spends its time in a sandbox, against the Mac.
 
 Usage: bench/nextbuild.py --where [--reps N]   (from the repo root; needs ./forkd built, guest/, the repo from make bench)
+       bench/nextbuild.py --sizes [--reps N]   (next build in a default-layout sandbox at 1, 2, 4, 8 vCPUs x 512 MB, 1, 2,
+                                               4 GB, rotating order)
+       bench/nextbuild.py --parallel CPUSxMB[,CPUSxMB...] [--reps N]   (8 agents building at once: 8 sandboxes at each
+                                               size and at the default size, and 8 git worktrees on the Mac; wall time
+                                               until all 8 are done, and the forkd VMs' peak phys_footprint)
 Each round, in rotating order, builds the benchmark repo once per variant, each in a fresh sandbox (no .next cache):
 the default sandbox; .next on a tmpfs; .next on the sandbox's ext4 overlay disk; node_modules on virtio-fs instead of the
 image (a copy of the base without package-lock.json); and the Mac, in a git worktree. Reports wall, user and sys seconds
@@ -103,10 +108,101 @@ def where(reps):
     report("next build, one agent, default sandbox (1 vCPU, 512 MB) unless noted", results)
 
 
+CPUS = [1, 2, 4, 8]
+MEMORY = [512, 1024, 2048, 4096]
+
+
+def sizes(reps):
+    setup()
+    grid = [(c, m) for c in CPUS for m in MEMORY]
+    results = {g: [] for g in grid}
+    for i in range(reps):
+        for c, m in grid[i % len(grid):] + grid[:i % len(grid)]:
+            results[(c, m)].append(in_sandbox("sandbox, default", c, m))
+            print(f"round {i + 1} {c} vCPU {m} MB: {results[(c, m)][-1][0]:.2f} s wall", flush=True)
+    print(f"\nnext build, one agent, wall seconds, median of {reps} rounds (CPUs busy in brackets)\n")
+    print("| vCPUs | " + " | ".join(f"{m} MB" for m in MEMORY) + " |")
+    print("|---:|" + "---:|" * len(MEMORY))
+    for c in CPUS:
+        cells = []
+        for m in MEMORY:
+            w, u, s_, _ = (statistics.median(x) for x in zip(*results[(c, m)]))
+            cells.append(f"{w:.2f} ({(u + s_) / w:.2f})")
+        print(f"| {c} | " + " | ".join(cells) + " |")
+
+
+def peak_footprint(stop, baseline, peak):
+    while not stop.is_set():
+        pids = [p for p in run.vm_processes() if p not in baseline]
+        peak[0] = max(peak[0], sum(run.footprint_mb(p) for p in pids))
+        time.sleep(0.5)
+
+
+def eight_sandboxes(cpus, memory):
+    import threading
+    names = [f"p{i}" for i in range(run.AGENTS)]
+    for n in names:
+        args = [run.FORKD, "create", run.REPO, "--name", n] + (["--cpus", str(cpus), "--memory", str(memory)] if cpus else [])
+        subprocess.run(args, check=True, stdout=subprocess.DEVNULL, env=ENV)
+    baseline, peak, stop = set(run.vm_processes()), [0.0], threading.Event()
+    sampler = threading.Thread(target=peak_footprint, args=(stop, baseline, peak))
+    sampler.start()
+    start = time.perf_counter()
+    try:
+        run.parallel(lambda n: subprocess.run([run.FORKD, "run", n, "--", "bash", "-c", f"cd /workspace && {BUILD} >/dev/null 2>&1"],
+                                              env=ENV, timeout=900).returncode == 0, names)
+        return time.perf_counter() - start, peak[0]
+    finally:
+        stop.set()
+        sampler.join()
+        subprocess.run([run.FORKD, "rm", *names], stdout=subprocess.DEVNULL, env=ENV)
+
+
+def eight_worktrees():
+    wts = [os.path.join(run.BENCH, "wt", f"nb{i}") for i in range(run.AGENTS)]
+    for wt in wts:
+        shutil.rmtree(wt, ignore_errors=True)
+    subprocess.run(["git", "-C", run.REPO, "worktree", "prune"], check=True)
+    for wt in wts:
+        subprocess.run(["git", "-C", run.REPO, "worktree", "add", "-q", "--detach", wt], check=True)
+        run.clonefile(os.path.join(run.REPO, "node_modules"), os.path.join(wt, "node_modules"))
+    start = time.perf_counter()
+    try:
+        run.parallel(lambda wt: subprocess.run(["bash", "-c", f"{BUILD} >/dev/null 2>&1"], cwd=wt, timeout=900).returncode == 0, wts)
+        return time.perf_counter() - start, 0.0
+    finally:
+        for wt in wts:
+            shutil.rmtree(wt, ignore_errors=True)
+        subprocess.run(["git", "-C", run.REPO, "worktree", "prune"], check=True)
+
+
+def parallel_builds(sizes_, reps):
+    setup()
+    variants = [(f"8 sandboxes, {c} vCPU {m} MB each", lambda c=c, m=m: eight_sandboxes(c, m)) for c, m in sizes_]
+    variants += [("8 sandboxes, default (1 vCPU 512 MB each)", lambda: eight_sandboxes(None, None)),
+                 ("8 git worktrees on the Mac", eight_worktrees)]
+    results = {name: [] for name, _ in variants}
+    for i in range(reps):
+        for name, fn in variants[i % len(variants):] + variants[:i % len(variants)]:
+            results[name].append(fn())
+            print(f"round {i + 1} {name}: {results[name][-1][0]:.2f} s, peak {results[name][-1][1]:.0f} MB", flush=True)
+    print(f"\n8 next builds at once, median of {reps} rounds\n")
+    print("| Variant | wall until all 8 are done | peak phys_footprint of the 8 VMs |")
+    print("|---|---:|---:|")
+    for name, rs in results.items():
+        w, mem = (statistics.median(x) for x in zip(*rs))
+        print(f"| {name} | {w:.2f} s | {f'{mem:,.0f} MB' if mem else '-'} |")
+
+
 def main():
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
     if "--where" in sys.argv:
         return where(reps)
+    if "--sizes" in sys.argv:
+        return sizes(reps)
+    if "--parallel" in sys.argv:
+        spec = sys.argv[sys.argv.index("--parallel") + 1]
+        return parallel_builds([tuple(int(x) for x in size.split("x")) for size in spec.split(",")], reps)
     sys.exit(__doc__)
 
 
