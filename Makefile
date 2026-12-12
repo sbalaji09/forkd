@@ -24,13 +24,16 @@ escape-test: forkd forkd-core
 create-test: forkd forkd-core
 	tests/create/run.sh
 
+deps-test: forkd forkd-core
+	tests/deps/timeout.sh
+
 keep-test: forkd forkd-core
 	tests/keep/run.sh
 
 mcp-test: forkd forkd-core
 	tests/mcp/compare.py
 
-.PHONY: escape-test mcp-test keep-test create-test
+.PHONY: escape-test mcp-test keep-test create-test deps-test
 
 bench: forkd forkd-core
 	bench/run.py

@@ -158,6 +158,54 @@ static NSString *dependencyKey(NSString *base) {
 
 static int askDaemon(const char *verb, const char *sandbox, char reply[16]);
 
+extern char **environ;
+
+#ifndef DEPS_BUILD_SECONDS
+#define DEPS_BUILD_SECONDS 600
+#endif
+
+// Runs argv in its own process group with its output in log, and kills the whole group if it outlives timeout seconds.
+// Returns its exit status, or -2 when it was killed.
+static int runWithTimeout(char *argv[], NSString *log, int timeout) {
+    int fd = open(log.UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, fd, STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, fd, STDERR_FILENO);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attr, 0);
+    pid_t pid;
+    int rc = posix_spawn(&pid, argv[0], &actions, &attr, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    close(fd);
+    if (rc != 0) return -1;
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    int status;
+    while (waitpid(pid, &status, WNOHANG) == 0) {
+        if (msSince(start) > timeout * 1000.0) {
+            kill(-pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            return -2;
+        }
+        usleep(10000);
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+static NSString *lastStep(NSString *log) {
+    NSString *text = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil];
+    NSString *step = @"before the VM ran anything";
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:@"deps-build: "]) step = [line substringFromIndex:12];
+    }
+    return step;
+}
+
 // Builds deps/<key>/node_modules.img (and deps/upper.img, the empty upper every sandbox starts from, if missing) once.
 // mke2fs runs in a VM, in a temporary sandbox whose workspace holds a clone of the base's node_modules; the images are
 // written next to it and renamed into place, so a half-built image never has the final name. Nothing writes to them
@@ -177,14 +225,24 @@ static int ensureDependencyImage(NSString *base, NSString *key) {
         return -1;
     }
     NSString *script = [NSString stringWithFormat:
-        @"set -e; size=$(du -sk %@ | cut -f1); "
+        @"set -e; echo 'deps-build: measuring %@' >&2; size=$(du -sk %@ | cut -f1); "
+         "echo 'deps-build: mke2fs of the image' >&2; "
          "mke2fs -q -t ext4 -O ^has_journal -L forkd-deps -d %@ out/node_modules.img $((size * 3 / 2 + 65536))k; "
-         "%@sync",
-        depsFolder, depsFolder,
-        needTemplate ? [NSString stringWithFormat:@"mke2fs -q -t ext4 -L forkd-upper out/upper.img %s; ", upperSize] : @""];
+         "%@echo 'deps-build: sync' >&2; sync; echo 'deps-build: done' >&2",
+        depsFolder, depsFolder, depsFolder,
+        needTemplate ? [NSString stringWithFormat:@"echo 'deps-build: mke2fs of the empty upper' >&2; "
+                                                   "mke2fs -q -t ext4 -L forkd-upper out/upper.img %s; ", upperSize] : @""];
     NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
     char *argv[] = { (char *)client.UTF8String, "run", (char *)name.UTF8String, "--", "sh", "-c", (char *)script.UTF8String, NULL };
-    int rc = runIn(forkdHome(), argv, NULL, NO);
+    NSString *log = [box stringByAppendingPathComponent:@"build.log"];
+    int rc = runWithTimeout(argv, log, DEPS_BUILD_SECONDS);
+    if (rc == -2) {
+        fprintf(stderr, "forkd: building the dependency image for %s took over %d s and was stopped (last step: %s); "
+                        "the next create builds it again\n", base.UTF8String, DEPS_BUILD_SECONDS, lastStep(log).UTF8String);
+    } else if (rc != 0) {
+        fprintf(stderr, "forkd: building the dependency image failed (last step: %s):\n%s", lastStep(log).UTF8String,
+                [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "");
+    }
     char reply[16];
     int sock = askDaemon("stop", name.UTF8String, reply);
     if (sock >= 0) close(sock);
@@ -199,7 +257,6 @@ static int ensureDependencyImage(NSString *base, NSString *key) {
             rc = -1;
         }
     }
-    if (rc != 0) fprintf(stderr, "forkd: building the dependency image for %s failed\n", base.UTF8String);
     removeTree(box);
     return rc == 0 ? 0 : -1;
 }
