@@ -41,7 +41,7 @@ int usage(void) {
             "  forkd init <repo-dir> [--name <base>]\n"
             "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--secret NAME[=host]]... [--cpus <n>] [--memory <MB>] [--keep-vm]\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
-            "  forkd fork <sandbox-or-checkpoint> [-n <count>]\n"
+            "  forkd fork <sandbox-or-checkpoint> [-n <count>] [--secret NAME[=host]]\n"
             "  forkd diff <sandbox>\n"
             "  forkd merge <sandbox> [--dry-run]\n"
             "  forkd rm [--force] <sandbox-or-checkpoint>...\n"

@@ -225,6 +225,59 @@ export CK_TOKEN=sk-ck-new-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 refuse "after the source is removed and its name re-created with other secrets, a fork of the old checkpoint gets none" "$F" run "$(cat "$WORK/ckfork2.name")" -- true
 "$F" rm ck1 ck1.0 ck1-snap >/dev/null 2>&1
 
+echo "fork --secret: fresh secrets for each child, even when the source is gone"
+FS_OLD=sk-fs-old-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+FS_NEW=sk-fs-new-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+export FS_TOKEN=$FS_OLD
+"$F" create "$WORK/repo" --name fsrc --secret FS_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
+FS_OLD_PH=$("$F" run fsrc -- sh -c 'echo $FS_TOKEN' 2>/dev/null)
+"$F" checkpoint fsrc --name fs-snap >/dev/null 2>&1
+"$F" rm fsrc fsrc.0 >/dev/null 2>&1
+"$F" fork fs-snap > "$WORK/fs0.name" 2>/dev/null
+refuse "a plain fork of a checkpoint whose source is gone gets no secrets" "$F" run "$(cat "$WORK/fs0.name")" -- true
+export FS_TOKEN=$FS_NEW
+"$F" fork fs-snap --secret FS_TOKEN=$HOST > "$WORK/fs1.name" 2>/dev/null
+FC=$(cat "$WORK/fs1.name")
+check "fork --secret of a checkpoint whose source is gone: the child's runs work" "$F" run "$FC" -- true
+check "...it records name@host" grep -qx "secrets=FS_TOKEN@$HOST" "$FORKD_HOME/sandboxes/$FC/meta"
+FC_PH=$("$F" run "$FC" -- sh -c 'echo $FS_TOKEN' 2>/dev/null)
+check "...with a placeholder, not the value, in its environment" sh -c "echo '$FC_PH' | grep -q '^forkd-ph-' && [ '$FC_PH' != '$FS_OLD_PH' ]"
+check "...and --env with the new value is swapped for it" sh -c "[ \"\$('$F' run '$FC' --env FS_TOKEN=$FS_NEW -- sh -c 'echo \$FS_TOKEN' 2>/dev/null)\" = '$FC_PH' ]"
+: > "$SRVLOG"
+g "$FC" https://$HOST/v1 -H "x-api-key: $FC_PH" >/dev/null
+check "...its placeholder is substituted on the secret host" served "\"x-api-key\": \"$FS_NEW\""
+: > "$SRVLOG"
+g "$FC" https://$HOST/v1 -H "x-api-key: $FS_OLD_PH" >/dev/null
+check "...the source's old placeholder is not" served "\"x-api-key\": \"$FS_OLD_PH\""
+refuse "...and neither value reached the server" sh -c "grep -qF -e '$FS_OLD' -e '$FS_NEW' '$SRVLOG'"
+refuse "the new value is in no file of the child" grep -rqF -- "$FS_NEW" "$FORKD_HOME/sandboxes/$FC"
+refuse "the old value is in no file of the child" grep -rqF -- "$FS_OLD" "$FORKD_HOME/sandboxes/$FC"
+"$F" fork fs-snap -n 2 --secret FS_TOKEN=$HOST > "$WORK/fs2.name" 2>/dev/null
+check "-n 2 with --secret: each child works" sh -c "[ \$(wc -l < '$WORK/fs2.name') -eq 2 ] && for c in \$(cat '$WORK/fs2.name'); do '$F' run \$c -- true || exit 1; done"
+check "...and each has its own placeholder" sh -c "[ \$(for c in \$(cat '$WORK/fs2.name'); do '$F' run \$c -- sh -c 'echo \$FS_TOKEN'; done | sort -u | wc -l) -eq 2 ]"
+BEFORE=$(ls "$FORKD_HOME/sandboxes" | wc -l)
+refuse "fork --secret with a variable not in the environment fails" sh -c "env -u NOPE_TOKEN '$F' fork fs-snap --secret NOPE_TOKEN=$HOST"
+refuse "fork --secret with a too-short value is refused" sh -c "SHORT_TOKEN=short '$F' fork fs-snap --secret SHORT_TOKEN=$HOST"
+check "...and neither left a child behind" sh -c "[ \$(ls '$FORKD_HOME/sandboxes' | wc -l) -eq $BEFORE ]"
+"$F" rm fs-snap $(cat "$WORK/fs0.name" "$WORK/fs1.name" "$WORK/fs2.name") >/dev/null 2>&1
+
+export FS_TOKEN=$FS_OLD
+"$F" create "$WORK/repo" --name fsrc3 --secret FS_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
+FS3_PH=$("$F" run fsrc3 -- sh -c 'echo $FS_TOKEN' 2>/dev/null)
+export FS_TOKEN=$FS_NEW
+"$F" fork fsrc3 --secret FS_TOKEN=$HOST > "$WORK/fs3.name" 2>/dev/null
+FC3=$(cat "$WORK/fs3.name")
+FC3_PH=$("$F" run "$FC3" -- sh -c 'echo $FS_TOKEN' 2>/dev/null)
+check "fork --secret of a live source: the child's placeholder is not the parent's" sh -c "[ -n '$FC3_PH' ] && [ '$FC3_PH' != '$FS3_PH' ]"
+: > "$SRVLOG"
+g "$FC3" https://$HOST/v1 -H "x-api-key: $FS3_PH" >/dev/null
+check "...the parent's placeholder is not substituted in the child" served "\"x-api-key\": \"$FS3_PH\""
+: > "$SRVLOG"
+g "$FC3" https://$HOST/v1 -H "x-api-key: $FC3_PH" >/dev/null
+check "...the child's own placeholder is, with the new value" served "\"x-api-key\": \"$FS_NEW\""
+refuse "...and the parent's own value does not reach the server for the child" served "$FS_OLD"
+"$F" rm fsrc3 fsrc3.0 "$FC3" >/dev/null 2>&1
+
 echo "overlapping values"
 export OVERLAP_A=sk-overlap-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export OVERLAP_B=${OVERLAP_A}-longer

@@ -172,6 +172,40 @@ static NSString *newSecretId(void);
 static BOOL validEnvName(NSString *name);
 static BOOL validSecretHost(NSString *host);
 
+// --secret NAME[=host]: the value comes from this process's environment and goes to the daemon only
+static int parseSecretSpecs(NSArray<NSString *> *specs, NSMutableArray<NSString *> *secretMeta, NSMutableArray<NSString *> *secretEntries) {
+    for (NSString *spec in specs) {
+        NSRange eq = [spec rangeOfString:@"="];
+        NSString *secretName = eq.location == NSNotFound ? spec : [spec substringToIndex:eq.location];
+        NSString *host = eq.location == NSNotFound ? defaultSecretHost(secretName) : [spec substringFromIndex:eq.location + 1].lowercaseString;
+        const char *value = validEnvName(secretName) ? getenv(secretName.UTF8String) : NULL;
+        if (!validEnvName(secretName) || !host || !validSecretHost(host)) {
+            fprintf(stderr, "forkd: invalid --secret '%s' (want NAME or NAME=host; only ANTHROPIC_API_KEY and OPENAI_API_KEY have a default host)\n", spec.UTF8String);
+            return 2;
+        }
+        if (!value || !*value) {
+            fprintf(stderr, "forkd: --secret %s: %s is not set in this environment\n", secretName.UTF8String, secretName.UTF8String);
+            return 2;
+        }
+        char *hex = hexEncode(value, strlen(value));
+        [secretEntries addObject:[NSString stringWithFormat:@"%@:%@:%s", secretName, host, hex]];
+        memset(hex, 0, strlen(hex));
+        free(hex);
+        [secretMeta addObject:[NSString stringWithFormat:@"%@@%@", secretName, host]];
+    }
+    return 0;
+}
+
+static BOOL daemonReachableForSecrets(void) {
+    int probe = daemonConnect();
+    if (probe < 0) {
+        fprintf(stderr, "forkd: --secret needs the daemon (forkd daemon): it holds the values so no sandbox file ever does\n");
+        return NO;
+    }
+    close(probe);
+    return YES;
+}
+
 static int cmdCreate(int argc, char *argv[]) {
     const char *source, *name, *image = NULL, *cpusArg = NULL, *memoryArg = NULL;
     BOOL keepVM = NO;
@@ -210,35 +244,9 @@ static int cmdCreate(int argc, char *argv[]) {
         fprintf(stderr, "forkd: sandbox '%s' already exists\n", sandbox.UTF8String);
         return 1;
     }
-    // --secret NAME[=host]: the value comes from this process's environment and goes to the daemon only
     NSMutableArray<NSString *> *secretMeta = [NSMutableArray array], *secretEntries = [NSMutableArray array];
-    for (NSString *spec in secretSpecs) {
-        NSRange eq = [spec rangeOfString:@"="];
-        NSString *secretName = eq.location == NSNotFound ? spec : [spec substringToIndex:eq.location];
-        NSString *host = eq.location == NSNotFound ? defaultSecretHost(secretName) : [spec substringFromIndex:eq.location + 1].lowercaseString;
-        const char *value = validEnvName(secretName) ? getenv(secretName.UTF8String) : NULL;
-        if (!validEnvName(secretName) || !host || !validSecretHost(host)) {
-            fprintf(stderr, "forkd: invalid --secret '%s' (want NAME or NAME=host; only ANTHROPIC_API_KEY and OPENAI_API_KEY have a default host)\n", spec.UTF8String);
-            return 2;
-        }
-        if (!value || !*value) {
-            fprintf(stderr, "forkd: --secret %s: %s is not set in this environment\n", secretName.UTF8String, secretName.UTF8String);
-            return 2;
-        }
-        char *hex = hexEncode(value, strlen(value));
-        [secretEntries addObject:[NSString stringWithFormat:@"%@:%@:%s", secretName, host, hex]];
-        memset(hex, 0, strlen(hex));
-        free(hex);
-        [secretMeta addObject:[NSString stringWithFormat:@"%@@%@", secretName, host]];
-    }
-    if (secretSpecs.count) {
-        int probe = daemonConnect();
-        if (probe < 0) {
-            fprintf(stderr, "forkd: --secret needs the daemon (forkd daemon): it holds the values so no sandbox file ever does\n");
-            return 1;
-        }
-        close(probe);
-    }
+    if (parseSecretSpecs(secretSpecs, secretMeta, secretEntries) != 0) return 2;
+    if (secretSpecs.count && !daemonReachableForSecrets()) return 1;
 
     NSString *secretId = secretEntries.count ? newSecretId() : nil;
 
@@ -474,9 +482,12 @@ static int cmdCheckpoint(int argc, char *argv[]) {
 static int cmdFork(int argc, char *argv[]) {
     const char *parent = NULL;
     int count = 1;
+    NSMutableArray<NSString *> *secretSpecs = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
             count = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--secret") == 0 && i + 1 < argc) {
+            [secretSpecs addObject:@(argv[++i])];
         } else if (!parent && argv[i][0] != '-') {
             parent = argv[i];
         } else {
@@ -489,6 +500,10 @@ static int cmdFork(int argc, char *argv[]) {
         fprintf(stderr, "forkd: -n must be between 1 and 64\n");
         return 2;
     }
+    // --secret on a fork registers fresh secrets for each child from this environment instead of inheriting the source's
+    NSMutableArray<NSString *> *secretMeta = [NSMutableArray array], *secretEntries = [NSMutableArray array];
+    if (parseSecretSpecs(secretSpecs, secretMeta, secretEntries) != 0) return 2;
+    if (secretSpecs.count && !daemonReachableForSecrets()) return 1;
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -530,14 +545,33 @@ static int cmdFork(int argc, char *argv[]) {
             NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
             if (inherited) vm = [vm stringByAppendingFormat:@"allow=%@\n", inherited];
         }
-        NSString *childSecretId = [vm containsString:@"secrets="] ? newSecretId() : nil;
+        NSString *childSecretId;
+        if (secretEntries.count) {
+            NSMutableArray<NSString *> *kept = [NSMutableArray array];
+            for (NSString *line in [vm componentsSeparatedByString:@"\n"]) {
+                if (line.length && ![line hasPrefix:@"secrets="]) [kept addObject:line];
+            }
+            [kept addObject:[NSString stringWithFormat:@"secrets=%@", [secretMeta componentsJoinedByString:@","]]];
+            vm = [[kept componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+            childSecretId = newSecretId();
+        } else {
+            childSecretId = [vm containsString:@"secrets="] ? newSecretId() : nil;
+        }
         writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@%@", parent, snapshot, vm,
                              childSecretId ? [NSString stringWithFormat:@"secretid=%@\n", childSecretId] : @""]);
-        if (childSecretId) {
+        if (secretEntries.count) {
+            NSString *reply = daemonLine([NSString stringWithFormat:@"secret %@\t%@\t%@", child, childSecretId, [secretEntries componentsJoinedByString:@","]]);
+            if (![reply isEqualToString:@"ok"]) {
+                fprintf(stderr, "forkd: registering the secrets for %s failed: %s\n", child.UTF8String,
+                        reply.length ? [reply stringByReplacingOccurrencesOfString:@"error\t" withString:@""].UTF8String : "no reply from the daemon");
+                removeTree(childDir);
+                return 1;
+            }
+        } else if (childSecretId) {
             NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@\t%@\t%@", parent, child, childSecretId,
                                                                readMeta(snapshotDir(snapshot), @"sourcesecretid") ?: @""]);
             if (![reply isEqualToString:@"ok"]) {
-                fprintf(stderr, "forkd: %s has secrets but the daemon doesn't hold %s's; runs in %s are refused until you create it again with --secret\n",
+                fprintf(stderr, "forkd: %s has secrets but the daemon doesn't hold %s's; runs in %s are refused until you create it again with --secret (or fork with --secret)\n",
                         child.UTF8String, parent, child.UTF8String);
             }
         }
