@@ -277,6 +277,23 @@ By hand, with a scratch build of forkd (extra disks and USB attach from environm
 
 Every option has the same unsolved part the plan didn't mention: the per-sandbox writable upper has to reach a VM that booted before it knew its sandbox, so a per-base pool (option 1) still needs a runtime attach for the upper. Loop-mounting files from a virtio-fs share covers both the image and the upper.
 
+### Where `next build` spends its time in a sandbox (measured 2026-12-12, M4, on AC power)
+
+`bench/nextbuild.py --where`: the benchmark repo built once per variant per round, each in a fresh sandbox, 5 rounds in rotating order. Times from bash's `time` around `next build` in the guest (on the Mac for the last row). Median seconds:
+
+| Variant | wall | user | sys | CPUs busy | next's "compiled in" |
+|---|---:|---:|---:|---:|---:|
+| default sandbox (1 vCPU, 512 MB; source and `.next` on virtio-fs, `node_modules` on the image) | 12.30 | 10.84 | 1.30 | 0.99 | 3.60 |
+| `.next` on a tmpfs | 12.34 | 10.89 | 1.28 | 0.99 | 3.60 |
+| `.next` on the sandbox's ext4 overlay disk | 12.41 | 10.93 | 1.27 | 0.98 | 3.70 |
+| `node_modules` on virtio-fs instead of the image | 13.39 | 11.05 | 1.52 | 0.94 | 3.70 |
+| Mac, git worktree (10 cores) | 7.09 | 9.05 | 0.99 | 1.42 | 1.24 |
+
+- **The one vCPU is the limit.** It's busy for the whole build (0.99); the Mac keeps 1.42 cores busy, mostly in webpack's compile (1.24 s vs 3.6 s).
+- **Writing `.next` over virtio-fs costs nothing measurable** here (the build writes a few hundred files, not thousands), so moving it isn't worth hiding the build output from the Mac.
+- **The dependency image already saved 1.1 s** (8%) over `node_modules` on virtio-fs.
+- **The same build takes 21% more CPU time in the guest** (12.1 s vs 10.0 s). Not broken down: the guest runs Node 24.24 under virtualization, the Mac Node 23.11 natively.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
