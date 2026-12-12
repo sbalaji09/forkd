@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Start 8 agents and run their first commands, interleaved so drift between runs hits every variant alike.
 
-Usage: bench/interleave.py [--before REV] [--reps N]   (from the repo root; needs ./forkd built and guest/)
+Usage: bench/interleave.py [--before REV] [--reps N] [--quick]   (from the repo root; needs ./forkd built and guest/)
+--quick runs only worktree + clonefile and the two forkd builds, without next build, for a change to create itself.
 Each round runs, in a rotating order: git worktree + cp -c, + one directory clonefile(), + a symlink to one shared
 node_modules; forkd built from REV (default HEAD); the working tree's ./forkd; and the working tree's forkd for the first
 create of a new base (its dependency image is deleted first, so the build is counted). Each forkd has a warm pool of 8
@@ -27,6 +28,7 @@ BUILD = "NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build"
 
 before_rev = sys.argv[sys.argv.index("--before") + 1] if "--before" in sys.argv else "HEAD"
 reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 10
+quick = "--quick" in sys.argv
 
 
 def build(rev):
@@ -96,7 +98,8 @@ def worktree_round(mode):
     created = time.perf_counter()
     run.parallel(lambda wt: quiet(["sh", "-c", FIRST], cwd=wt) or True, worktrees)
     first = time.perf_counter()
-    quiet(["sh", "-c", BUILD], cwd=worktrees[0])
+    if not quick:
+        quiet(["sh", "-c", BUILD], cwd=worktrees[0])
     built = time.perf_counter()
     for wt in worktrees:
         shutil.rmtree(wt, ignore_errors=True)
@@ -119,7 +122,8 @@ def forkd_round(side, new_base=False):
     created = time.perf_counter()
     run.parallel(lambda n: quiet([f, "run", n, "--", "sh", "-c", f"cd /workspace && {FIRST}"], env=env) or True, names)
     first = time.perf_counter()
-    quiet([f, "run", names[0], "--", "sh", "-c", f"cd /workspace && {BUILD}"], env=env)
+    if not quick:
+        quiet([f, "run", names[0], "--", "sh", "-c", f"cd /workspace && {BUILD}"], env=env)
     built = time.perf_counter()
     if new_base:
         quiet([f, "create", run.REPO, "--name", "anchor"], env=env)
@@ -141,6 +145,9 @@ def main():
         ("forkd (after)", lambda: forkd_round(after)),
         ("forkd (after), first create of a new base", lambda: forkd_round(after, new_base=True)),
     ]
+    if quick:
+        keep = {"git worktree + clonefile", f"forkd {sha} (before)", "forkd (after)"}
+        variants = [v for v in variants if v[0] in keep]
     rounds = []
     try:
         for i in range(reps):
@@ -177,7 +184,7 @@ def main():
               "power": subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout.splitlines()[0],
               "mac_node": subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip(),
               "summary": summary, "rounds_won": wins}
-    path = os.path.join(run.ROOT, "bench", "results", f"{report['date']}-deps-image.json")
+    path = os.path.join(run.ROOT, "bench", "results", f"{report['date']}-{'create-vs-' + sha if quick else 'deps-image'}.json")
     with open(path, "w") as f:
         json.dump(report, f, indent=2)
     print(f"wrote {os.path.relpath(path, run.ROOT)}")

@@ -352,20 +352,23 @@ static NSString *newSnapshotName(NSString *sandbox) {
 }
 
 // Clones base into dir/workspace and returns the snapshot it started from. diff and merge only read files git doesn't
-// ignore, so an earlier snapshot of the same base whose tree still matches serves every later create, and each create
-// clones once. A snapshot's base.index is git's stat cache for the base folder, so checking the tree re-reads only files
-// whose size or times changed. The tree is taken again after the clone: if the base changed while it was being
-// cloned, the workspace gets a snapshot of its own.
+// ignore, so an earlier snapshot of the same base whose tree matches serves every later create. The tree is taken after
+// the clone, from the base: a snapshot's base.index is git's stat cache for the base folder, so this re-reads only files
+// whose size or times changed. With no match, the new snapshot is a clone of the workspace itself.
 static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, NSString *depsKey, BOOL *made) {
     NSString *skip = depsKey ? depsFolder : nil;
     NSString *depsLine = depsKey ? [NSString stringWithFormat:@"deps=%@\n", depsKey] : @"";
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *tmp = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/create-%d", getpid()]];
-    NSString *gitDir = [tmp stringByAppendingPathComponent:@"git"], *index = [tmp stringByAppendingPathComponent:@"index"];
-    [fm createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
+    *made = NO;
+    if (cloneWorkspaceInto(base, dir, skip) != 0) return nil;
+    mark("clone");
+
+    // only the trees and the blobs of changed files land here; gc deletes it, and the next create starts it again
+    NSString *gitDir = [forkdHome() stringByAppendingPathComponent:@"git"];
+    NSString *index = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/create-%d.index", getpid()]];
+    [fm createDirectoryAtPath:index.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
-    BOOL haveGit = runIn(tmp, init, NULL, YES) == 0;
-    mark("gitinit");
+    BOOL haveGit = isDirectory(gitDir.UTF8String) || runIn(forkdHome(), init, NULL, YES) == 0;
 
     NSString *newestIndex = nil;
     NSDate *newest = nil;
@@ -384,48 +387,23 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
     if (newestIndex) [fm copyItemAtPath:newestIndex toPath:index error:nil];
     mark("findsnapshot");
     NSString *tree = haveGit ? gitTree(gitDir, base, index) : nil;
-    NSString *shared = tree ? byTree[tree] : nil;
-    NSString *snapshot = nil;
-    *made = NO;
+    NSString *snapshot = tree ? byTree[tree] : nil;
 
-    if (shared) {
-        if (cloneWorkspaceInto(base, dir, skip) == 0) {
-            mark("clone");
-            if ([gitTree(gitDir, base, index) isEqualToString:tree]) {
-                rename(index.UTF8String, [snapshotDir(shared) stringByAppendingPathComponent:@"base.index"].UTF8String);
-                snapshot = shared;
-            } else {
-                snapshot = newSnapshotName(sandbox);
-                if (cloneInto([dir stringByAppendingPathComponent:@"workspace"], snapshotDir(snapshot)) == 0) {
-                    writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@", sandbox, depsLine]);
-                    *made = YES;
-                } else {
-                    removeTree(dir);
-                    snapshot = nil;
-                }
-            }
-        }
-    } else {
+    if (!snapshot) {
         snapshot = newSnapshotName(sandbox);
-        if (cloneWorkspaceInto(base, snapshotDir(snapshot), skip) == 0) {
-            mark("clonesnapshot");
-            *made = YES;
-            BOOL unchanged = tree && [gitTree(gitDir, base, index) isEqualToString:tree];
-            writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@%@", sandbox, depsLine,
-                                              unchanged ? [NSString stringWithFormat:@"base=%@\ntree=%@\n", base, tree] : @""]);
-            if (unchanged) rename(index.UTF8String, [snapshotDir(snapshot) stringByAppendingPathComponent:@"base.index"].UTF8String);
-            if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) {
-                removeTree(snapshotDir(snapshot));
-                snapshot = nil;
-            }
-            mark("clone");
-        } else {
-            snapshot = nil;
+        if (cloneInto([dir stringByAppendingPathComponent:@"workspace"], snapshotDir(snapshot)) != 0) {
+            removeTree(dir);
+            unlink(index.UTF8String);
+            return nil;
         }
+        mark("clonesnapshot");
+        *made = YES;
+        writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@%@", sandbox, depsLine,
+                                          tree ? [NSString stringWithFormat:@"base=%@\ntree=%@\n", base, tree] : @""]);
     }
+    if (tree) rename(index.UTF8String, [snapshotDir(snapshot) stringByAppendingPathComponent:@"base.index"].UTF8String);
+    unlink(index.UTF8String);
     mark("saveindex");
-    removeTree(tmp);
-    mark("cleanup");
     return snapshot;
 }
 
@@ -1143,6 +1121,12 @@ static int cmdGc(int argc, char *argv[]) {
         if ([depsInUse containsObject:key] || !isDirectory(depsDir(key).UTF8String)) continue;
         if (!dryRun && removeTree(depsDir(key)) != 0) continue;
         printf("%s dependency image %s\n", dryRun ? "would remove" : "removed", key.UTF8String);
+        removed++;
+    }
+
+    NSString *gitStore = [forkdHome() stringByAppendingPathComponent:@"git"];
+    if (isDirectory(gitStore.UTF8String) && (dryRun || removeTree(gitStore) == 0)) {
+        printf("%s create's git objects\n", dryRun ? "would remove" : "removed");
         removed++;
     }
 

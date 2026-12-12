@@ -634,13 +634,10 @@ def memory_bench(pressure):
 
 
 CREATE_STEPS = [("process start, exec forkd-core", "main"), ("store lock", "locked"), ("parse, checks", "setup"),
-                ("dependency image (build once, then a lockfile hash)", "depsimage"),
-                ("git init (temp)", "gitinit"), ("find snapshot, copy index", "findsnapshot"),
-                ("git add -A (before)", "add"), ("git write-tree (before)", "writetree"),
-                ("clone base -> snapshot (first only)", "clonesnapshot"), ("clone -> workspace", "clone"),
-                ("git add -A (after)", "add#2"), ("git write-tree (after)", "writetree#2"),
-                ("save index", "saveindex"), ("remove temp", "cleanup"), ("write meta", "meta"),
-                ("print, exit, reap", "end")]
+                ("dependency image (build once, then a lockfile hash)", "depsimage"), ("clone -> workspace", "clone"),
+                ("find snapshot, copy index", "findsnapshot"), ("git add -A", "add"), ("git write-tree", "writetree"),
+                ("clone workspace -> snapshot (first only)", "clonesnapshot"), ("save index", "saveindex"),
+                ("upper, write meta", "meta"), ("print, exit, reap", "end")]
 STEP_LABEL = {key: label for label, key in CREATE_STEPS}
 
 
