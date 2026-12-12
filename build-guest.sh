@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 
 REPO=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64
 WORK=guest/work
-ROOTFS_PACKAGES="alpine-baselayout busybox busybox-binsh bash coreutils curl git nodejs npm python3 py3-pip make ca-certificates"
+ROOTFS_PACKAGES="alpine-baselayout busybox busybox-binsh bash coreutils curl git nodejs npm python3 py3-pip make ca-certificates e2fsprogs"
 mkdir -p guest
 
 VERSION=${KERNEL_VERSION:-$(curl -fsSL "$REPO/APKINDEX.tar.gz" | tar -xzOf - APKINDEX 2>/dev/null \
@@ -56,7 +56,7 @@ if ! strings guest/Image | grep -q "^Linux version $(basename "$MODDIR") "; then
 fi
 echo "$PKG" > guest/kernel.package
 : > "$WORK/root/modules/order"
-for m in net/vmw_vsock/vmw_vsock_virtio_transport fs/fuse/virtiofs drivers/block/virtio_blk fs/ext4/ext4 fs/overlayfs/overlay drivers/char/hw_random/virtio-rng; do
+for m in net/vmw_vsock/vmw_vsock_virtio_transport fs/fuse/virtiofs drivers/block/virtio_blk fs/ext4/ext4 fs/overlayfs/overlay drivers/char/hw_random/virtio-rng drivers/block/loop; do
     deps=$(awk -v want="kernel/$m.ko.gz:" '$1 == want { for (i = NF; i > 1; i--) print $i }' "$MODDIR/modules.dep")
     for dep in $deps "kernel/$m.ko.gz"; do
         name=$(basename "$dep" .ko.gz)
