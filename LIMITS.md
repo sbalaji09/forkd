@@ -43,7 +43,7 @@ These block real use or are already broken:
   *Fix:* add `build-base` (~200 MB more), or per-project images.
 - [ ] **Fixed tool set, and installs don't persist.** Every VM gets the same packages. Anything installed outside `/workspace` (`npm install -g`, `pip install --user`, `apk add`) goes into the in-memory overlay and is gone when the VM stops. With no network yet, nothing can be installed from the internet anyway.
   *Fix:* per-sandbox writable disk layer (a clone of a small image), plus network in M5.
-- [ ] **Writes outside `/workspace` use VM memory.** The overlay's writable layer is a RAM filesystem inside the 512 MB VM, so big writes to `/tmp` or global installs can exhaust memory.
+- [ ] **Writes outside `/workspace` use VM memory.** The overlay's writable layer is a RAM filesystem inside the VM's memory (1 GB by default), so big writes to `/tmp` or global installs can exhaust memory.
   *Fix:* back the writable layer with a per-sandbox disk image instead of RAM.
 - [ ] **git's ownership check is turned off** (`safe.directory = *` in the image), because the workspace appears owned by root inside the VM. Fine inside a sandbox, but worth knowing.
 - [ ] **Commands run as root** with a minimal environment (`PATH=/bin`, `HOME=/`).
@@ -72,7 +72,7 @@ These block real use or are already broken:
 ## Host and VM lifecycle (`forkd.m`, M2–M3)
 
 - [x] **Every `run` cold-boots a fresh VM.** Fixed when `forkd daemon` is running: it keeps booted VMs ready and hands one over per `run`/`shell` (30–60 ms end to end vs ~250 ms cold). Without a daemon, `run` still cold-boots.
-- [x] **Fixed VM size.** Fixed: `forkd create --cpus N --memory MB` stores the size in `meta`; both are checked against what Virtualization.framework allows on this Mac. Gaps: the size is fixed at create (no resize), and a sandbox with a non-default size gets a dedicated VM like an image sandbox: no warm pool (~250 ms first run, then kept), and `fork`/`checkpoint` refuse it because snapshots restore into the 1 CPU / 512 MB config.
+- [x] **Fixed VM size.** Fixed: `forkd create --cpus N --memory MB` stores the size in `meta`; both are checked against what Virtualization.framework allows on this Mac. Gaps: the size is fixed at create (no resize), and a sandbox with a non-default size gets a dedicated VM like an image sandbox: no warm pool (~250 ms first run, then kept), and `fork`/`checkpoint` refuse it because snapshots restore into the default config.
 - [ ] **Blocking I/O on the main thread.** `run`/`shell` block the main queue while streaming, so VM delegate callbacks can't fire until the stream ends.
   *Fix:* dispatch sources or a reader thread. Required for the daemon, which runs many VMs at once.
 - [ ] **Hard-coded 5 s connect timeout** (50 tries × 100 ms) while waiting for the guest to listen.
@@ -143,7 +143,7 @@ These block real use or are already broken:
   *Fix:* a launchd agent (`forkd daemon --install`).
 - [ ] **Warm VMs are single-use.** Every `run` gets a fresh VM that's destroyed afterwards, so a sandbox has no VM that lives across commands (nothing in `/tmp` survives, and two commands can't share one VM).
   *Fix:* keep a VM per sandbox while it's active, run several commands in it (needs `init` to serve multiple connections).
-- [ ] **Idle memory cost:** about 150 MB per warm VM (measured: 2 idle VMs = 305 MB), and up to 512 MB each once busy.
+- [ ] **Idle memory cost:** about 140 MB `phys_footprint` per warm VM at the 2 vCPU / 1 GB default (8 idle: 1,119 MB; 989 MB at the old 1 vCPU / 512 MB), and up to 1 GB each once busy.
   *Fix:* shrink the guest (custom kernel, smaller RAM), memory balloon, or scale the pool down when idle.
 - [ ] **Fixed pool size.** A burst bigger than the pool waits for cold boots (4 runs at once on a pool of 2 took 318 ms total). The pool doesn't grow with demand.
   *Fix:* grow on sustained demand, shrink when idle.
@@ -193,6 +193,15 @@ These block real use or are already broken:
 - [ ] **Names must now start with a letter or digit** (changed in M6 so a name can't be mistaken for a flag like `--force`). Sandboxes created earlier with a name starting with `-`, `_` or `.` can't be used by name; rename their folder in `~/.forkd/sandboxes`.
 - [ ] **A registered base is a symlink.** Moving or renaming the repo breaks it.
   *Fix:* store the path in `meta` and give a clear error, or re-register.
+
+## Work inside a sandbox (measured 2026-12-12)
+
+- [ ] **One `next build` is 17% slower than on the Mac** (8.27 vs 7.09 s at the 2 vCPU / 1 GB default). The guest spends 21% more CPU time on the same build (not broken down: Node 24 virtualized vs Node 23 native).
+- [ ] **First commands are 2–3.5× slower than on the Mac** (0.27 vs 0.12 s alone; 0.83 vs 0.24 s for 8 at once). With 8 at once it's contention for the host's cores, not per-VM cost.
+- [ ] **The default VM is 2 vCPUs and 1 GB.** That's 8.27 s instead of 12.30 s for one `next build` and 22.67 s instead of 24.23 s for 8 at once, for +16 MB per idle pool VM and +1.7 GB peak across 8 building agents. It costs ~0.1 s when 8 agents run their first command at once (0.83 vs 0.73 s).
+- [ ] **8 vCPUs with 512 MB is pathological**: one `next build` took 34.6 s (vs 7.8 s with 1 GB), presumably more build workers than fit in memory (not traced).
+- [ ] **More than 2 vCPUs per agent doesn't help when agents work at once**: 8 builds at 4 vCPUs each took 24.99 s vs 22.67 s at 2.
+- [ ] **Node isn't warmed at boot.** It would save 0.05 s on one agent's first command and nothing for 8 at once, for 74 MB per idle pool VM.
 
 ## Dependency images (PERF step 7)
 
@@ -306,7 +315,7 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **Background processes can write to `/workspace` between commands.** `checkpoint`, `fork` and `merge` pause the sandbox's VM (and the parent sandbox's, for `merge`) while they hold the lock, so they clone a still tree. A single write that was in progress when the VM paused can still be half-applied. `diff` doesn't lock or pause, so it can show half-written files.
   *Fix:* if half-applied writes matter, `sync` inside the guest before pausing (needs a protocol message).
 - [ ] **The VM stops after 5 minutes with no command connected** (a constant, `VM_IDLE_SECONDS`). Running background processes don't count: a dev server left running is killed 5 minutes after the last command. Stopping is a hard power-off: nothing gets SIGTERM, and a background write to `/workspace` can be cut mid-file. `forkd rm` and daemon exit stop it the same way.
-- [ ] **Memory per kept sandbox only grows until the VM stops, and is given back only under memory pressure or after 5 minutes idle.** At rest a kept VM is 123 MB `phys_footprint`; it keeps whatever its programs touched, up to the VM's 512 MB plus overhead (432 MB after a program allocated and freed 300 MB). 8 kept sandboxes that each ran `node -e 1` hold 1.6 GB. Anything installed outside `/workspace` lives in the guest's RAM-backed overlay and counts against the same 512 MB. Stopping the VM is the only reclaim that works (balloon, `drop_caches`, compaction and waiting don't; PERF.md, "Returning kept-VM memory"). When macOS reports memory pressure, the daemon stops idle kept VMs, longest idle first: on "warning" one every 10 s while the level stays at warning, on "critical" all of them at once. A VM running a command, one paused for `checkpoint`/`fork`/`merge`, and unclaimed pool VMs are never stopped for pressure. Gaps:
+- [ ] **Memory per kept sandbox only grows until the VM stops, and is given back only under memory pressure or after 5 minutes idle.** At rest a kept VM is 123 MB `phys_footprint`; it keeps whatever its programs touched, up to the VM's memory (512 MB when this was measured; 1 GB by default now) plus overhead (432 MB after a program allocated and freed 300 MB). 8 kept sandboxes that each ran `node -e 1` hold 1.6 GB. Anything installed outside `/workspace` lives in the guest's RAM-backed overlay and counts against the same 512 MB. Stopping the VM is the only reclaim that works (balloon, `drop_caches`, compaction and waiting don't; PERF.md, "Returning kept-VM memory"). When macOS reports memory pressure, the daemon stops idle kept VMs, longest idle first: on "warning" one every 10 s while the level stays at warning, on "critical" all of them at once. A VM running a command, one paused for `checkpoint`/`fork`/`merge`, and unclaimed pool VMs are never stopped for pressure. Gaps:
   - A kept VM that is busy (or a sandbox with a background job that a long command keeps alive) holds its memory however high the pressure gets.
   - The stop is a hard power-off, the same as the idle stop: background processes in that sandbox die with no warning, and the next command takes a fresh VM (one first run, ~4–14 ms plus node's ~110 ms if used).
   - macOS's notification reaches the daemon late or not at all, because it notifies the biggest processes first and the daemon's own footprint is ~4 MB (the VMs' memory is charged to their own processes). A 30 s simulated critical produced no notification. So the daemon also reads `kern.memorystatus_vm_pressure_level` every 10 s while any kept VM is idle: reaction time is up to 10 s, and that's one wake-up every 10 s while a sandbox sits idle.

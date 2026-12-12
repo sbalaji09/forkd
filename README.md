@@ -134,7 +134,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 
 - **Minimal kernel:** custom Linux config with only the needed virtio drivers built in, no modules, booted directly (no UEFI or bootloader).
 - **Tiny guest:** small read-only root image plus a single static init binary that runs the vsock agent. No systemd.
-- **Small by default:** 1 vCPU and 256–512 MB per agent. Limits are fixed at boot, so they're hard ceilings.
+- **Small by default:** 2 vCPUs and 1 GB per agent (1 vCPU and 512 MB before 2026-12-12; `create --cpus/--memory` to change). Memory is a ceiling, not a reservation: an idle pool VM uses ~140 MB. Limits are fixed at boot, so they're hard ceilings.
 - **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
 - **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes, `/tmp` and anything installed outside `/workspace` carry over between commands. The VM stops after 5 minutes with no commands, or on `forkd rm`. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
 - **Cheap resets (planned, M7 and M11):** `race` and `gym` would reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
@@ -266,6 +266,25 @@ Trade-offs of the image:
 - Each change to the lockfiles costs a one-time image build (~16 s for this repo), and the image takes about `node_modules`' size on disk per lockfile until `gc` removes it.
 - A sandbox's `node_modules` writes are capped at 4 GB.
 - No per-base warm pool was needed (images are loop-mounted from a share swapped in at handoff), so there's no extra idle memory.
+
+### Work inside a sandbox, against the Mac (2026-12-12)
+
+Measured on the same M4 (10 cores: 4 performance, 6 efficiency) on AC power, after the default VM went from 1 vCPU / 512 MB to 2 vCPU / 1 GB. `next build` of the benchmark app; the first command is `node` requiring next, react-dom and typescript right after create. Medians; scripts and round counts in PERF.md (`bench/nextbuild.py`).
+
+| | Mac (git worktree) | sandbox, 1 vCPU 512 MB (old default) | sandbox, 2 vCPU 1 GB (default) |
+|---|---:|---:|---:|
+| `next build`, one agent | 7.09 s | 12.30 s | 8.27 s |
+| `next build`, 8 agents at once (until all done) | 21.11 s | 24.23 s | 22.67 s |
+| first command, one agent | 0.12 s | 0.26 s | 0.27 s |
+| first command, 8 agents at once (until all done) | 0.24 s | 0.73 s | 0.83 s |
+| peak memory of 8 VMs building | - | 4.4 GB | 6.1 GB |
+
+Where forkd is still slower, and why:
+
+- **One `next build` is 17% slower** (8.27 vs 7.09 s). The same build uses 21% more CPU time in the guest (Node 24 under virtualization vs Node 23 natively; not broken down further), and next keeps ~1.5 CPUs busy at 2 vCPUs vs 1.4 on the Mac. 4 vCPUs gets within 6% (7.50 s) but is slower when 8 agents build at once (24.99 s).
+- **8 builds at once are 7% slower** (22.67 vs 21.11 s): both sides are limited by the same 10 cores.
+- **First commands are 2–3.5× slower** (0.27 vs 0.12 s alone, 0.83 vs 0.24 s for 8). Alone it's node's startup in a fresh VM; with 8 at once each guest's CPU time goes up 2.2×, so it's the host's cores doing the work more slowly, and the bigger default adds ~0.1 s there (16 vCPUs on 10 cores). Running node once at boot would save 0.05 s for one agent and nothing for 8, for 74 MB per idle pool VM, so it isn't done.
+- **Where `next build` writes `.next/` doesn't matter**: virtio-fs, a tmpfs and the overlay disk measured within 0.1 s of each other, so the build output stays visible on the Mac.
 
 Memory with 8 agents running (from `make bench` on 2026-11-24, RSS; the 2026-12-11 runs measured 1.4 GB for forkd's 8 VMs):
 
