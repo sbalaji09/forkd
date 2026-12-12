@@ -11,6 +11,10 @@ Usage: bench/nextbuild.py --where [--reps N]   (from the repo root; needs ./fork
                                                typescript, with ./forkd and with the forkd in OTHER_BIN_DIR (e.g. one whose
                                                guest/initrd also warms node, or an older build): one agent alone and 8 at
                                                once, host wall and in-guest node time; and each idle pool VM's footprint)
+       bench/nextbuild.py --repeat [--reps N]   (repeat commands in a kept VM against the Mac: node requiring next,
+                                               react-dom and typescript; node -e 1; tsc --noEmit on the app; git status;
+                                               git diff. One warm-up each, then N runs alternating Mac and sandbox; wall
+                                               time from the host, as an agent waits for it)
 Each round, in rotating order, builds the benchmark repo once per variant, each in a fresh sandbox (no .next cache):
 the default sandbox; .next on a tmpfs; .next on the sandbox's ext4 overlay disk; node_modules on virtio-fs instead of the
 image (a copy of the base without package-lock.json); and the Mac, in a git worktree. Reports wall, user and sys seconds
@@ -256,10 +260,71 @@ def first_command(warm_dir, reps):
         print(f"| {name} | {w:.2f} s | {med:.2f} s | {mx:.2f} s | {sides[g]['idle_mb']:.0f} MB |")
 
 
+REPEAT = {
+    "node requiring next, react-dom, typescript": "node -e \"require('next');require('react-dom');require('typescript')\"",
+    "node -e 1": "node -e 1",
+    "tsc --noEmit (the app, against React's types)": "./node_modules/.bin/tsc --noEmit --jsx preserve --module esnext "
+        "--moduleResolution bundler --target es2022 --strict --allowUmdGlobalAccess app/page.tsx app/layout.tsx",
+    "git status": "git status --short",
+    "git diff (one changed file)": "git diff",
+}
+
+
+def repeat_commands(reps):
+    import interleave
+    run.setup()
+    side = interleave.start("repeat", run.FORKD)
+    f, env = side["binary"], side["env"]
+    wt = os.path.join(run.BENCH, "wt", "repeat")
+    shutil.rmtree(wt, ignore_errors=True)
+    subprocess.run(["git", "-C", run.REPO, "worktree", "prune"], check=True)
+    subprocess.run(["git", "-C", run.REPO, "worktree", "add", "-q", "--detach", wt], check=True)
+    run.clonefile(os.path.join(run.REPO, "node_modules"), os.path.join(wt, "node_modules"))
+    edit = "echo '// edited' >> app/page.tsx"
+    subprocess.run(["sh", "-c", edit], cwd=wt, check=True)
+    subprocess.run([f, "create", run.REPO, "--name", "rep"], check=True, stdout=subprocess.DEVNULL, env=env)
+    subprocess.run([f, "run", "rep", "--", "sh", "-c", f"cd /workspace && {edit}"], check=True, env=env)
+
+    def mac(cmd):
+        t = time.perf_counter()
+        subprocess.run(["sh", "-c", cmd], cwd=wt, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return time.perf_counter() - t
+
+    def sandbox(cmd):
+        t = time.perf_counter()
+        subprocess.run([f, "run", "rep", "--", "sh", "-c", f"cd /workspace && {cmd}"], check=True, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return time.perf_counter() - t
+
+    results = {}
+    try:
+        for name, cmd in REPEAT.items():
+            mac(cmd), sandbox(cmd)
+            pairs = []
+            for i in range(reps):
+                pairs.append((mac(cmd), sandbox(cmd)) if i % 2 == 0 else tuple(reversed((sandbox(cmd), mac(cmd)))))
+            results[name] = pairs
+            print(f"{name}: Mac {statistics.median(p[0] for p in pairs):.3f} s, sandbox {statistics.median(p[1] for p in pairs):.3f} s", flush=True)
+    finally:
+        side["daemon"].terminate()
+        side["daemon"].wait()
+        shutil.rmtree(wt, ignore_errors=True)
+        subprocess.run(["git", "-C", run.REPO, "worktree", "prune"])
+    print(f"\nrepeat commands, one warm-up then {reps} runs each, alternating, median (p95) wall seconds\n")
+    print("| Command | Mac | sandbox (kept VM, 2 vCPU 1 GB) | sandbox / Mac |")
+    print("|---|---:|---:|---:|")
+    for name, pairs in results.items():
+        m, b = [p[0] for p in pairs], [p[1] for p in pairs]
+        print(f"| {name} | {statistics.median(m):.3f} ({run.pct(m, 0.95):.3f}) | {statistics.median(b):.3f} ({run.pct(b, 0.95):.3f}) "
+              f"| {statistics.median(b) / statistics.median(m):.2f}x |")
+
+
 def main():
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
     if "--where" in sys.argv:
         return where(reps)
+    if "--repeat" in sys.argv:
+        return repeat_commands(reps)
     if "--first" in sys.argv:
         return first_command(sys.argv[sys.argv.index("--first") + 1], reps)
     if "--sizes" in sys.argv:

@@ -334,6 +334,20 @@ With 8 builds the 10 cores are the limit on both sides; 4 vCPUs each (32 on 10 c
 - **The 0.83 s for 8 is contention, not per-VM cost.** Alone, a VM runs the command in 0.25 s. With 8 at once, node's CPU time in each guest goes from 0.24 to 0.54 s (2.2×) and its wall time from 0.27 to 0.73 s (2.7×), so most of it is the host's cores doing the same work more slowly, plus ~0.2 s of waiting. Which cores the vCPUs landed on (the M4 has 4 performance and 6 efficiency cores) wasn't measured. The Mac slows down too, 0.12 → 0.24 s.
 - **The 2-vCPU default costs ~0.1 s here** (0.73 → 0.83 s for 8 at once): 16 vCPUs share 10 cores instead of 8.
 
+### Repeat commands in a kept VM (measured 2026-12-12, M4, on AC power)
+
+An agent runs one first command and then hundreds more in the same kept VM. `bench/nextbuild.py --repeat`: one warm-up of each command, then 10 runs alternating between a git worktree on the Mac and `forkd run` into a kept sandbox (default 2 vCPU, 1 GB); wall time from the host, `forkd run`'s own cost included. The bench repo has no jest or vitest tests and no eslint config, so `tsc` (compiler options on the command line, no tsconfig) stands in for checks.
+
+| Command | Mac | sandbox | sandbox / Mac |
+|---|---:|---:|---:|
+| `node` requiring next, react-dom, typescript | 0.112 s | 0.172 s | 1.53× |
+| `node -e 1` | 0.020 s | 0.062 s | 3.12× |
+| `tsc --noEmit` on the app against React's types | 0.856 s | 1.653 s | 1.93× |
+| `git status` | 0.011 s | 0.007 s | 0.62× |
+| `git diff` (one changed file) | 0.010 s | 0.005 s | 0.44× |
+
+Repeat commands are not close to the Mac for anything that runs node: starting node costs 42 ms more and `tsc` takes almost twice as long. git, which reads a small tree, is faster in the sandbox even with `forkd run`'s overhead.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
