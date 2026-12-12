@@ -2,7 +2,7 @@
 
 **Fast, isolated, forkable sandboxes for parallel AI coding agents, on your Mac.**
 
-forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a new isolated agent is ready in milliseconds, and any workspace can be **forked** into N branches that each try something different.
+forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a sandbox never waits for a VM to boot, but giving it its own copy of the repo still takes time that grows with file count: about 0.2 s per sandbox for a Next.js app with 18,000 dependency files (see [Benchmarks](#benchmarks)). Any workspace can be **forked** into N copies that each try something different.
 
 It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C, with Objective-C for Apple's Virtualization.framework.
 
@@ -28,17 +28,17 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | Feature | What it does |
 |---|---|
 | **MicroVM per agent** | Each agent gets its own Linux kernel, processes and memory, enforced by the hypervisor |
-| **Warm pool** | Pre-booted idle VMs make "create an agent" a millisecond operation |
-| **Copy-on-write workspaces** | APFS `clonefile()` copies the repo instantly; blocks are shared until an agent writes |
-| **Default-deny network** | VMs have no network card; all traffic passes through forkd's own network stack and a per-agent allowlist |
+| **Warm pool** | Pre-booted idle VMs, so a sandbox's first command doesn't wait for a VM to boot |
+| **Copy-on-write workspaces** | One APFS `clonefile()` copies the repo; blocks are shared until an agent writes. Takes time per file (~0.2 s for 18,000 files) |
+| **Default-deny network** | VMs have no network card; HTTP and HTTPS go through forkd's proxy over vsock, checked against a per-agent allowlist. *A full userspace network stack (DNS, raw-IP filtering): planned, M8* |
 | **Secret substitution** | Agents only ever see placeholder tokens; forkd swaps in real API keys on the way out, for allowlisted hosts only |
-| **Fork** | Filesystem fork (fast) or full fork of a running VM's memory (slower) into N children |
-| **Dev environment per fork** | Each fork runs its own services, ports and database copy |
-| **`forkd race`** | Give one task to N agents, test every result, rank them, merge the winner |
-| **Work trees** | Split a big task across a tree of sandboxes, then merge results back up level by level |
+| **Fork** | Filesystem fork into N children. *Full fork of a running VM's memory: planned, M12* |
+| **Dev environment per fork** | *Planned, M10.* Each fork runs its own services, ports and database copy |
+| **`forkd race`** | *Planned, M7.* Give one task to N agents, test every result, rank them, merge the winner |
+| **Work trees** | *Planned, M13.* Split a big task across a tree of sandboxes, then merge results back up level by level |
 | **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in sandboxes |
-| **Live dashboard** | Each agent's status, diff, resource use and blocked network attempts |
-| **`forkd.gym`** | RL and eval environment API: `reset()` hands back a fresh sandbox in milliseconds |
+| **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
+| **`forkd.gym`** | *Planned, M11.* RL and eval environment API: `reset()` hands back a fresh sandbox |
 | **Escape test suite** | Automated attacks that must fail on every commit |
 
 ---
@@ -61,7 +61,7 @@ forkd run feature-auth -- npm test
 # Checkpoint, then fork into 4 copies
 forkd checkpoint feature-auth --name before-refactor
 forkd fork before-refactor -n 4            # filesystem fork (fast)
-forkd fork before-refactor -n 4 --full     # also clones running memory (slower)
+forkd fork before-refactor -n 4 --full     # planned (M12): also clones running memory
 
 # Review, merge, clean up
 forkd diff feature-auth-2
@@ -69,7 +69,7 @@ forkd merge feature-auth-2
 forkd gc
 ```
 
-### Race N agents on one task
+### Race N agents on one task (planned, M7)
 
 ```bash
 forkd race my-app -n 4 \
@@ -113,9 +113,9 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 
 ```
                        ┌───────────────────────────────────────┐
-  CLI / MCP / gym ────▶│ forkd daemon (Obj-C, Unix socket)     │
+  CLI / MCP ──────────▶│ forkd daemon (Obj-C, Unix socket)     │
                        │  • warm VM pool    • fork / GC        │
-                       │  • network stack   • secret proxy     │
+                       │  • egress proxy    • secret proxy     │
                        └───┬───────────────┬───────────────┬───┘
                      vsock │ frames        │               │
                 ┌──────────▼───┐   ┌───────▼──────┐   ┌────▼─────────┐
@@ -137,7 +137,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 - **Small by default:** 1 vCPU and 256–512 MB per agent. Limits are fixed at boot, so they're hard ceilings.
 - **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
 - **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes, `/tmp` and anything installed outside `/workspace` carry over between commands. The VM stops after 5 minutes with no commands, or on `forkd rm`. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
-- **Cheap resets:** `race` and `gym` reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
+- **Cheap resets (planned, M7 and M11):** `race` and `gym` would reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
 
 ### Isolation model: secure by construction
 
@@ -147,21 +147,21 @@ The rule is simple: **an agent can't reach anything that was never attached to i
 |---|---|
 | Compute | Separate VM per agent (Apple Virtualization.framework). Own kernel, process table and memory. |
 | Filesystem | Only the agent's own workspace clone is shared in (virtio-fs). The host home directory, `~/.ssh` and other repos are never attached. Root filesystem is a cloned image from a read-only base. |
-| Network | No NAT device. The VM's NIC is backed by a socket pair into forkd's userspace network stack, which allows DNS and TCP only to allowlisted hosts and drops and logs everything else (raw IPs, DNS tunneling, host localhost, LAN). |
+| Network | No network card at all. HTTP and HTTPS leave through a proxy on vsock that allows only allowlisted public hosts on ports 80 and 443 and logs each connection; everything else (other ports, UDP, raw IPs, host localhost, LAN) has no way out. *Planned (M8): a NIC backed by a socket pair into forkd's userspace network stack, with DNS and raw-IP filtering.* |
 | Secrets | The guest receives placeholders. forkd terminates TLS for allowlisted API hosts (using a forkd CA installed in the guest) and swaps in real keys on the way out. Real keys never exist inside the VM. |
 | Resources | vCPU and memory fixed at VM creation; disk bounded by image size. A runaway agent can only exhaust its own VM. |
 | Control | Host ↔ guest uses a small fixed vsock protocol (exec, stream output, status). The host treats the guest as hostile and validates every message. |
 
 ### Forking
 
-- **Filesystem fork:** `clonefile()` the workspace N times and hand each clone to a warm VM. *Target: milliseconds.*
+- **Filesystem fork:** `clonefile()` the workspace N times and hand each clone to a warm VM. Measured: 0.92 s for 4 children of the benchmark repo; time grows with file count.
 - **Full fork:** pause the VM, save its machine state, clone the disk and workspace, restore N children. Captures running processes and memory. *Target: a few seconds; scales with VM memory size.*
 
 Every sandbox records its **parent** and the **snapshot it was forked from**, so forks of forks form a tree. APFS clones point straight at shared data blocks, so a sandbox ten levels deep is as fast and as cheap as one level deep: there are no layer chains to walk or flatten.
 
-### Work trees
+### Work trees (planned, M13)
 
-The fork tree doubles as a way to organize work:
+Not built yet. The fork tree doubles as a way to organize work:
 
 - **Split down.** A large task is broken into subtasks (for example "auth module", "API routes", "tests"), each given to a child sandbox. Children can split further.
 - **Merge up.** Each child's result is merged into its parent with a three-way merge. The base is the snapshot the parent forked the child from, which the tree already records. Tests run after every merge, so a conflict or regression is caught at the level where it appeared, not at the very top.
@@ -185,9 +185,9 @@ Isolation is a claim, so it gets tested. `tests/escape/` runs attacks from insid
 
 ---
 
-## forkd.gym: environments for RL and evals
+## forkd.gym: environments for RL and evals (planned, M11)
 
-Training or evaluating coding agents means thousands of episodes, each starting from the same exact state. With a warm pool and copy-on-write resets, reset is nearly free.
+Not built yet; this is the intended interface. Training or evaluating coding agents means thousands of episodes, each starting from the same exact state. The plan is for a warm pool and copy-on-write workspaces to make each reset cheap.
 
 ```python
 import forkd.gym as fg
@@ -209,23 +209,29 @@ The success metric is **environment throughput** (resets per second, rollouts pe
 
 ## Benchmarks
 
-Measured 2026-11-24 on an M4 MacBook Pro (32 GB), macOS 26.2, Docker 28.0.4. Repo: a Next.js 15.5 app whose `node_modules` is 419 MB in 17,846 files. Each run starts 8 agents, each with its own copy of the repo and its dependencies, and runs one command in it that checks the dependencies are there. p50 and p95 over 10 runs (5 for the plain-copy baseline). Warm page cache only: cold-cache runs need `sudo purge` and haven't been done.
+Measured 2026-12-11 on an M4 MacBook Pro (32 GB) running on battery, macOS 26.2, Docker 28.0.4. Repo: a Next.js 15.5 app whose `node_modules` is 420 MB in 17,851 files. Each run starts 8 agents, each with its own copy of the repo and its dependencies, and runs one command in it that checks the dependencies are there (in Docker or a forkd VM where there is one, as a plain `sh` on the Mac otherwise). p50 and p95 over 10 runs (5 for the plain-copy baseline). Warm page cache only: cold-cache runs need `sudo purge` and haven't been done. Raw numbers: `bench/results/2026-12-11-create-clones-once.json`, and `2026-12-11.json` for forkd before `create` cloned once.
 
-| Start 8 isolated agents | p50 | p95 | Copying files | Starting environments | Extra disk |
-|---|---|---|---|---|---|
-| git worktree + `cp -R node_modules` + Docker | 21.9 s | 24.1 s | 20.4 s | 0.90 s | 3,328 MB |
-| git worktree + `cp -c` (APFS clone) + Docker | 19.4 s | 19.6 s | 18.7 s | 0.66 s | 64 MB |
-| Apple `container` | *not measured (not installed)* | | | | |
-| **forkd (cold boot)** | **3.4 s** | 3.5 s | 2.8 s | 0.51 s | 83 MB |
-| **forkd (warm pool)** | **2.9 s** | 3.0 s | 2.8 s | 0.09 s | 83 MB |
+| Start 8 agents | Isolated? | p50 | p95 | Copying files | Starting environments | Extra disk |
+|---|---|---|---|---|---|---|
+| git worktree + `cp -c` (APFS clone per file) | no | 17.9 s | 18.5 s | 17.9 s | 0.01 s | 66 MB |
+| git worktree + one `clonefile()` of `node_modules` | no | **1.71 s** | 1.76 s | 1.70 s | 0.01 s | 45 MB |
+| git worktree + `cp -R node_modules` + Docker | container | 19.0 s | 20.2 s | 18.1 s | 0.89 s | 3,330 MB |
+| git worktree + `cp -c` + Docker | container | 18.8 s | 19.3 s | 18.1 s | 0.76 s | 74 MB |
+| git worktree + one `clonefile()` + Docker | container | 2.43 s | 2.50 s | 1.66 s | 0.73 s | 45 MB |
+| Apple `container` | VM | *not measured (not installed)* | | | | |
+| forkd, cold boot | VM | 2.94 s | 3.18 s | 2.37 s | 0.60 s | 49 MB |
+| **forkd, warm pool** | VM | **2.39 s** | 3.29 s | 2.36 s | 0.03 s | 45 MB |
+| forkd, warm pool, before `create` cloned once (same day) | VM | 3.62 s | 3.74 s | 3.60 s | 0.02 s | 85 MB |
 
 What the numbers say:
 
-- **Copying dependencies is the whole cost.** For every approach, most of the time goes to giving each agent its own `node_modules`, not to starting containers or VMs.
-- **forkd copies faster because it clones whole folders.** One `clonefile()` on the directory takes about 0.2 s for these 17,846 files; `cp -c` clones them one by one and takes about 2.3 s for the same tree. `forkd create` clones twice (the starting snapshot and the workspace), so creating 8 sandboxes takes 2.8 s.
-- **The warm pool removes VM startup** (0.51 s → 0.09 s for all 8), but with this repo that's a small share of the total.
+- **forkd is not faster than a plain git worktree.** A worktree plus one directory `clonefile()` of `node_modules` starts 8 agents in 1.71 s; forkd takes 2.39 s, 40% longer. Both make one directory clone per agent; forkd adds a VM handoff and, per `create`, a check with git that the base hasn't changed since its shared snapshot (inferred from the per-create times: ~285 ms vs ~210 ms for the clone alone).
+- **forkd gives each agent a VM for about the price of a container.** With the same directory clone, worktree + Docker takes 2.43 s and forkd 2.39 s: a tie within the run-to-run spread (forkd's p95 is 3.29 s). Against the per-file `cp -c` that most worktree scripts use, both are about 8× faster.
+- **Copying dependencies is still most of the cost.** One directory clone takes ~0.2 s for 17,851 files, and APFS runs 8 of them in parallel no faster than one after another (1.70 s). `cp -c` clones file by file and takes ~18 s for 8.
+- **`create` now clones once** (PERF step 5): sandboxes from an unchanged base share one snapshot, so 8 creates make 9 clones instead of 16. Interleaved runs of the old and new binary, 10 each: 3.34 s → 2.31 s p50.
+- **The warm pool removes VM startup** (0.60 s → 0.03 s for all 8).
 
-Memory with 8 agents running (from `make bench`, RSS):
+Memory with 8 agents running (from `make bench` on 2026-11-24, RSS; the 2026-12-11 runs measured 1.4 GB for forkd's 8 VMs):
 
 | | RAM |
 |---|---|
@@ -323,7 +329,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [x] **M1: Baseline.** Reproducible benchmark of git worktree + Docker on the Mac
 - [x] **M2: One microVM.** Boot a minimal Linux guest with no NIC; run commands over vsock
 - [x] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
-- [x] **M4: Warm pool + filesystem fork.** Millisecond agent creation, `fork`, `diff`, `merge`, `gc`
+- [x] **M4: Warm pool + filesystem fork.** Pre-booted VMs, `fork`, `diff`, `merge`, `gc`
 - [x] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
 - [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
 - [ ] **M7: `forkd race`.** N agents, test, rank, merge
