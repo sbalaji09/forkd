@@ -509,10 +509,12 @@ static int cmdFork(int argc, char *argv[]) {
     NSFileManager *fm = NSFileManager.defaultManager;
 
     NSString *snapshot;
+    BOOL madeSnapshot = NO;
     if (isDirectory([sandboxDir(@(source)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         if (lockAndPause(source, "fork") < 0) return 1;
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
+        madeSnapshot = YES;
     } else if (isDirectory(snapshotDir(@(source)).UTF8String)) {
         snapshot = @(source);
         parent = readMeta(snapshotDir(snapshot), @"source").UTF8String;
@@ -527,18 +529,24 @@ static int cmdFork(int argc, char *argv[]) {
     NSString *snapWorkspace = [snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"];
 
     int next = 1;
-    for (int made = 0; made < count; made++) {
+    __block int made = 0;
+    // a fork of a live sandbox takes a snapshot first; when no child comes out of it, nothing refers to it
+    int (^fail)(void) = ^int{
+        if (madeSnapshot && made == 0) removeTree(snapshotDir(snapshot));
+        return 1;
+    };
+    for (; made < count; made++) {
         NSString *child;
         do {
             child = [NSString stringWithFormat:@"%s-%d", parent, next++];
         } while ([fm fileExistsAtPath:sandboxDir(child)]);
         NSString *childDir = sandboxDir(child);
-        if (cloneInto(snapWorkspace, childDir) != 0) return 1;
+        if (cloneInto(snapWorkspace, childDir) != 0) return fail();
         NSString *snapRoot = [snapshotDir(snapshot) stringByAppendingPathComponent:@"root.img"];
         if (access(snapRoot.UTF8String, F_OK) == 0 && clonefile(snapRoot.UTF8String, [childDir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
             fprintf(stderr, "forkd: cloning %s: %s\n", snapRoot.UTF8String, strerror(errno));
             removeTree(childDir);
-            return 1;
+            return fail();
         }
         NSString *vm = vmMeta(snapshotDir(snapshot));
         if (![vm containsString:@"allow="]) {
@@ -565,7 +573,7 @@ static int cmdFork(int argc, char *argv[]) {
                 fprintf(stderr, "forkd: registering the secrets for %s failed: %s\n", child.UTF8String,
                         reply.length ? [reply stringByReplacingOccurrencesOfString:@"error\t" withString:@""].UTF8String : "no reply from the daemon");
                 removeTree(childDir);
-                return 1;
+                return fail();
             }
         } else if (childSecretId) {
             NSString *reply = daemonLine([NSString stringWithFormat:@"secretfork %s\t%@\t%@\t%@", parent, child, childSecretId,

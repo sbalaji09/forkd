@@ -261,6 +261,12 @@ refuse "fork --secret with a too-short value is refused" sh -c "SHORT_TOKEN=shor
 check "...and neither left a child behind" sh -c "[ \$(ls '$FORKD_HOME/sandboxes' | wc -l) -eq $BEFORE ]"
 "$F" rm fs-snap $(cat "$WORK/fs0.name" "$WORK/fs1.name" "$WORK/fs2.name") >/dev/null 2>&1
 
+"$F" create "$WORK/repo" --name fsrc4 --secret FS_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
+BEFORE_SNAPS=$("$F" list 2>/dev/null | sort)
+refuse "fork --secret of a live source with a value the daemon refuses fails" sh -c "SHORT_TOKEN=short '$F' fork fsrc4 --secret SHORT_TOKEN=$HOST"
+check "...and leaves no snapshot of the source behind" sh -c "[ \"\$('$F' list 2>/dev/null | sort)\" = '$BEFORE_SNAPS' ]"
+"$F" rm fsrc4 fsrc4.0 >/dev/null 2>&1
+
 export FS_TOKEN=$FS_OLD
 "$F" create "$WORK/repo" --name fsrc3 --secret FS_TOKEN=$HOST --allow-host $HOST >/dev/null 2>&1
 FS3_PH=$("$F" run fsrc3 -- sh -c 'echo $FS_TOKEN' 2>/dev/null)
