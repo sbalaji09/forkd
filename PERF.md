@@ -319,6 +319,21 @@ Every option has the same unsolved part the plan didn't mention: the per-sandbox
 
 With 8 builds the 10 cores are the limit on both sides; 4 vCPUs each (32 on 10 cores) is slower than 2. 2 vCPU / 1 GB is the best of the three: 7% behind the Mac for 8 at once, 17% behind for one (8.27 vs 7.09 s), for 1.7 GB more peak memory across 8 building agents.
 
+### First command after create: warming node, and 8 at once (measured 2026-12-12, M4, on AC power)
+
+`bench/nextbuild.py --first DIR`: node requiring next, react-dom and typescript as each sandbox's first command, one agent alone and 8 at once, in rotating order, against a second forkd build in DIR. Median wall (from the host) and node's time inside the guest:
+
+| | 1 agent: wall / node | 8 at once: wall / node per VM | idle pool VM phys_footprint |
+|---|---:|---:|---:|
+| default guest, 2 vCPU 1 GB (10 rounds) | 0.27 / 0.25 s | 0.83 / 0.74 s | 140 MB |
+| node run once at boot by `warm_up()` (10 rounds) | 0.22 / 0.20 s | 0.87 / 0.77 s | 214 MB |
+| previous default, 1 vCPU 512 MB (5 rounds, against the default) | 0.26 / 0.25 s | 0.73 / 0.67 s | 124 MB |
+| the Mac (5 runs, one at a time) | 0.12 s (0.14 s the very first time) | 0.24 s (`bench/interleave.py`) | - |
+
+- **Keep node out of `warm_up()`.** It saves 0.05 s for one agent and nothing for 8 at once, and costs 74 MB per idle pool VM (590 MB for `--pool 8`). A pool VM can't warm the project's own dependencies: it doesn't know its base until handoff.
+- **The 0.83 s for 8 is contention, not per-VM cost.** Alone, a VM runs the command in 0.25 s. With 8 at once, node's CPU time in each guest goes from 0.24 to 0.54 s (2.2×) and its wall time from 0.27 to 0.73 s (2.7×), so most of it is the host's cores doing the same work more slowly, plus ~0.2 s of waiting. Which cores the vCPUs landed on (the M4 has 4 performance and 6 efficiency cores) wasn't measured. The Mac slows down too, 0.12 → 0.24 s.
+- **The 2-vCPU default costs ~0.1 s here** (0.73 → 0.83 s for 8 at once): 16 vCPUs share 10 cores instead of 8.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):

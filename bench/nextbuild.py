@@ -7,6 +7,10 @@ Usage: bench/nextbuild.py --where [--reps N]   (from the repo root; needs ./fork
        bench/nextbuild.py --parallel CPUSxMB[,CPUSxMB...] [--reps N]   (8 agents building at once: 8 sandboxes at each
                                                size and at the default size, and 8 git worktrees on the Mac; wall time
                                                until all 8 are done, and the forkd VMs' peak phys_footprint)
+       bench/nextbuild.py --first OTHER_BIN_DIR [--reps N]   (first command, node requiring next, react-dom and
+                                               typescript, with ./forkd and with the forkd in OTHER_BIN_DIR (e.g. one whose
+                                               guest/initrd also warms node, or an older build): one agent alone and 8 at
+                                               once, host wall and in-guest node time; and each idle pool VM's footprint)
 Each round, in rotating order, builds the benchmark repo once per variant, each in a fresh sandbox (no .next cache):
 the default sandbox; .next on a tmpfs; .next on the sandbox's ext4 overlay disk; node_modules on virtio-fs instead of the
 image (a copy of the base without package-lock.json); and the Mac, in a git worktree. Reports wall, user and sys seconds
@@ -194,10 +198,70 @@ def parallel_builds(sizes_, reps):
         print(f"| {name} | {w:.2f} s | {f'{mem:,.0f} MB' if mem else '-'} |")
 
 
+FIRST = "cd /workspace && s=$(date +%s%N); node -e \"require('next');require('react-dom');require('typescript')\"; e=$(date +%s%N); echo $(( (e-s)/1000000 ))"
+
+
+def first_side(label, binary):
+    import interleave
+    side = interleave.start(f"first-{label}", binary)
+    interleave.pool_full(side["log"])
+    time.sleep(10)
+    vms = [p for p in run.vm_processes() if p not in first_side.seen]
+    first_side.seen |= set(vms)
+    side["idle_mb"] = statistics.median(run.footprint_mb(p) for p in vms)
+    return side
+
+
+first_side.seen = set()
+
+
+def first_round(side, count):
+    import interleave
+    f, env = side["binary"], side["env"]
+    run.HOME = side["home"]
+    interleave.pool_full(side["log"])
+    names = [f"f{i}" for i in range(count)]
+    for n in names:
+        subprocess.run([f, "create", run.REPO, "--name", n], check=True, stdout=subprocess.DEVNULL, env=env)
+    guest = {}
+    start = time.perf_counter()
+    run.parallel(lambda n: guest.setdefault(n, int(subprocess.run([f, "run", n, "--", "sh", "-c", FIRST], env=env, check=True,
+                                                                  capture_output=True, text=True, timeout=300).stdout)) is not None, names)
+    wall = time.perf_counter() - start
+    subprocess.run([f, "rm", *names], stdout=subprocess.DEVNULL, env=env)
+    run.wait_for_deletes()
+    return wall, statistics.median(guest.values()) / 1000, max(guest.values()) / 1000
+
+
+def first_command(warm_dir, reps):
+    run.setup()
+    first_side.seen = set(run.vm_processes())
+    sides = {"today's guest": first_side("default", run.FORKD), os.path.basename(warm_dir.rstrip("/")): first_side("other", os.path.join(warm_dir, "forkd"))}
+    variants = [(f"{g}, {n} agent{'s' if n > 1 else ''}", g, n) for g in sides for n in (1, run.AGENTS)]
+    results = {v[0]: [] for v in variants}
+    try:
+        for i in range(reps):
+            for name, g, n in variants[i % len(variants):] + variants[:i % len(variants)]:
+                results[name].append(first_round(sides[g], n))
+                print(f"round {i + 1} {name}: wall {results[name][-1][0]:.2f} s, node {results[name][-1][1]:.2f} s", flush=True)
+    finally:
+        for side in sides.values():
+            side["daemon"].terminate()
+            side["daemon"].wait()
+    print(f"\nfirst command after create, median of {reps} rounds\n")
+    print("| Variant | wall until all done | node in the guest, median VM | slowest VM | idle pool VM phys_footprint |")
+    print("|---|---:|---:|---:|---:|")
+    for name, g, n in variants:
+        w, med, mx = (statistics.median(x) for x in zip(*results[name]))
+        print(f"| {name} | {w:.2f} s | {med:.2f} s | {mx:.2f} s | {sides[g]['idle_mb']:.0f} MB |")
+
+
 def main():
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
     if "--where" in sys.argv:
         return where(reps)
+    if "--first" in sys.argv:
+        return first_command(sys.argv[sys.argv.index("--first") + 1], reps)
     if "--sizes" in sys.argv:
         return sizes(reps)
     if "--parallel" in sys.argv:
