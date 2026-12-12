@@ -164,7 +164,17 @@ def forkd_agents():
     disk = disk_used_since(before)
     sh(FORKD, "rm", *names)
     sh(FORKD, "gc")
+    wait_for_deletes()
     return end - start, prepared - start, end - prepared, disk
+
+
+def wait_for_deletes(timeout=120):
+    # rm finishes deleting in the background; the worktree rows delete before their next rep, so forkd's must too
+    deadline = time.time() + timeout
+    while os.listdir(os.path.join(HOME, "tmp")):
+        if time.time() > deadline:
+            raise RuntimeError("forkd rm's background deletes never finished")
+        time.sleep(0.1)
 
 
 def start_daemon(pool):
