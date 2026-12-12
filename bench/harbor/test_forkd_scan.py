@@ -117,6 +117,41 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cls._setup_creds == {}
     cls._setups.clear()
 
+    # a credential of this process's environment reaching the guest by any route makes the snapshot not keepable
+    saved = dict(os.environ)
+    for k in forkd_env._environ_credentials():
+        del os.environ[k]
+    os.environ["OPENAI_API_KEY"] = "sk-openai-secret"
+    os.environ["NOTE_TOKEN"] = "short"
+    os.environ["HOME_DIR_PATH"] = "/Users/someone/long-path"
+    needles = forkd_env._environ_credentials()
+    assert needles == {"OPENAI_API_KEY": "sk-openai-secret"}, needles
+    (root / "snap" / "root.img").write_bytes(b"\0" * 10 + b"sk-openai-secret")
+    assert _snapshot_leaks(root / "snap") == ["root.img"]
+
+    def noted(call) -> bool:
+        cls._setup_creds.clear()
+        cls._setups["x"] = Setup(builder=sandbox)
+        call()
+        cls._setups.clear()
+        return bool(cls._setup_creds)
+
+    env._sandbox = sandbox
+    up = root / "up"; up.mkdir()
+    (up / "a.txt").write_text("export OPENAI_API_KEY=sk-openai-secret\n")
+    (root / "clean.txt").write_text("nothing")
+    (root / "link").symlink_to(up / "a.txt")
+    assert noted(lambda: env._note_credentials({"HOME": "/root"}, "echo 'export K=sk-openai-secret' >> ~/.bashrc", ""))
+    assert noted(lambda: env._note_credentials({"HOME": "/root"}, "ls", "/work/sk-openai-secret"))
+    assert noted(lambda: env._note_upload(up / "a.txt"))
+    assert noted(lambda: env._note_upload(up))
+    assert not noted(lambda: env._note_upload(root / "link"))
+    assert not noted(lambda: env._note_upload(root / "clean.txt"))
+    assert not noted(lambda: env._note_credentials({"HOME": "/root"}, f"echo {KEY.decode()}", ""))  # registered: forkd swaps it
+    assert not noted(lambda: env._note_credentials({"HOME": "/root"}, "echo short", "/w"))
+    assert not noted(lambda: env._note_credentials({"HOME": "/root"}, "echo /Users/someone/long-path", ""))
+    os.environ.clear(); os.environ.update(saved)
+
     # a second process cannot take a name this one holds, and can once it is released
     fd = forkd_env._try_lock("pair")
     other = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import forkd_env; fd = forkd_env._try_lock('pair'); print(fd is None)" % str(Path(__file__).parent)]

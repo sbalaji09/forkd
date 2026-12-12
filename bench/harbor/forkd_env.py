@@ -66,6 +66,15 @@ def _raw_credentials(env: dict[str, str]) -> set[str]:
     return {v for k, v in env.items() if v and _CREDENTIAL_NAME.search(k) and v not in registered}
 
 
+def _environ_credentials() -> dict[str, str]:
+    """name -> value of the credentials in this process's environment that forkd does not hold. Anything the agent is handed or told to write could be one of these."""
+    registered = _registered_values()
+    return {
+        k: v for k, v in os.environ.items()
+        if len(v) >= 8 and _CREDENTIAL_NAME.search(k) and v not in registered
+    }
+
+
 def _reuse_digest(image: Path, key: str, version: str | None) -> str:
     """Names a (task image, agent) pair. The image's size and mtime are in it, so a rebuilt image under the same file name gets a new digest."""
     st = image.stat()
@@ -107,7 +116,7 @@ def _contains_any(path: Path, needles: list[bytes]) -> bool:
 
 def _snapshot_leaks(snapshot_dir: Path, extra: set[str] = frozenset()) -> list[str]:
     """Names of the files of a snapshot (root.img and the workspace tree) that hold a registered secret's value or one of `extra`."""
-    needles = [v.encode() for v in _registered_values() | extra]
+    needles = [v.encode() for v in _registered_values() | extra | set(_environ_credentials().values())]
     if not needles:
         return []
     files = [snapshot_dir / "root.img"]
@@ -329,7 +338,7 @@ class ForkdEnvironment(BaseEnvironment):
         if effective_cwd := cwd or self.task_env_config.workdir:
             args += ["--cwd", effective_cwd]
         merged = {**self._startup_env(), **(self._merge_env(env) or {})}
-        self._note_credentials(merged)
+        self._note_credentials(merged, command, effective_cwd or "")
         for key, value in merged.items():
             args += ["--env", f"{key}={value}"]
         args += ["--", "bash", "-c", command]
@@ -359,11 +368,32 @@ class ForkdEnvironment(BaseEnvironment):
             return_code=process.returncode or 0,
         )
 
-    def _note_credentials(self, env: dict[str, str]) -> None:
-        """While this trial builds a setup snapshot, remember the raw credentials it passes into the guest."""
+    def _note_credentials(self, env: dict[str, str], *texts: str) -> None:
+        """While this trial builds a setup snapshot, remember the raw credentials that reach the guest: env passed to exec, or a credential of this process's environment found in the env values or `texts` (command, cwd)."""
         cls = ForkdEnvironment
-        if building(cls._setups, self._sandbox) is not None and (found := _raw_credentials(env)):
-            cls._setup_creds.setdefault(self._sandbox, set()).update(found)
+        if building(cls._setups, self._sandbox) is None:
+            return
+        haystack = [*texts, *env.values()]
+        seen = {n: v for n, v in _environ_credentials().items() if any(v in t for t in haystack)}
+        self._record(_raw_credentials(env) | set(seen.values()), list(seen))
+
+    def _note_upload(self, path: Path | str) -> None:
+        """Like _note_credentials, for the bytes of an uploaded file or directory (symlinks skipped; task files are small)."""
+        if building(ForkdEnvironment._setups, self._sandbox) is None:
+            return
+        root = Path(path)
+        files = [root] if root.is_file() else [Path(d, f) for d, _, fs in os.walk(root) for f in fs]
+        seen = {
+            n: v for n, v in _environ_credentials().items()
+            if any(f.is_file() and not f.is_symlink() and _contains_any(f, [v.encode()]) for f in files)
+        }
+        self._record(set(seen.values()), list(seen))
+
+    def _record(self, values: set[str], names: list[str]) -> None:
+        if values:
+            if names:
+                _log.warning(f"setup snapshot will not be kept: the guest was given the value of {', '.join(names)}")
+            ForkdEnvironment._setup_creds.setdefault(self._sandbox, set()).update(values)
 
     @contextlib.asynccontextmanager
     async def _staging(self) -> AsyncIterator[tuple[Path, str]]:
@@ -381,6 +411,7 @@ class ForkdEnvironment(BaseEnvironment):
 
     @override
     async def upload_file(self, source_path: Path | str, target_path: str):
+        self._note_upload(source_path)
         async with self._staging() as (stage, guest_stage):
             shutil.copy2(source_path, stage / "f")
             target = shlex.quote(target_path)
@@ -390,6 +421,7 @@ class ForkdEnvironment(BaseEnvironment):
 
     @override
     async def upload_dir(self, source_dir: Path | str, target_dir: str):
+        self._note_upload(source_dir)
         async with self._staging() as (stage, guest_stage):
             shutil.copytree(source_dir, stage / "d", symlinks=True)
             target = shlex.quote(target_dir)
