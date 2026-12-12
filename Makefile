@@ -20,13 +20,16 @@ escape-test: forkd forkd-core
 	tests/escape/run.sh --cache
 	tests/escape/secrets.sh
 
+create-test: forkd forkd-core
+	tests/create/run.sh
+
 keep-test: forkd forkd-core
 	tests/keep/run.sh
 
 mcp-test: forkd forkd-core
 	tests/mcp/compare.py
 
-.PHONY: escape-test mcp-test keep-test
+.PHONY: escape-test mcp-test keep-test create-test
 
 bench: forkd forkd-core
 	bench/run.py

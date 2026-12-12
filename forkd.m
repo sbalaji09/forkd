@@ -166,6 +166,9 @@ static int cmdInit(int argc, char *argv[]) {
 }
 
 static int removeTree(NSString *path);
+static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index);
+static NSArray<NSString *> *listNames(NSString *subdir);
+static int runIn(NSString *dir, char *argv[], char *envp[], BOOL quiet);
 static NSString *daemonLine(NSString *request);
 static NSString *defaultSecretHost(NSString *name);
 static NSString *newSecretId(void);
@@ -204,6 +207,82 @@ static BOOL daemonReachableForSecrets(void) {
     }
     close(probe);
     return YES;
+}
+
+static NSString *newSnapshotName(NSString *sandbox) {
+    for (int k = 0;; k++) {
+        NSString *name = [NSString stringWithFormat:@"%@.%d", sandbox, k];
+        if (![NSFileManager.defaultManager fileExistsAtPath:snapshotDir(name)]) return name;
+    }
+}
+
+// Clones base into dir/workspace and returns the snapshot it started from. diff and merge only read files git doesn't
+// ignore, so an earlier snapshot of the same base whose tree still matches serves every later create, and each create
+// clones once. A snapshot's base.index is git's stat cache for the base folder, so checking the tree re-reads only files
+// whose size or times changed. The tree is taken again after the clone: if the base changed while it was being
+// cloned, the workspace gets a snapshot of its own.
+static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, BOOL *made) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *tmp = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/create-%d", getpid()]];
+    NSString *gitDir = [tmp stringByAppendingPathComponent:@"git"], *index = [tmp stringByAppendingPathComponent:@"index"];
+    [fm createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
+    char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
+    BOOL haveGit = runIn(tmp, init, NULL, YES) == 0;
+
+    NSString *newestIndex = nil;
+    NSDate *newest = nil;
+    NSMutableDictionary<NSString *, NSString *> *byTree = [NSMutableDictionary dictionary];
+    for (NSString *name in listNames(@"snapshots")) {
+        NSString *tree = readMeta(snapshotDir(name), @"tree");
+        if (!tree || ![readMeta(snapshotDir(name), @"base") isEqualToString:base]) continue;
+        byTree[tree] = name;
+        NSString *candidate = [snapshotDir(name) stringByAppendingPathComponent:@"base.index"];
+        NSDate *date = [fm attributesOfItemAtPath:candidate error:nil].fileModificationDate;
+        if (date && (!newest || [date compare:newest] == NSOrderedDescending)) {
+            newest = date;
+            newestIndex = candidate;
+        }
+    }
+    if (newestIndex) [fm copyItemAtPath:newestIndex toPath:index error:nil];
+    NSString *tree = haveGit ? gitTree(gitDir, base, index) : nil;
+    NSString *shared = tree ? byTree[tree] : nil;
+    NSString *snapshot = nil;
+    *made = NO;
+
+    if (shared) {
+        if (cloneInto(base, dir) == 0) {
+            if ([gitTree(gitDir, base, index) isEqualToString:tree]) {
+                rename(index.UTF8String, [snapshotDir(shared) stringByAppendingPathComponent:@"base.index"].UTF8String);
+                snapshot = shared;
+            } else {
+                snapshot = newSnapshotName(sandbox);
+                if (cloneInto([dir stringByAppendingPathComponent:@"workspace"], snapshotDir(snapshot)) == 0) {
+                    writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n", sandbox]);
+                    *made = YES;
+                } else {
+                    removeTree(dir);
+                    snapshot = nil;
+                }
+            }
+        }
+    } else {
+        snapshot = newSnapshotName(sandbox);
+        if (cloneInto(base, snapshotDir(snapshot)) == 0) {
+            *made = YES;
+            BOOL unchanged = tree && [gitTree(gitDir, base, index) isEqualToString:tree];
+            writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@", sandbox,
+                                              unchanged ? [NSString stringWithFormat:@"base=%@\ntree=%@\n", base, tree] : @""]);
+            if (unchanged) rename(index.UTF8String, [snapshotDir(snapshot) stringByAppendingPathComponent:@"base.index"].UTF8String);
+            if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) {
+                removeTree(snapshotDir(snapshot));
+                snapshot = nil;
+            }
+        } else {
+            snapshot = nil;
+        }
+    }
+    removeTree(tmp);
+    return snapshot;
 }
 
 static int cmdCreate(int argc, char *argv[]) {
@@ -250,17 +329,11 @@ static int cmdCreate(int argc, char *argv[]) {
 
     NSString *secretId = secretEntries.count ? newSecretId() : nil;
 
-    NSString *snapshot = [sandbox stringByAppendingString:@".0"];
-    if ([NSFileManager.defaultManager fileExistsAtPath:snapshotDir(snapshot)]) {
-        fprintf(stderr, "forkd: checkpoint '%s' already exists\n", snapshot.UTF8String);
-        return 1;
-    }
-
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    if (cloneInto(@(real), snapshotDir(snapshot)) != 0) return 1;
-    writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n", sandbox]);
-    if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) return 1;
+    BOOL madeSnapshot;
+    NSString *snapshot = baseSnapshot(@(real), sandbox, dir, &madeSnapshot);
+    if (!snapshot) return 1;
     if (image && clonefile(imageReal, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
         fprintf(stderr, "forkd: cloning %s: %s\n", imageReal, strerror(errno));
         removeTree(dir);
@@ -279,7 +352,7 @@ static int cmdCreate(int argc, char *argv[]) {
             fprintf(stderr, "forkd: registering the secrets failed: %s\n",
                     reply.length ? [reply stringByReplacingOccurrencesOfString:@"error\t" withString:@""].UTF8String : "no reply from the daemon");
             removeTree(dir);
-            removeTree(snapshotDir(snapshot));
+            if (madeSnapshot) removeTree(snapshotDir(snapshot));
             return 1;
         }
     }
@@ -661,7 +734,7 @@ static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) 
     NSDictionary *vars = @{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index };
     char **envp = envWith(vars);
     char *add[] = { "git", "add", "-A", NULL };
-    char *writeTree[] = { "git", "write-tree", NULL };
+    char *writeTree[] = { "git", "write-tree", "--missing-ok", NULL };
     NSString *tree = runIn(workTree, add, envp, YES) == 0 ? runCapture(workTree, writeTree, envp) : nil;
     freeEnv(envp, vars.count);
     if (!tree) fprintf(stderr, "forkd: git couldn't read %s\n", workTree.UTF8String);
