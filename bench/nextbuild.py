@@ -344,10 +344,15 @@ def libc_split(node_dir, musl_img, glibc_img, reps):
     f, env = side["binary"], side["env"]
     # node_modules was installed on Alpine, so it has only the musl build of next's SWC compiler; on the first build next
     # fetches the native one for any other platform (the Mac keeps it in ~/Library/Caches/next-swc), so glibc may reach npm
+    # glibc gets next's -gnu compiler at next's exact version (without it next silently falls back to WASM)
+    gnu = ("v=$(node -p \"require('./node_modules/next/package.json').version\") && npm pack -q @next/swc-linux-arm64-gnu@$v >/dev/null && "
+           "mkdir -p node_modules/@next/swc-linux-arm64-gnu && tar -xzf next-swc-linux-arm64-gnu-$v.tgz "
+           "-C node_modules/@next/swc-linux-arm64-gnu --strip-components=1")
     for name, img in (("musl", musl_img), ("glibc", glibc_img)):
         subprocess.run([f, "create", run.REPO, "--name", name, "--image", img, "--allow-host", "registry.npmjs.org"],
                        check=True, stdout=subprocess.DEVNULL, env=env)
-        subprocess.run([f, "run", name, "--", "sh", "-c", "cp -a /workspace /root/p"], check=True, env=env)
+        subprocess.run([f, "run", name, "--", "sh", "-c", "cp -a /workspace /root/p" + (f" && cd /root/p && {gnu}" if name == "glibc" else "")],
+                       check=True, env=env)
     subprocess.run([f, "create", run.REPO, "--name", "default"], check=True, stdout=subprocess.DEVNULL, env=env)
     wt = os.path.join(run.BENCH, "wt", "libc")
     shutil.rmtree(wt, ignore_errors=True)
@@ -382,7 +387,16 @@ def libc_split(node_dir, musl_img, glibc_img, reps):
     }
     names = list(variants)
     results = {n: [] for n in names}
+    wasm = "node -e \"require('next/dist/build/swc').loadBindings().then(b => console.log('isWasm=' + b.isWasm))\""
+    checks = {names[0]: (["sh", "-c", wasm], {"cwd": wt}), names[1]: (["sh", "-c", wasm], {"cwd": wt, "env": mac24}),
+              names[2]: ([f, "run", "default", "--", "sh", "-c", f"cd /workspace && {wasm}"], {"env": env}),
+              names[3]: ([f, "run", "musl", "--", "sh", "-c", f"cd /root/p && {wasm}"], {"env": env}),
+              names[4]: ([f, "run", "glibc", "--", "sh", "-c", f"cd /root/p && {wasm}"], {"env": env})}
     try:
+        for n, (args, kw) in checks.items():
+            out = subprocess.run(args, capture_output=True, text=True, **kw).stdout
+            if "isWasm=false" not in out:
+                sys.exit(f"{n}: next would use its WASM compiler, not a native one: {out}")
         for n in names:
             variants[n]()
         for i in range(reps):

@@ -350,6 +350,21 @@ Repeat commands are not close to the Mac for anything that runs node: starting n
 
 ### The CPU gap split: Node version, libc, virtualization (measured 2026-12-12, M4, on AC power)
 
+**Corrected the same day:** the first run of this split (kept below for the record) built the glibc row with next's WASM compiler: node_modules held only the musl SWC binary, which glibc can't load, and next fell back to WASM. Re-run with `@next/swc-linux-arm64-gnu` (next's exact version) installed in the glibc sandbox, and with the bench checking that every variant loads native bindings, 5 rounds, medians:
+
+| Variant | `next build` CPU | `tsc` CPU | `node -e 1` wall | `next build` + `tsc` wall |
+|---|---:|---:|---:|---:|
+| Mac, Node 23.11 (Homebrew) | 10.23 s | 2.26 s | 18 ms | 6.24 s |
+| Mac, Node 24.24.0 (nodejs.org) | 9.64 s | 2.04 s | 20 ms | 6.03 s |
+| sandbox, default guest (Alpine's `nodejs` 24.24, musl) | 12.10 s | 2.87 s | 61 ms | 9.84 s |
+| sandbox, `node:24.24.0-alpine` (official build, musl) | 11.81 s | 2.85 s | 36 ms | 9.51 s |
+| sandbox, `node:24.24.0-bookworm-slim` (official build, glibc, native `-gnu` SWC) | 9.72 s | 2.28 s | 26 ms | 8.28 s |
+
+- **glibc is faster on everything measured**: 18% less CPU for `next build`, 20% less for `tsc`, node starts in 26 ms vs 36 ms.
+- **What's left is virtualization and the OS** (official glibc Node in the VM vs the official Mac build): ~1% more CPU for `next build`, 12% for `tsc`, ~6 ms per node start. The wall-time gap that remains (8.28 vs 6.03 s) is mostly the VM's 2 vCPUs against the Mac's 10 cores.
+
+First run, with the glibc row on WASM (superseded):
+
 `bench/nextbuild.py --libc`: one `next build`, one `tsc --noEmit` and 5 `node -e 1` per variant per round, 5 rounds in rotating order after one discarded warm-up round (which also lets next fetch the native SWC compiler for each platform: node_modules was installed on Alpine and holds only the musl one). The two `--image` sandboxes are the official Docker images converted with `image-from-docker.sh`, with the project copied onto their root disk. All sandboxes are 2 vCPU, 1 GB. CPU is user + sys of the command and its children, from `times`. Medians:
 
 | Variant | `next build` CPU | `tsc` CPU | `node -e 1` wall | `next build` + `tsc` wall |
@@ -364,7 +379,7 @@ The sandbox `node -e 1` times include `forkd run` (a few ms); the Mac's don't.
 
 - **Node version: not the gap.** Node 24.24 uses 7% less CPU than the Mac's Node 23.11 for the build and 10% less for `tsc`; the guest already runs 24.24.
 - **Alpine's own Node package vs the official musl build:** the same CPU, but 26 ms more to start node (62 vs 36 ms).
-- **musl vs glibc (same official Node 24.24.0, same VM):** glibc takes 21% less CPU for `tsc` (pure JavaScript) and 10 ms less to start node, but 7% more for `next build`, whose heavy part is next's native SWC compiler (a different binary for each libc).
+- **musl vs glibc (same official Node 24.24.0, same VM):** glibc takes 21% less CPU for `tsc` and 10 ms less to start node. The "7% more for `next build`" here was WASM against native; see the correction above.
 - **What's left is virtualization and the OS (official glibc build in the VM vs the official Mac build):** 11% more CPU for `tsc`, ~6 ms more per node start, 33% more for `next build` (which also swaps the darwin SWC binary for the Linux one). Not tuned further: the obvious levers weaken isolation (e.g. `mitigations=off`).
 
 ### Terminal-Bench trials (done 2026-12-04)
