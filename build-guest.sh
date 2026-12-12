@@ -49,6 +49,12 @@ LENGTH=$(od -An -tu4 -j12 -N4 "$ZBOOT" | tr -d ' ')
 tail -c +$((OFFSET + 1)) "$ZBOOT" | head -c "$LENGTH" | gunzip > guest/Image
 
 MODDIR=$(echo "$WORK"/pkg/lib/modules/*)
+# a module only loads into the kernel build it came from, so Image and initrd must come from this one package
+if ! strings guest/Image | grep -q "^Linux version $(basename "$MODDIR") "; then
+    echo "build-guest: guest/Image is not kernel $(basename "$MODDIR") from $PKG" >&2
+    exit 1
+fi
+echo "$PKG" > guest/kernel.package
 : > "$WORK/root/modules/order"
 for m in net/vmw_vsock/vmw_vsock_virtio_transport fs/fuse/virtiofs drivers/block/virtio_blk fs/ext4/ext4 fs/overlayfs/overlay drivers/char/hw_random/virtio-rng; do
     deps=$(awk -v want="kernel/$m.ko.gz:" '$1 == want { for (i = NF; i > 1; i--) print $i }' "$MODDIR/modules.dep")
