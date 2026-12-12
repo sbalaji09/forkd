@@ -17,6 +17,7 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <linux/loop.h>
 #include <linux/vm_sockets.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -33,6 +34,7 @@
 static char payload[MAX_PAYLOAD];
 static int root_writable;
 static char workdir[PATH_MAX];
+static int upper_fd = -1;
 
 enum { G_MOUNTED, G_MOUNT_LOGGED, G_EXEC_LOGGED, G_FORKED, G_DRAINED, G_REAPED, G_STEPS };
 static struct timespec trace_start;
@@ -121,6 +123,60 @@ static void load_image_config(void) {
     }
 }
 
+// Attaches file to a free loop device, puts its path in dev and returns it open, or -1. The device detaches itself
+// once nothing holds it, so the caller keeps this fd until the mount does.
+static int attach_loop(const char *file, int read_only, char *dev, size_t size) {
+    int control = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    int n = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE);
+    if (control >= 0) close(control);
+    int backing = n < 0 ? -1 : open(file, (read_only ? O_RDONLY : O_RDWR) | O_CLOEXEC);
+    snprintf(dev, size, "/dev/loop%d", n);
+    int loop = backing < 0 ? -1 : open(dev, O_RDWR | O_CLOEXEC);
+    struct loop_config config = { .fd = (uint32_t)backing };
+    config.info.lo_flags = LO_FLAGS_AUTOCLEAR | (read_only ? LO_FLAGS_READ_ONLY : 0);
+    int ok = loop >= 0 && ioctl(loop, LOOP_CONFIGURE, &config) == 0;
+    if (backing >= 0) close(backing);
+    if (!ok && loop >= 0) close(loop);
+    return ok ? loop : -1;
+}
+
+// A sandbox with a dependency image gets a second share, "deps": base/node_modules.img (read-only, the same for every
+// sandbox of its base) and own/upper.img (this sandbox's writes). node_modules in the workspace becomes an overlay of
+// the two, so reads come from a real ext4 disk and writes stay in this sandbox. No share means no image: skip.
+static void mount_deps(void) {
+    char base[32], own[32];
+    mkdir("/mnt", 0755);
+    mkdir("/mnt/deps", 0755);
+    if (mount("deps", "/mnt/deps", "virtiofs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0) return;
+    if (access("/mnt/deps/base/node_modules.img", F_OK) != 0) {
+        umount("/mnt/deps");
+        return;
+    }
+    mkdir("/mnt/deps-base", 0755);
+    mkdir("/mnt/deps-own", 0755);
+    int base_fd = attach_loop("/mnt/deps/base/node_modules.img", 1, base, sizeof base);
+    int own_fd = attach_loop("/mnt/deps/own/upper.img", 0, own, sizeof own);
+    int ok = base_fd >= 0 && own_fd >= 0 && mount(base, "/mnt/deps-base", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, NULL) == 0 &&
+             mount(own, "/mnt/deps-own", "ext4", MS_NODEV | MS_NOSUID, NULL) == 0;
+    int error = errno;
+    if (base_fd >= 0) close(base_fd);
+    if (own_fd >= 0) close(own_fd);
+    if (!ok) {
+        printf("init: couldn't mount the dependency image: %s\n", strerror(error));
+        return;
+    }
+    mkdir("/mnt/deps-own/upper", 0755);
+    mkdir("/mnt/deps-own/work", 0755);
+    mkdir("/workspace/node_modules", 0755);
+    if (mount("overlay", "/workspace/node_modules", "overlay", 0,
+              "lowerdir=/mnt/deps-base,upperdir=/mnt/deps-own/upper,workdir=/mnt/deps-own/work") != 0) {
+        printf("init: couldn't mount node_modules: %s\n", strerror(errno));
+        return;
+    }
+    upper_fd = open("/mnt/deps-own", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    printf("init: mounted node_modules from the dependency image\n");
+}
+
 static void ensure_workspace(void) {
     static int mounted = 0;
     if (mounted) {
@@ -132,6 +188,7 @@ static void ensure_workspace(void) {
     if (ok) {
         mounted = 1;
         printf("init: mounted /workspace\n");
+        mount_deps();
     }
 }
 
@@ -224,7 +281,10 @@ static void warm_up(void) {
            (random_ready.tv_sec - start.tv_sec) * 1000000 + (random_ready.tv_nsec - start.tv_nsec) / 1000);
 }
 
+// the upper is an ext4 image in this VM's page cache: flush it before reporting the exit, so a fork or a stopped VM
+// right after a command has everything the command wrote
 static void send_exit(int conn, int32_t code) {
+    if (upper_fd >= 0) syncfs(upper_fd);
     send_frame(conn, MSG_EXIT, &code, sizeof code);
 }
 

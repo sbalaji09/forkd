@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/clonefile.h>
+#include <CommonCrypto/CommonDigest.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -93,6 +94,134 @@ static int cloneInto(NSString *source, NSString *dir) {
         rmdir(dir.UTF8String);
         return -1;
     }
+    return 0;
+}
+
+static int removeTree(NSString *path);
+static int runIn(NSString *dir, char *argv[], char *envp[], BOOL quiet);
+
+// The dependency folder that goes on a disk image instead of being cloned into each workspace.
+static NSString *const depsFolder = @"node_modules";
+static const char *const upperSize = "4G";
+
+static NSString *depsDir(NSString *key) {
+    return [[forkdHome() stringByAppendingPathComponent:@"deps"] stringByAppendingPathComponent:key];
+}
+
+static NSString *upperTemplate(void) {
+    return [[forkdHome() stringByAppendingPathComponent:@"deps"] stringByAppendingPathComponent:@"upper.img"];
+}
+
+// Clones source's top-level entries into dir/workspace one at a time, leaving `skip` as an empty folder for the guest
+// to mount the dependency image on. Without skip it's one clone of the whole folder.
+static int cloneWorkspaceInto(NSString *source, NSString *dir, NSString *skip) {
+    if (!skip) return cloneInto(source, dir);
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    struct stat st;
+    NSError *error = nil;
+    NSArray<NSString *> *entries = stat(source.UTF8String, &st) == 0 ? [fm contentsOfDirectoryAtPath:source error:&error] : nil;
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (!entries || mkdir(workspace.UTF8String, st.st_mode & 07777) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", source.UTF8String, strerror(errno));
+        rmdir(dir.UTF8String);
+        return -1;
+    }
+    for (NSString *entry in entries) {
+        if ([entry isEqualToString:skip]) continue;
+        NSString *from = [source stringByAppendingPathComponent:entry];
+        if (clonefile(from.UTF8String, [workspace stringByAppendingPathComponent:entry].UTF8String, CLONE_NOFOLLOW) != 0) {
+            fprintf(stderr, "forkd: cloning %s: %s\n", from.UTF8String, strerror(errno));
+            removeTree(dir);
+            return -1;
+        }
+    }
+    mkdir([workspace stringByAppendingPathComponent:skip].UTF8String, 0755);
+    return 0;
+}
+
+// A base gets a dependency image when it has node_modules and a package-lock.json. The key is a hash of the lockfiles
+// (the repo's and the one npm keeps inside node_modules), so a new image is built only when the dependencies change.
+static NSString *dependencyKey(NSString *base) {
+    NSData *lock = [NSData dataWithContentsOfFile:[base stringByAppendingPathComponent:@"package-lock.json"]];
+    if (!lock || !isDirectory([base stringByAppendingPathComponent:depsFolder].UTF8String)) return nil;
+    NSMutableData *both = [lock mutableCopy];
+    [both appendData:[NSData dataWithBytes:"\0" length:1]];
+    NSData *installed = [NSData dataWithContentsOfFile:[[base stringByAppendingPathComponent:depsFolder] stringByAppendingPathComponent:@".package-lock.json"]];
+    if (installed) [both appendData:installed];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(both.bytes, (CC_LONG)both.length, digest);
+    NSMutableString *hex = [NSMutableString string];
+    for (int i = 0; i < 16; i++) [hex appendFormat:@"%02x", digest[i]];
+    return hex;
+}
+
+static int askDaemon(const char *verb, const char *sandbox, char reply[16]);
+
+// Builds deps/<key>/node_modules.img (and deps/upper.img, the empty upper every sandbox starts from, if missing) once.
+// mke2fs runs in a VM, in a temporary sandbox whose workspace holds a clone of the base's node_modules; the images are
+// written next to it and renamed into place, so a half-built image never has the final name. Nothing writes to them
+// after that: VMs get them through a read-only share.
+static int ensureDependencyImage(NSString *base, NSString *key) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL needTemplate = ![fm fileExistsAtPath:upperTemplate()];
+    if (isDirectory(depsDir(key).UTF8String) && !needTemplate) return 0;
+    NSString *name = [NSString stringWithFormat:@"deps-build-%d", getpid()];
+    NSString *box = sandboxDir(name), *workspace = [box stringByAppendingPathComponent:@"workspace"];
+    NSString *out = [workspace stringByAppendingPathComponent:@"out"];
+    [fm createDirectoryAtPath:out withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *from = [base stringByAppendingPathComponent:depsFolder];
+    if (clonefile(from.UTF8String, [workspace stringByAppendingPathComponent:depsFolder].UTF8String, 0) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", from.UTF8String, strerror(errno));
+        removeTree(box);
+        return -1;
+    }
+    NSString *script = [NSString stringWithFormat:
+        @"set -e; size=$(du -sk %@ | cut -f1); "
+         "mke2fs -q -t ext4 -O ^has_journal -L forkd-deps -d %@ out/node_modules.img $((size * 3 / 2 + 65536))k; "
+         "%@sync",
+        depsFolder, depsFolder,
+        needTemplate ? [NSString stringWithFormat:@"mke2fs -q -t ext4 -L forkd-upper out/upper.img %s; ", upperSize] : @""];
+    NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
+    char *argv[] = { (char *)client.UTF8String, "run", (char *)name.UTF8String, "--", "sh", "-c", (char *)script.UTF8String, NULL };
+    int rc = runIn(forkdHome(), argv, NULL, NO);
+    char reply[16];
+    int sock = askDaemon("stop", name.UTF8String, reply);
+    if (sock >= 0) close(sock);
+    NSString *image = [out stringByAppendingPathComponent:@"node_modules.img"], *upper = [out stringByAppendingPathComponent:@"upper.img"];
+    if (rc == 0) {
+        chmod(image.UTF8String, 0444);
+        chmod(upper.UTF8String, 0444);
+        [fm createDirectoryAtPath:upperTemplate().stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        if ((needTemplate && rename(upper.UTF8String, upperTemplate().UTF8String) != 0) ||
+            (!isDirectory(depsDir(key).UTF8String) && rename(out.UTF8String, depsDir(key).UTF8String) != 0)) {
+            fprintf(stderr, "forkd: moving the dependency image into place: %s\n", strerror(errno));
+            rc = -1;
+        }
+    }
+    if (rc != 0) fprintf(stderr, "forkd: building the dependency image for %s failed\n", base.UTF8String);
+    removeTree(box);
+    return rc == 0 ? 0 : -1;
+}
+
+// The upper sits in a folder the guest can write, so it may have been replaced by a link or something else: clone it
+// only as a regular file and never follow a link. A source with none (a create's snapshot) gives the empty template.
+static int cloneUpper(NSString *fromDir, NSString *toDir) {
+    NSString *source = [fromDir stringByAppendingPathComponent:@"deps/upper.img"];
+    struct stat st;
+    if (lstat(source.UTF8String, &st) != 0) {
+        source = upperTemplate();
+    } else if (!S_ISREG(st.st_mode)) {
+        fprintf(stderr, "forkd: %s is not a regular file\n", source.UTF8String);
+        return -1;
+    }
+    NSString *deps = [toDir stringByAppendingPathComponent:@"deps"];
+    mkdir(deps.UTF8String, 0755);
+    if (clonefile(source.UTF8String, [deps stringByAppendingPathComponent:@"upper.img"].UTF8String, CLONE_NOFOLLOW) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", source.UTF8String, strerror(errno));
+        return -1;
+    }
+    chmod([deps stringByAppendingPathComponent:@"upper.img"].UTF8String, 0644);
     return 0;
 }
 
@@ -227,7 +356,9 @@ static NSString *newSnapshotName(NSString *sandbox) {
 // clones once. A snapshot's base.index is git's stat cache for the base folder, so checking the tree re-reads only files
 // whose size or times changed. The tree is taken again after the clone: if the base changed while it was being
 // cloned, the workspace gets a snapshot of its own.
-static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, BOOL *made) {
+static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, NSString *depsKey, BOOL *made) {
+    NSString *skip = depsKey ? depsFolder : nil;
+    NSString *depsLine = depsKey ? [NSString stringWithFormat:@"deps=%@\n", depsKey] : @"";
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *tmp = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/create-%d", getpid()]];
     NSString *gitDir = [tmp stringByAppendingPathComponent:@"git"], *index = [tmp stringByAppendingPathComponent:@"index"];
@@ -258,7 +389,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
     *made = NO;
 
     if (shared) {
-        if (cloneInto(base, dir) == 0) {
+        if (cloneWorkspaceInto(base, dir, skip) == 0) {
             mark("clone");
             if ([gitTree(gitDir, base, index) isEqualToString:tree]) {
                 rename(index.UTF8String, [snapshotDir(shared) stringByAppendingPathComponent:@"base.index"].UTF8String);
@@ -266,7 +397,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
             } else {
                 snapshot = newSnapshotName(sandbox);
                 if (cloneInto([dir stringByAppendingPathComponent:@"workspace"], snapshotDir(snapshot)) == 0) {
-                    writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n", sandbox]);
+                    writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@", sandbox, depsLine]);
                     *made = YES;
                 } else {
                     removeTree(dir);
@@ -276,11 +407,11 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
         }
     } else {
         snapshot = newSnapshotName(sandbox);
-        if (cloneInto(base, snapshotDir(snapshot)) == 0) {
+        if (cloneWorkspaceInto(base, snapshotDir(snapshot), skip) == 0) {
             mark("clonesnapshot");
             *made = YES;
             BOOL unchanged = tree && [gitTree(gitDir, base, index) isEqualToString:tree];
-            writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@", sandbox,
+            writeMeta(snapshotDir(snapshot), [NSString stringWithFormat:@"source=%@\n%@%@", sandbox, depsLine,
                                               unchanged ? [NSString stringWithFormat:@"base=%@\ntree=%@\n", base, tree] : @""]);
             if (unchanged) rename(index.UTF8String, [snapshotDir(snapshot) stringByAppendingPathComponent:@"base.index"].UTF8String);
             if (cloneInto([snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"], dir) != 0) {
@@ -346,14 +477,24 @@ static int cmdCreate(int argc, char *argv[]) {
     clock_gettime(CLOCK_MONOTONIC, &start);
     BOOL madeSnapshot;
     mark("setup");
-    NSString *snapshot = baseSnapshot(@(real), sandbox, dir, &madeSnapshot);
+    // a sandbox with its own root disk boots its own image, so it keeps a plain copy of its dependencies
+    NSString *depsKey = image ? nil : dependencyKey(@(real));
+    if (depsKey && ensureDependencyImage(@(real), depsKey) != 0) return 1;
+    mark("depsimage");
+    NSString *snapshot = baseSnapshot(@(real), sandbox, dir, depsKey, &madeSnapshot);
     if (!snapshot) return 1;
+    if (depsKey && cloneUpper(snapshotDir(snapshot), dir) != 0) {
+        removeTree(dir);
+        if (madeSnapshot) removeTree(snapshotDir(snapshot));
+        return 1;
+    }
     if (image && clonefile(imageReal, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
         fprintf(stderr, "forkd: cloning %s: %s\n", imageReal, strerror(errno));
         removeTree(dir);
         return 1;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@%@%@", real, snapshot,
+    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@%@%@%@", real, snapshot,
+                    depsKey ? [NSString stringWithFormat:@"deps=%@\n", depsKey] : @"",
                     allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
                     image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @"",
                     cpusArg ? [NSString stringWithFormat:@"cpus=%ld\n", cpus] : @"",
@@ -508,7 +649,7 @@ static BOOL hasOwnVM(NSString *dir) {
 // the keys that make a sandbox's VM what it is; they ride along into snapshots and forks
 static NSString *vmMeta(NSString *dir) {
     NSMutableString *lines = [NSMutableString string];
-    for (NSString *key in @[@"allow", @"cpus", @"memory", @"keep", @"secrets"]) {
+    for (NSString *key in @[@"allow", @"cpus", @"memory", @"keep", @"secrets", @"deps"]) {
         NSString *value = readMeta(dir, key);
         if (value) [lines appendFormat:@"%@=%@\n", key, value];
     }
@@ -533,6 +674,10 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
     NSString *rootImg = [sandboxDir(sandbox) stringByAppendingPathComponent:@"root.img"];
     if (access(rootImg.UTF8String, F_OK) == 0 && clonefile(rootImg.UTF8String, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
         fprintf(stderr, "forkd: cloning %s: %s\n", rootImg.UTF8String, strerror(errno));
+        removeTree(dir);
+        return nil;
+    }
+    if (readMeta(sandboxDir(sandbox), @"deps") && cloneUpper(sandboxDir(sandbox), dir) != 0) {
         removeTree(dir);
         return nil;
     }
@@ -634,6 +779,10 @@ static int cmdFork(int argc, char *argv[]) {
         NSString *snapRoot = [snapshotDir(snapshot) stringByAppendingPathComponent:@"root.img"];
         if (access(snapRoot.UTF8String, F_OK) == 0 && clonefile(snapRoot.UTF8String, [childDir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
             fprintf(stderr, "forkd: cloning %s: %s\n", snapRoot.UTF8String, strerror(errno));
+            removeTree(childDir);
+            return fail();
+        }
+        if (readMeta(snapshotDir(snapshot), @"deps") && cloneUpper(snapshotDir(snapshot), childDir) != 0) {
             removeTree(childDir);
             return fail();
         }
@@ -978,6 +1127,22 @@ static int cmdGc(int argc, char *argv[]) {
         if ([inUse containsObject:name] || [readMeta(snapshotDir(name), @"checkpoint") isEqualToString:@"1"]) continue;
         if (!dryRun && removeTree(snapshotDir(name)) != 0) continue;
         printf("%s snapshot %s\n", dryRun ? "would remove" : "removed", name.UTF8String);
+        removed++;
+    }
+
+    NSMutableSet *depsInUse = [NSMutableSet set];
+    for (NSString *name in listNames(@"sandboxes")) {
+        NSString *key = readMeta(sandboxDir(name), @"deps");
+        if (key) [depsInUse addObject:key];
+    }
+    for (NSString *name in listNames(@"snapshots")) {
+        NSString *key = readMeta(snapshotDir(name), @"deps");
+        if (key) [depsInUse addObject:key];
+    }
+    for (NSString *key in listNames(@"deps")) {
+        if ([depsInUse containsObject:key] || !isDirectory(depsDir(key).UTF8String)) continue;
+        if (!dryRun && removeTree(depsDir(key)) != 0) continue;
+        printf("%s dependency image %s\n", dryRun ? "would remove" : "removed", key.UTF8String);
         removed++;
     }
 
@@ -2239,6 +2404,25 @@ static VZSingleDirectoryShare *workspaceShare(NSString *workspace) {
     return [[VZSingleDirectoryShare alloc] initWithDirectory:[[VZSharedDirectory alloc] initWithURL:url readOnly:NO]];
 }
 
+// base: the dependency image's folder, read-only; own: the sandbox's deps folder, which holds only its upper.
+// The key comes from the sandbox's meta, which the guest can't reach, and must be a plain name.
+static VZMultipleDirectoryShare *depsShare(NSString *workspace) {
+    NSString *dir = workspace.stringByDeletingLastPathComponent;
+    NSString *key = readMeta(dir, @"deps");
+    if (!key || !validName(key.UTF8String)) return nil;
+    return [[VZMultipleDirectoryShare alloc] initWithDirectories:@{
+        @"base" : [[VZSharedDirectory alloc] initWithURL:[NSURL fileURLWithPath:depsDir(key)] readOnly:YES],
+        @"own" : [[VZSharedDirectory alloc] initWithURL:[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"deps"]] readOnly:NO],
+    }];
+}
+
+static VZVirtioFileSystemDevice *depsDevice(VZVirtualMachine *vm) {
+    for (VZVirtioFileSystemDevice *device in vm.directorySharingDevices) {
+        if ([device.tag isEqualToString:@"deps"]) return device;
+    }
+    return nil;
+}
+
 static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString *logPath) {
     NSString *guest = guestDir();
 
@@ -2303,7 +2487,9 @@ static VZVirtualMachineConfiguration *makeVMConfig(NSString *workspace, NSString
     VZVirtioFileSystemDeviceConfiguration *fs =
         [[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:@"workspace"];
     if (workspace) fs.share = workspaceShare(workspace);
-    config.directorySharingDevices = @[ fs ];
+    VZVirtioFileSystemDeviceConfiguration *deps = [[VZVirtioFileSystemDeviceConfiguration alloc] initWithTag:@"deps"];
+    if (workspace) deps.share = depsShare(workspace);
+    config.directorySharingDevices = @[ fs, deps ];
 
     // checks the whole configuration before anything runs like whether memory is within limits and the files exist
     NSError *error = nil;
@@ -2582,6 +2768,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         [readyVMs removeObjectAtIndex:0];
         VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
         fs.share = workspaceShare(workspace);
+        depsDevice(w.vm).share = depsShare(workspace);
         shared = now();
         w.workspace = workspace;
         w.vmId = ++lastVMId;

@@ -19,6 +19,7 @@ escape-test: forkd forkd-core
 	tests/escape/run.sh
 	tests/escape/run.sh --cache
 	tests/escape/secrets.sh
+	tests/escape/deps.sh
 
 create-test: forkd forkd-core
 	tests/create/run.sh

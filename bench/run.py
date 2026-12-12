@@ -634,6 +634,7 @@ def memory_bench(pressure):
 
 
 CREATE_STEPS = [("process start, exec forkd-core", "main"), ("store lock", "locked"), ("parse, checks", "setup"),
+                ("dependency image (build once, then a lockfile hash)", "depsimage"),
                 ("git init (temp)", "gitinit"), ("find snapshot, copy index", "findsnapshot"),
                 ("git add -A (before)", "add"), ("git write-tree (before)", "writetree"),
                 ("clone base -> snapshot (first only)", "clonesnapshot"), ("clone -> workspace", "clone"),
