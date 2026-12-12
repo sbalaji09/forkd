@@ -1,6 +1,7 @@
 import asyncio
 import asyncio.subprocess
 import contextlib
+import fcntl
 import hashlib
 import logging
 import math
@@ -44,12 +45,45 @@ def _forkd_bin() -> Path:
 # env vars whose values forkd keeps in the daemon (each has a default host); the trial's sandboxes and forks get a
 # placeholder for each one set in this process
 _SECRET_ENVS = ("ANTHROPIC_API_KEY",)
+# an env var with one of these in its name is treated as a credential
+_CREDENTIAL_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL", re.I)
 _PINNED_VERSION = re.compile(r"\d+\.\d+\.\d+\S*")
 _CLEAN_MARK = "scanned-clean"  # in a kept snapshot's dir: its scan found no secret, so a later job may fork it
 
 
 def _secret_args() -> list[str]:
     return [arg for name in _SECRET_ENVS if os.environ.get(name) for arg in ("--secret", name)]
+
+
+def _registered_values() -> set[str]:
+    """The real values of the secrets forkd holds (the sandbox only ever sees placeholders for them)."""
+    return {v for name in _SECRET_ENVS if (v := os.environ.get(name))}
+
+
+def _raw_credentials(env: dict[str, str]) -> set[str]:
+    """Values in `env` that look like credentials and are not registered secrets: forkd passes these into the guest as they are."""
+    registered = _registered_values()
+    return {v for k, v in env.items() if v and _CREDENTIAL_NAME.search(k) and v not in registered}
+
+
+def _reuse_digest(image: Path, key: str, version: str | None) -> str:
+    """Names a (task image, agent) pair. The image's size and mtime are in it, so a rebuilt image under the same file name gets a new digest."""
+    st = image.stat()
+    parts = f"{image.name}\0{st.st_size}\0{st.st_mtime_ns}\0{key}\0{version or ''}"
+    return hashlib.sha256(parts.encode()).hexdigest()[:16]
+
+
+def _try_lock(name: str) -> int | None:
+    """An exclusive lock on the kept snapshot `name`, shared across processes; None if another process holds it. Close the fd to release."""
+    path = _forkd_home() / "setup-locks" / f"{name}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
 
 
 def _pinned_version(agent: Any) -> str | None:
@@ -71,9 +105,9 @@ def _contains_any(path: Path, needles: list[bytes]) -> bool:
     return False
 
 
-def _snapshot_leaks(snapshot_dir: Path) -> list[str]:
-    """Names of the files of a snapshot (root.img and the workspace tree) that hold a real secret value from this process's environment."""
-    needles = [v.encode() for name in _SECRET_ENVS if (v := os.environ.get(name))]
+def _snapshot_leaks(snapshot_dir: Path, extra: set[str] = frozenset()) -> list[str]:
+    """Names of the files of a snapshot (root.img and the workspace tree) that hold a registered secret's value or one of `extra`."""
+    needles = [v.encode() for v in _registered_values() | extra]
     if not needles:
         return []
     files = [snapshot_dir / "root.img"]
@@ -121,6 +155,9 @@ class ForkdEnvironment(BaseEnvironment):
     _agent_keys: dict[str, tuple[str, str | None]] = {}  # sandbox -> (agent identity, pinned agent version)
     _kept: set[str] = set()  # snapshots that outlive the job
     _setups: dict[str, Setup] = {}  # snapshot name -> its builder, and whether it is ready
+    _pair_names: dict[str, str] = {}  # pair digest -> the snapshot name this job uses for it
+    _locks: dict[str, int] = {}  # kept snapshot name -> fd of the lock this job holds on it
+    _setup_creds: dict[str, set[str]] = {}  # builder sandbox -> raw credential values it passed into the guest
 
     @classmethod
     @override
@@ -188,15 +225,12 @@ class ForkdEnvironment(BaseEnvironment):
         snapshot = setup = None
         if cls._job_tag and agent:
             key, version = agent
-            if version:
-                # pinned: the install is the same in every job, so the snapshot is named without the job and kept
-                digest = hashlib.sha256(f"{image.name}\0{key}\0{version}".encode()).hexdigest()[:16]
-                snapshot = f"setup-{digest}"
-                cls._kept.add(snapshot)
+            digest = _reuse_digest(image, key, version)
+            snapshot = cls._pair_names.get(digest)
+            if snapshot is None:
+                snapshot = cls._pair_names[digest] = self._snapshot_name(digest, version)
+            if snapshot in cls._kept:
                 await self._adopt_kept(snapshot)
-            else:
-                digest = hashlib.sha256(f"{image.name}\0{key}".encode()).hexdigest()[:16]
-                snapshot = f"setup-{cls._job_tag}-{digest}"
             if snapshot in cls._setups and not cls._setups[snapshot].ready:
                 self.logger.info(f"waiting for {snapshot} to be built")
             setup = await acquire(cls._setups, snapshot, self._sandbox)
@@ -237,17 +271,33 @@ class ForkdEnvironment(BaseEnvironment):
         await self.ensure_dirs(self._mount_targets(writable_only=True))
         await self._upload_environment_dir_after_start()
 
+    @staticmethod
+    def _snapshot_name(digest: str, version: str | None) -> str:
+        """Pinned: the install is the same in every job, so the snapshot is named without the job and kept, if this process
+        can lock the name or the name already holds a scanned-clean snapshot. Otherwise it is per-job and deleted at job end."""
+        cls = ForkdEnvironment
+        name = f"setup-{digest}"
+        if version:
+            if (fd := _try_lock(name)) is not None:
+                cls._locks[name] = fd
+                cls._kept.add(name)
+                return name
+            if (_forkd_home() / "snapshots" / name / _CLEAN_MARK).exists():
+                cls._kept.add(name)
+                return name
+        return f"setup-{cls._job_tag}-{digest}"
+
     async def _adopt_kept(self, snapshot: str) -> None:
-        """A kept snapshot from an earlier job counts as ready only if its scan passed; anything else on disk is removed and rebuilt."""
+        """A kept snapshot from an earlier job counts as ready only if its scan passed. Anything else on disk is removed and
+        rebuilt, which only the process holding the snapshot's lock may do (another job may be building it)."""
         cls = ForkdEnvironment
         if snapshot in cls._setups:
             return
         dir = _forkd_home() / "snapshots" / snapshot
-        if not dir.exists():
-            return
         if (dir / _CLEAN_MARK).exists():
             cls._setups[snapshot] = Setup(builder="disk", ready=True)
-        else:
+            _unlock(cls._locks, snapshot)
+        elif dir.exists() and snapshot in cls._locks:
             self.logger.warning(f"{snapshot} on disk was never scanned clean; removing it")
             await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
 
@@ -279,6 +329,7 @@ class ForkdEnvironment(BaseEnvironment):
         if effective_cwd := cwd or self.task_env_config.workdir:
             args += ["--cwd", effective_cwd]
         merged = {**self._startup_env(), **(self._merge_env(env) or {})}
+        self._note_credentials(merged)
         for key, value in merged.items():
             args += ["--env", f"{key}={value}"]
         args += ["--", "bash", "-c", command]
@@ -307,6 +358,12 @@ class ForkdEnvironment(BaseEnvironment):
             stderr=err.decode(errors="replace"),
             return_code=process.returncode or 0,
         )
+
+    def _note_credentials(self, env: dict[str, str]) -> None:
+        """While this trial builds a setup snapshot, remember the raw credentials it passes into the guest."""
+        cls = ForkdEnvironment
+        if building(cls._setups, self._sandbox) is not None and (found := _raw_credentials(env)):
+            cls._setup_creds.setdefault(self._sandbox, set()).update(found)
 
     @contextlib.asynccontextmanager
     async def _staging(self) -> AsyncIterator[tuple[Path, str]]:
@@ -357,6 +414,11 @@ class ForkdEnvironment(BaseEnvironment):
             )
 
 
+def _unlock(locks: dict[str, int], name: str) -> None:
+    if (fd := locks.pop(name, None)) is not None:
+        os.close(fd)
+
+
 class SetupSnapshots:
     """Harbor job plugin: the first trial of each (task, agent) pair checkpoints its sandbox
     after the agent's install, and later trials of that pair fork from the checkpoint.
@@ -367,6 +429,7 @@ class SetupSnapshots:
     async def on_job_start(self, job: Any) -> None:
         cls = ForkdEnvironment
         cls._job_tag = uuid.uuid4().hex[:8]
+        cls._pair_names.clear()
         job.add_hook(TrialEvent.START, self._note_agent)
         job.add_hook(TrialEvent.AGENT_START, self._checkpoint)
         job.add_hook(TrialEvent.END, self._release)
@@ -391,10 +454,18 @@ class SetupSnapshots:
         else:
             # a snapshot is only reusable if no real secret value got into its disk or workspace
             snapshot_dir = _forkd_home() / "snapshots" / snapshot
-            leaks = await asyncio.to_thread(_snapshot_leaks, snapshot_dir)
+            raw = cls._setup_creds.pop(sandbox, set())
+            leaks = await asyncio.to_thread(_snapshot_leaks, snapshot_dir, raw)
             if leaks:
                 _log.warning(f"{snapshot} holds a real secret value in {', '.join(leaks)}; removing it, not using it")
                 ok = False
+            elif snapshot in cls._kept and (raw or not _registered_values()):
+                # the scan finds only plain copies; with a raw credential in the guest, or nothing to scan for, it can't vouch for the snapshot
+                _log.warning(f"{snapshot} not kept: the scan can't vouch for it (the agent's setup received credentials forkd does not hold, or there was no secret to scan for); it lasts for this job only")
+                cls._kept.discard(snapshot)
+            elif snapshot in cls._kept:
+                (snapshot_dir / _CLEAN_MARK).touch()
+                _unlock(cls._locks, snapshot)
             else:
                 (snapshot_dir / _CLEAN_MARK).touch()
         if not ok:
@@ -412,3 +483,5 @@ class SetupSnapshots:
             if snapshot in ForkdEnvironment._kept:
                 continue
             await _run(_forkd_bin(), "rm", "--force", snapshot, check=False)
+        for name in list(ForkdEnvironment._locks):
+            _unlock(ForkdEnvironment._locks, name)
