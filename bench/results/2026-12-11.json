@@ -1,0 +1,169 @@
+{
+  "date": "2026-12-11",
+  "machine": "Apple M4",
+  "memory_gb": 32,
+  "macos": "26.2",
+  "docker": "28.0.4",
+  "power": "Now drawing from 'Battery Power'",
+  "page_cache": "warm (cold-cache runs need sudo purge; not measured)",
+  "repo": {
+    "node_modules_mb": 420,
+    "node_modules_files": 17851,
+    "next_version": "15.5.29"
+  },
+  "agents": 8,
+  "start": {
+    "worktree + cp -c": {
+      "reps": 10,
+      "p50_ms": 18562,
+      "p95_ms": 19332,
+      "files_p50_ms": 18552,
+      "start_p50_ms": 10,
+      "disk_mb_p50": 66,
+      "times_ms": [
+        18465,
+        17832,
+        18621,
+        18505,
+        18722,
+        18391,
+        18619,
+        19332,
+        18192,
+        18816
+      ]
+    },
+    "worktree + clonefile": {
+      "reps": 10,
+      "p50_ms": 1786,
+      "p95_ms": 1857,
+      "files_p50_ms": 1776,
+      "start_p50_ms": 10,
+      "disk_mb_p50": 45,
+      "times_ms": [
+        1799,
+        1792,
+        1857,
+        1765,
+        1829,
+        1781,
+        1810,
+        1759,
+        1751,
+        1773
+      ]
+    },
+    "worktree + copy + Docker": {
+      "reps": 5,
+      "p50_ms": 20135,
+      "p95_ms": 27482,
+      "files_p50_ms": 19261,
+      "start_p50_ms": 733,
+      "disk_mb_p50": 3328,
+      "times_ms": [
+        20135,
+        19268,
+        20370,
+        19790,
+        27482
+      ]
+    },
+    "worktree + APFS clone + Docker": {
+      "reps": 10,
+      "p50_ms": 19419,
+      "p95_ms": 19649,
+      "files_p50_ms": 18754,
+      "start_p50_ms": 697,
+      "disk_mb_p50": 67,
+      "times_ms": [
+        19550,
+        18882,
+        19417,
+        19346,
+        19620,
+        19299,
+        19649,
+        19332,
+        19421,
+        19547
+      ]
+    },
+    "worktree + clonefile + Docker": {
+      "reps": 10,
+      "p50_ms": 2486,
+      "p95_ms": 2660,
+      "files_p50_ms": 1778,
+      "start_p50_ms": 719,
+      "disk_mb_p50": 46,
+      "times_ms": [
+        2660,
+        2429,
+        2610,
+        2486,
+        2486,
+        2406,
+        2593,
+        2493,
+        2442,
+        2461
+      ]
+    },
+    "forkd (cold boot)": {
+      "reps": 10,
+      "p50_ms": 4230,
+      "p95_ms": 5016,
+      "files_p50_ms": 3638,
+      "start_p50_ms": 597,
+      "disk_mb_p50": 85,
+      "times_ms": [
+        4773,
+        5016,
+        4280,
+        4126,
+        4298,
+        4190,
+        4195,
+        4143,
+        4249,
+        4211
+      ]
+    },
+    "forkd (warm pool)": {
+      "reps": 10,
+      "p50_ms": 3620,
+      "p95_ms": 3737,
+      "files_p50_ms": 3599,
+      "start_p50_ms": 22,
+      "disk_mb_p50": 85,
+      "times_ms": [
+        3642,
+        3618,
+        3617,
+        3622,
+        3552,
+        3653,
+        3608,
+        3737,
+        3576,
+        3687
+      ]
+    }
+  },
+  "memory": {
+    "forkd (cold boot)": {
+      "agents_mb": 1381,
+      "idle_pool_mb": 0,
+      "pool_refill_mb": 0
+    },
+    "forkd (warm pool)": {
+      "agents_mb": 1380,
+      "idle_pool_mb": 1377,
+      "pool_refill_mb": 1374
+    },
+    "Docker": {
+      "containers_mb": 4,
+      "docker_vm_growth_mb": 1,
+      "docker_vm_rss_mb": 3393
+    }
+  }
+}

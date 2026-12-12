@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Benchmark: start 8 isolated agents, each with its own copy of a Next.js repo and its node_modules.
 
-Compares git worktree + Docker (copying or APFS-cloning node_modules) against forkd (cold boot and warm pool).
+Compares git worktree alone and git worktree + Docker (node_modules copied with cp -R, cloned per file with cp -c, or
+cloned as one directory with clonefile(2)) against forkd (cold boot and warm pool).
 Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and Docker running)
        bench/run.py --latency [--runs N] [--gap S] [-- CMD...]   (per-step timing of `forkd run -- CMD`, default
                                           `true`: N first runs, each on a new sandbox from the pool, and N repeat runs
@@ -15,6 +16,7 @@ Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and
                                           over K sandboxes, default 1, without waiting between runs; no Docker)
 """
 
+import ctypes
 import json
 import os
 import platform
@@ -111,20 +113,35 @@ def repo_facts():
     }
 
 
-# ---------- git worktree + Docker ----------
+# ---------- git worktree (+ Docker) ----------
 
-def docker_agents(clone):
+LIBC = ctypes.CDLL(None, use_errno=True)
+
+
+def clonefile(src, dst):
+    if LIBC.clonefile(src.encode(), dst.encode(), 0) != 0:
+        raise OSError(ctypes.get_errno(), f"clonefile {src}")
+    return True
+
+
+def worktree_agents(copy, docker):
     worktrees = [os.path.join(BENCH, "wt", f"agent{i}") for i in range(AGENTS)]
     before = free_mb()
     start = time.perf_counter()
     for wt in worktrees:
         sh("git", "-C", REPO, "worktree", "add", "-q", "--detach", wt)
-    cp = ["cp", "-c", "-R"] if clone else ["cp", "-R"]
-    parallel(lambda wt: sh(*cp, os.path.join(REPO, "node_modules"), os.path.join(wt, "node_modules")).returncode == 0,
-             worktrees)
+    src = os.path.join(REPO, "node_modules")
+    if copy == "clonefile":
+        parallel(lambda wt: clonefile(src, os.path.join(wt, "node_modules")), worktrees)
+    else:
+        cp = {"cp -c": ["cp", "-c", "-R"], "cp": ["cp", "-R"]}[copy]
+        parallel(lambda wt: sh(*cp, src, os.path.join(wt, "node_modules")).returncode == 0, worktrees)
     prepared = time.perf_counter()
-    parallel(lambda wt: sh("docker", "run", "--rm", "-v", f"{wt}:/app", "-w", "/app", IMAGE, "sh", "-c", CHECK,
-                           check=False).returncode == 0, worktrees)
+    if docker:
+        parallel(lambda wt: sh("docker", "run", "--rm", "-v", f"{wt}:/app", "-w", "/app", IMAGE, "sh", "-c", CHECK,
+                               check=False).returncode == 0, worktrees)
+    else:
+        parallel(lambda wt: sh("sh", "-c", CHECK, check=False, cwd=wt).returncode == 0, worktrees)
     end = time.perf_counter()
     disk = disk_used_since(before)
     for wt in worktrees:
@@ -639,8 +656,11 @@ def main():
           flush=True)
 
     results = {}
-    results["worktree + copy + Docker"] = measure("docker-copy", lambda: docker_agents(clone=False), max(3, reps // 2))
-    results["worktree + APFS clone + Docker"] = measure("docker-clone", lambda: docker_agents(clone=True), reps)
+    results["worktree + cp -c"] = measure("wt-cp-c", lambda: worktree_agents("cp -c", docker=False), reps)
+    results["worktree + clonefile"] = measure("wt-clonefile", lambda: worktree_agents("clonefile", docker=False), reps)
+    results["worktree + copy + Docker"] = measure("docker-copy", lambda: worktree_agents("cp", docker=True), max(3, reps // 2))
+    results["worktree + APFS clone + Docker"] = measure("docker-clone", lambda: worktree_agents("cp -c", docker=True), reps)
+    results["worktree + clonefile + Docker"] = measure("docker-clonefile", lambda: worktree_agents("clonefile", docker=True), reps)
     results["forkd (cold boot)"] = measure("forkd-cold", forkd_agents, reps)
     daemon = start_daemon(AGENTS)
 
@@ -666,6 +686,7 @@ def main():
         "memory_gb": round(int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout) / 2**30),
         "macos": platform.mac_ver()[0],
         "docker": subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"], capture_output=True, text=True).stdout.strip(),
+        "power": subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout.splitlines()[0],
         "page_cache": "warm (cold-cache runs need sudo purge; not measured)",
         "repo": facts,
         "agents": AGENTS,
