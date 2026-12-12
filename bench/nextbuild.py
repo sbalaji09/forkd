@@ -15,6 +15,10 @@ Usage: bench/nextbuild.py --where [--reps N]   (from the repo root; needs ./fork
                                                react-dom and typescript; node -e 1; tsc --noEmit on the app; git status;
                                                git diff. One warm-up each, then N runs alternating Mac and sandbox; wall
                                                time from the host, as an agent waits for it)
+       bench/nextbuild.py --libc NODE_DIR MUSL_IMG GLIBC_IMG [--reps N]   (the CPU gap split: next build, tsc and
+                                               node -e 1 with the Mac's node, the Mac with the node in NODE_DIR/bin, the
+                                               default guest, and --image sandboxes from MUSL_IMG and GLIBC_IMG with the
+                                               project on their root disk; one discarded warm-up round; CPU from `times`)
 Each round, in rotating order, builds the benchmark repo once per variant, each in a fresh sandbox (no .next cache):
 the default sandbox; .next on a tmpfs; .next on the sandbox's ext4 overlay disk; node_modules on virtio-fs instead of the
 image (a copy of the base without package-lock.json); and the Mac, in a git worktree. Reports wall, user and sys seconds
@@ -319,10 +323,95 @@ def repeat_commands(reps):
               f"| {statistics.median(b) / statistics.median(m):.2f}x |")
 
 
+LIBC_ROUND = ("mv .next .old-next-$$ 2>/dev/null; NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build >/dev/null 2>&1 || exit 1; "
+              "times; echo BUILD; " + REPEAT["tsc --noEmit (the app, against React's types)"] + " >/dev/null || exit 1; times; echo TSC; "
+              "node --version")
+
+
+def child_cpu(out):
+    """CPU seconds of children from each `times` block, in the order they were printed."""
+    def secs(t):
+        m, s_ = t.rstrip("s").split("m")
+        return int(m) * 60 + float(s_)
+    lines = out.strip().splitlines()
+    return [sum(secs(x) for x in lines[i - 1].split()) for i, l in enumerate(lines) if l in ("BUILD", "TSC")]
+
+
+def libc_split(node_dir, musl_img, glibc_img, reps):
+    import interleave
+    run.setup()
+    side = interleave.start("libc", run.FORKD)
+    f, env = side["binary"], side["env"]
+    # node_modules was installed on Alpine, so it has only the musl build of next's SWC compiler; on the first build next
+    # fetches the native one for any other platform (the Mac keeps it in ~/Library/Caches/next-swc), so glibc may reach npm
+    for name, img in (("musl", musl_img), ("glibc", glibc_img)):
+        subprocess.run([f, "create", run.REPO, "--name", name, "--image", img, "--allow-host", "registry.npmjs.org"],
+                       check=True, stdout=subprocess.DEVNULL, env=env)
+        subprocess.run([f, "run", name, "--", "sh", "-c", "cp -a /workspace /root/p"], check=True, env=env)
+    subprocess.run([f, "create", run.REPO, "--name", "default"], check=True, stdout=subprocess.DEVNULL, env=env)
+    wt = os.path.join(run.BENCH, "wt", "libc")
+    shutil.rmtree(wt, ignore_errors=True)
+    subprocess.run(["git", "-C", run.REPO, "worktree", "prune"], check=True)
+    subprocess.run(["git", "-C", run.REPO, "worktree", "add", "-q", "--detach", wt], check=True)
+    run.clonefile(os.path.join(run.REPO, "node_modules"), os.path.join(wt, "node_modules"))
+
+    def timed(args, **kw):
+        t = time.perf_counter()
+        r = subprocess.run(args, capture_output=True, text=True, timeout=600, **kw)
+        if r.returncode != 0:
+            sys.exit(f"{args}: failed\n{r.stdout}{r.stderr}")
+        return time.perf_counter() - t, r.stdout
+
+    def node1(args, **kw):
+        return statistics.median(timed(args, **kw)[0] for _ in range(5))
+
+    mac24 = dict(os.environ, PATH=os.path.join(node_dir, "bin") + ":" + os.environ["PATH"])
+    variants = {
+        "Mac, Node 23 (Homebrew)": lambda: (timed(["sh", "-c", LIBC_ROUND], cwd=wt), node1(["node", "-e", "1"])),
+        "Mac, Node 24.24 (nodejs.org)": lambda: (timed(["sh", "-c", LIBC_ROUND], cwd=wt, env=mac24),
+                                                 node1(["node", "-e", "1"], env=mac24)),
+        "sandbox, default guest (Alpine's Node 24.24, musl)": lambda: (
+            timed([f, "run", "default", "--", "sh", "-c", f"cd /workspace && {LIBC_ROUND}"], env=env),
+            node1([f, "run", "default", "--", "node", "-e", "1"], env=env)),
+        "sandbox, node:24.24.0-alpine (musl)": lambda: (
+            timed([f, "run", "musl", "--", "sh", "-c", f"cd /root/p && {LIBC_ROUND}"], env=env),
+            node1([f, "run", "musl", "--", "node", "-e", "1"], env=env)),
+        "sandbox, node:24.24.0-bookworm-slim (glibc)": lambda: (
+            timed([f, "run", "glibc", "--", "sh", "-c", f"cd /root/p && {LIBC_ROUND}"], env=env),
+            node1([f, "run", "glibc", "--", "node", "-e", "1"], env=env)),
+    }
+    names = list(variants)
+    results = {n: [] for n in names}
+    try:
+        for n in names:
+            variants[n]()
+        for i in range(reps):
+            for n in names[i % len(names):] + names[:i % len(names)]:
+                (wall, out), n1 = variants[n]()
+                build_cpu, tsc_cpu = child_cpu(out)
+                results[n].append((wall, build_cpu, tsc_cpu, n1))
+                print(f"round {i + 1} {n} ({out.strip().splitlines()[-1]}): build+tsc {wall:.2f} s, build CPU {build_cpu:.2f} s, "
+                      f"tsc CPU {tsc_cpu - build_cpu:.2f} s, node -e 1 {n1 * 1000:.0f} ms", flush=True)
+    finally:
+        side["daemon"].terminate()
+        side["daemon"].wait()
+        shutil.rmtree(wt, ignore_errors=True)
+        subprocess.run(["git", "-C", run.REPO, "worktree", "prune"])
+    print(f"\nmedian of {reps} rounds; CPU = user + sys of the command and its children\n")
+    print("| Variant | next build + tsc, wall | next build CPU | tsc CPU | node -e 1, wall |")
+    print("|---|---:|---:|---:|---:|")
+    for n in names:
+        w, b, t, n1 = (statistics.median(x) for x in zip(*[(r[0], r[1], r[2] - r[1], r[3]) for r in results[n]]))
+        print(f"| {n} | {w:.2f} s | {b:.2f} s | {t:.2f} s | {n1 * 1000:.0f} ms |")
+
+
 def main():
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
     if "--where" in sys.argv:
         return where(reps)
+    if "--libc" in sys.argv:
+        i = sys.argv.index("--libc")
+        return libc_split(sys.argv[i + 1], sys.argv[i + 2], sys.argv[i + 3], reps)
     if "--repeat" in sys.argv:
         return repeat_commands(reps)
     if "--first" in sys.argv:

@@ -348,6 +348,25 @@ An agent runs one first command and then hundreds more in the same kept VM. `ben
 
 Repeat commands are not close to the Mac for anything that runs node: starting node costs 42 ms more and `tsc` takes almost twice as long. git, which reads a small tree, is faster in the sandbox even with `forkd run`'s overhead.
 
+### The CPU gap split: Node version, libc, virtualization (measured 2026-12-12, M4, on AC power)
+
+`bench/nextbuild.py --libc`: one `next build`, one `tsc --noEmit` and 5 `node -e 1` per variant per round, 5 rounds in rotating order after one discarded warm-up round (which also lets next fetch the native SWC compiler for each platform: node_modules was installed on Alpine and holds only the musl one). The two `--image` sandboxes are the official Docker images converted with `image-from-docker.sh`, with the project copied onto their root disk. All sandboxes are 2 vCPU, 1 GB. CPU is user + sys of the command and its children, from `times`. Medians:
+
+| Variant | `next build` CPU | `tsc` CPU | `node -e 1` wall | `next build` + `tsc` wall |
+|---|---:|---:|---:|---:|
+| Mac, Node 23.11 (Homebrew) | 10.39 s | 2.29 s | 18 ms | 6.37 s |
+| Mac, Node 24.24.0 (nodejs.org) | 9.68 s | 2.06 s | 20 ms | 6.04 s |
+| sandbox, default guest (Alpine's `nodejs` 24.24, musl) | 12.21 s | 2.86 s | 62 ms | 9.90 s |
+| sandbox, `node:24.24.0-alpine` (official build, musl) | 12.07 s | 2.91 s | 36 ms | 9.70 s |
+| sandbox, `node:24.24.0-bookworm-slim` (official build, glibc) | 12.89 s | 2.29 s | 26 ms | 10.09 s |
+
+The sandbox `node -e 1` times include `forkd run` (a few ms); the Mac's don't.
+
+- **Node version: not the gap.** Node 24.24 uses 7% less CPU than the Mac's Node 23.11 for the build and 10% less for `tsc`; the guest already runs 24.24.
+- **Alpine's own Node package vs the official musl build:** the same CPU, but 26 ms more to start node (62 vs 36 ms).
+- **musl vs glibc (same official Node 24.24.0, same VM):** glibc takes 21% less CPU for `tsc` (pure JavaScript) and 10 ms less to start node, but 7% more for `next build`, whose heavy part is next's native SWC compiler (a different binary for each libc).
+- **What's left is virtualization and the OS (official glibc build in the VM vs the official Mac build):** 11% more CPU for `tsc`, ~6 ms more per node start, 33% more for `next build` (which also swaps the darwin SWC binary for the Linux one). Not tuned further: the obvious levers weaken isolation (e.g. `mitigations=off`).
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
