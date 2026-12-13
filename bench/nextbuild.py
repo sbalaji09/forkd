@@ -19,9 +19,14 @@ Usage: bench/nextbuild.py --where [--reps N]   (from the repo root; needs ./fork
                                                node -e 1 with the Mac's node, the Mac with the node in NODE_DIR/bin, the
                                                default guest, and --image sandboxes from MUSL_IMG and GLIBC_IMG with the
                                                project on their root disk; one discarded warm-up round; CPU from `times`)
+       bench/nextbuild.py --roots OTHER_BIN_DIR [--reps N]   (./forkd against the forkd in OTHER_BIN_DIR, each with its
+                                               own guest/: cold boot (run -- true, no daemon), repeat commands in a kept
+                                               VM (node -e 1, node requiring next/react-dom/typescript, tsc), the first
+                                               create of a new base (its image build), next build in a fresh sandbox,
+                                               and 8 next builds at once; rotating order)
 Each round, in rotating order, builds the benchmark repo once per variant, each in a fresh sandbox (no .next cache):
-the default sandbox; .next on a tmpfs; .next on the sandbox's ext4 overlay disk; node_modules on virtio-fs instead of the
-image (a copy of the base without package-lock.json); and the Mac, in a git worktree. Reports wall, user and sys seconds
+the default sandbox; .next on a tmpfs; .next on the sandbox's ext4 overlay disk; and the Mac, in a git worktree.
+(A node_modules-on-virtio-fs variant was dropped once create refused bases with node_modules but no lockfile.) Reports wall, user and sys seconds
 (user + sys over wall above 1 means more than one CPU busy) and the "Compiled successfully in" time next prints.
 """
 
@@ -37,7 +42,6 @@ import run
 
 BUILD = "NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build"
 TIMED = f"TIMEFORMAT='%R %U %S'; time ( {BUILD} > /tmp/build.log 2>&1 ) 2>&1; grep -o 'Compiled successfully in [0-9.]*m*s' /tmp/build.log"
-NOLOCK = os.path.join(run.BENCH, "repo-nolock")
 HOME = os.path.join(run.BENCH, "nextbuild-home")
 ENV = dict(os.environ, FORKD_HOME=HOME)
 
@@ -45,7 +49,6 @@ GUEST = {
     "sandbox, default": "",
     ".next on tmpfs": "mkdir -p .next && mount -t tmpfs tmpfs .next && ",
     ".next on the overlay disk": "mkdir -p .next /mnt/deps-own/next && mount --bind /mnt/deps-own/next .next && ",
-    "node_modules on virtio-fs": "",
 }
 
 
@@ -58,8 +61,7 @@ def parse(out):
 
 
 def in_sandbox(variant, cpus=None, memory=None):
-    base = NOLOCK if variant == "node_modules on virtio-fs" else run.REPO
-    args = [run.FORKD, "create", base, "--name", "nb"]
+    args = [run.FORKD, "create", run.REPO, "--name", "nb"]
     if cpus:
         args += ["--cpus", str(cpus)]
     if memory:
@@ -100,9 +102,6 @@ def report(title, results):
 
 def setup():
     run.setup()
-    if not os.path.isdir(NOLOCK):
-        subprocess.run(["cp", "-c", "-R", run.REPO, NOLOCK], check=True)
-        os.remove(os.path.join(NOLOCK, "package-lock.json"))
     shutil.rmtree(HOME, ignore_errors=True)
     os.makedirs(HOME)
     # build the dependency image once, outside the timings
@@ -117,7 +116,7 @@ def where(reps):
         for v in variants[i % len(variants):] + variants[:i % len(variants)]:
             results[v].append(on_mac() if v.startswith("Mac") else in_sandbox(v))
             print(f"round {i + 1} {v}: {results[v][-1][0]:.2f} s wall", flush=True)
-    report("next build, one agent, default sandbox (1 vCPU, 512 MB) unless noted", results)
+    report("next build, one agent, default sandbox unless noted", results)
 
 
 CPUS = [1, 2, 4, 8]
@@ -191,7 +190,7 @@ def eight_worktrees():
 def parallel_builds(sizes_, reps):
     setup()
     variants = [(f"8 sandboxes, {c} vCPU {m} MB each", lambda c=c, m=m: eight_sandboxes(c, m)) for c, m in sizes_]
-    variants += [("8 sandboxes, default (1 vCPU 512 MB each)", lambda: eight_sandboxes(None, None)),
+    variants += [("8 sandboxes, default size", lambda: eight_sandboxes(None, None)),
                  ("8 git worktrees on the Mac", eight_worktrees)]
     results = {name: [] for name, _ in variants}
     for i in range(reps):
@@ -419,10 +418,81 @@ def libc_split(node_dir, musl_img, glibc_img, reps):
         print(f"| {n} | {w:.2f} s | {b:.2f} s | {t:.2f} s | {n1 * 1000:.0f} ms |")
 
 
+def roots(other_dir, reps):
+    import interleave
+    run.setup()
+    sides = {}
+    for label, binary in (("this tree", run.FORKD), (os.path.basename(other_dir.rstrip("/")), os.path.join(other_dir, "forkd"))):
+        side = interleave.start(f"roots-{len(sides)}", binary)
+        cold_env = dict(os.environ, FORKD_HOME=os.path.join(run.BENCH, f"roots-cold-{len(sides)}"))
+        shutil.rmtree(cold_env["FORKD_HOME"], ignore_errors=True)
+        os.makedirs(cold_env["FORKD_HOME"])
+        subprocess.run([binary, "create", run.REPO, "--name", "cold"], check=True, stdout=subprocess.DEVNULL, env=cold_env)
+        subprocess.run([binary, "create", run.REPO, "--name", "rep"], check=True, stdout=subprocess.DEVNULL, env=side["env"])
+        wasm = "cd /workspace && node -e \"require('next/dist/build/swc').loadBindings().then(b => console.log('isWasm=' + b.isWasm))\""
+        out = subprocess.run([binary, "run", "rep", "--", "sh", "-c", wasm], capture_output=True, text=True, env=side["env"]).stdout
+        if "isWasm=false" not in out:
+            sys.exit(f"{label}: next would use its WASM compiler: {out}")
+        side["cold_env"] = cold_env
+        sides[label] = side
+
+    def timed(args, env, n=1):
+        ts = []
+        for _ in range(n):
+            t = time.perf_counter()
+            subprocess.run(args, check=True, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+            ts.append(time.perf_counter() - t)
+        return statistics.median(ts)
+
+    def measure(side):
+        f, env = side["binary"], side["env"]
+        run.HOME = side["home"]
+        r = {"cold boot, run -- true": timed([f, "run", "cold", "--", "true"], side["cold_env"], 3)}
+        fresh = dict(os.environ, FORKD_HOME=os.path.join(run.BENCH, "roots-fresh"))
+        shutil.rmtree(fresh["FORKD_HOME"], ignore_errors=True)
+        os.makedirs(fresh["FORKD_HOME"])
+        r["first create of a new base (image build)"] = timed([f, "create", run.REPO, "--name", "x"], fresh)
+        shutil.rmtree(fresh["FORKD_HOME"], ignore_errors=True)
+        for name, n in (("node -e 1", 5), ("node requiring next, react-dom, typescript", 3), ("tsc --noEmit (the app, against React's types)", 3)):
+            r[f"repeat: {name}"] = timed([f, "run", "rep", "--", "sh", "-c", f"cd /workspace && {REPEAT[name]}"], env, n)
+        subprocess.run([f, "create", run.REPO, "--name", "nb"], check=True, stdout=subprocess.DEVNULL, env=env)
+        r["next build, one agent"] = timed([f, "run", "nb", "--", "sh", "-c", f"cd /workspace && {BUILD}"], env)
+        subprocess.run([f, "rm", "nb"], stdout=subprocess.DEVNULL, env=env)
+        names = [f"p{i}" for i in range(run.AGENTS)]
+        for n in names:
+            subprocess.run([f, "create", run.REPO, "--name", n], check=True, stdout=subprocess.DEVNULL, env=env)
+        t = time.perf_counter()
+        run.parallel(lambda n: subprocess.run([f, "run", n, "--", "sh", "-c", f"cd /workspace && {BUILD} >/dev/null 2>&1"],
+                                              env=env, timeout=900).returncode == 0, names)
+        r["next build, 8 agents at once"] = time.perf_counter() - t
+        subprocess.run([f, "rm", *names], stdout=subprocess.DEVNULL, env=env)
+        run.wait_for_deletes()
+        return r
+
+    labels = list(sides)
+    results = {l: [] for l in labels}
+    try:
+        for i in range(reps):
+            for l in labels[i % 2:] + labels[:i % 2]:
+                results[l].append(measure(sides[l]))
+                print(f"round {i + 1} {l}: " + ", ".join(f"{k} {v:.3f}" for k, v in results[l][-1].items()), flush=True)
+    finally:
+        for side in sides.values():
+            side["daemon"].terminate()
+            side["daemon"].wait()
+    print(f"\nmedian of {reps} rounds, seconds\n")
+    print("| | " + " | ".join(labels) + " |")
+    print("|---|" + "---:|" * len(labels))
+    for k in results[labels[0]][0]:
+        print(f"| {k} | " + " | ".join(f"{statistics.median(r[k] for r in results[l]):.3f}" for l in labels) + " |")
+
+
 def main():
     reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
     if "--where" in sys.argv:
         return where(reps)
+    if "--roots" in sys.argv:
+        return roots(sys.argv[sys.argv.index("--roots") + 1], reps)
     if "--libc" in sys.argv:
         i = sys.argv.index("--libc")
         return libc_split(sys.argv[i + 1], sys.argv[i + 2], sys.argv[i + 3], reps)
