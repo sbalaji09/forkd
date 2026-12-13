@@ -2,7 +2,7 @@
 
 **Fast, isolated, forkable sandboxes for parallel AI coding agents, on your Mac.**
 
-forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a sandbox never waits for a VM to boot, and `node_modules` comes from a read-only disk image built once per lockfile, with a private writable layer per sandbox, so creating a sandbox of a Next.js app with 18,000 dependency files takes ~26 ms. The first create after a dependency change builds that image (~17 s). See [Benchmarks](#benchmarks). Any workspace can be **forked** into N copies that each try something different.
+forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a sandbox never waits for a VM to boot, and `node_modules` comes from a read-only disk image built once per lockfile, with a private writable layer per sandbox, so creating a sandbox of a Next.js app with 18,000 dependency files takes ~25 ms. The first create after a dependency change installs that image with `npm ci` in a VM (~7 s for that app). See [Benchmarks](#benchmarks). Any workspace can be **forked** into N copies that each try something different.
 
 It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C, with Objective-C for Apple's Virtualization.framework.
 
@@ -255,16 +255,16 @@ Results, 2026-12-12, M4 MacBook Pro (32 GB) on AC power, 10 rounds, rotating ord
 \* Interleaved with 96ed4af and worktree + `clonefile()` only, 10 rounds the same day: 96ed4af 0.60 / 1.44, worktree + `clonefile()` 1.69 / 1.94 (`bench/results/2026-12-12-create-vs-96ed4af.json`).
 
 - **The criterion is met.** forkd with the image beat git worktree + one `clonefile()` in 10 of 10 rounds on both metrics, and so did the one-check version in its own run.
-- **forkd wins the first-command metric only through create time.** Running the command itself took ~0.83 s across 8 VMs and ~0.24 s with the Mac's node (Node 24 in a 1-vCPU guest vs Node 23 on 10 cores).
-- **The Mac wins `next build`**: 7.2 s on the Mac vs 12.5 s in a default sandbox (1 vCPU, 512 MB).
+- **In this run, forkd won the first-command metric only through create time.** Running the command itself took ~0.83 s across 8 VMs and ~0.24 s with the Mac's node (Node 24 in a 1-vCPU guest vs Node 23 on 10 cores).
+- **The Mac won `next build` in this run**: 7.2 s on the Mac vs 12.5 s in the then-default sandbox (1 vCPU, 512 MB, Alpine). With the current 2 vCPU / 1 GB Debian sandbox it's at parity (below).
 - **The non-isolated floor is still ahead**: in the same run, a symlink to one shared `node_modules` created 8 agents 0.47 s sooner than forkd with the image and finished their first commands 1.06 s sooner (0.17 s and 0.76 s against the one-check version, but that comes from a separate run). Agents sharing one writable `node_modules` can corrupt it for each other; forkd's can't.
-- **The first create of a new base pays ~16 s once** to build the image. Every create after it, until the lockfile changes, takes ~26 ms (`bench/run.py --create`).
+- **The first create of a new base paid ~16 s once** to build the image in this run (copying `node_modules`). Every create after it, until the lockfile changes, takes ~26 ms (`bench/run.py --create`).
 - **Since 2026-12-12 the image is installed with `npm ci` in the guest** instead of copied from the base's `node_modules`, so its native packages match the guest. On the benchmark repo the first create of a new base dropped from 20.7 s (copy, Alpine root) to 6.7 s (`npm ci`, Debian root), median of 5 interleaved rounds (`bench/nextbuild.py --roots`).
 
 Trade-offs of the image:
 
 - An agent's `node_modules` changes live in its sandbox's upper image, so they aren't visible from the Mac (`diff` and `merge` never included them; `package.json` and the lockfile still show).
-- Each change to the lockfiles costs a one-time image build (~16 s for this repo), and the image takes about `node_modules`' size on disk per lockfile until `gc` removes it.
+- Each change to the lockfile costs a one-time image build (`npm ci` in a VM, ~7 s for this repo), and the image takes about `node_modules`' size on disk per lockfile until `gc` removes it.
 - A sandbox's `node_modules` writes are capped at 4 GB.
 - No per-base warm pool was needed (images are loop-mounted from a share swapped in at handoff), so there's no extra idle memory.
 
@@ -320,8 +320,8 @@ Containers are much lighter per agent than VMs: each forkd agent runs its own Li
 
 | Operation | forkd |
 |---|---|
-| Filesystem fork into 4 (this repo) | 0.92 s p50, 1.08 s p95 (10 runs); scales with file count |
-| Run a command, `forkd run -- true` (VM kept between commands) | 2.5 ms p50 busy, 11.6 ms after 0.3 s idle |
+| Filesystem fork into 4 (this repo) | 30 ms p50, 35 ms p95 (10 runs, 2026-12-13; 0.92 s when each workspace held a clone of `node_modules`); scales with the repo's own file count |
+| Run a command, `forkd run -- true` (VM kept between commands) | 2.2 ms p50 busy (2026-12-13, Debian root), 11.6 ms after 0.3 s idle (Alpine root, not re-measured) |
 | Run a command over `forkd mcp` (held connection) | 274 µs p50 busy, 3.1 ms after 0.3 s idle |
 | Full fork into 4 (512 MB VMs) | *target: a few seconds (not built yet)* |
 | gym `reset()` | *target: ~10 ms (not built yet)* |
