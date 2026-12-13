@@ -1,0 +1,54 @@
+# M7: `forkd race`
+
+Goal: give one task to N agents, each in its own sandbox, test every result, rank them, and hand the user the winner to merge. README's Quickstart and "Race N agents on one task" already promise this interface:
+
+```
+forkd race <base> -n N --agent "<command>" --test "<command>" [--allow-host H]... [--secret NAME[=host]]...
+```
+
+Today a user can do it by hand (`create` × N, `run` the agent in each, `run` the test in each, `diff` each, compare, `merge`), which is a dozen commands and a spreadsheet. `race` is that loop, nothing more: no scoring model, no agent framework, no UI.
+
+## Design
+
+1. **Sandboxes.** `race` creates N sandboxes from the base, named `<name>-1` … `<name>-N` (`--name`, default `race`; refused if any of those names exists). Each is an ordinary `create`, so each gets the base's dependency image, the race's `--allow-host` list, and its own `--secret` registration with its own placeholder (the same path `create --secret` and `fork --secret`, b7ace25, already use). `merge <winner>` then merges into the base like any created sandbox.
+2. **Agents.** In each sandbox, `race` runs `sh -c "<agent>"` through the same path as `forkd run` (the daemon when it's up; secrets need it), with `FORKD_RACE_INDEX=k` in the environment so an agent command can vary by index if it wants to (a seed, a model). Output goes to `sandboxes/<name>-k/race/agent.log`, not the terminal.
+3. **Tests.** As soon as a sandbox's agent ends (exit, failure or timeout), `race` runs `sh -c "<test>"` in it, output to `race/test.log`. No barrier: a fast agent is tested while slow ones still work.
+4. **Ranking, the smallest useful rule:**
+   1. test passed (exit 0) before test failed or timed out;
+   2. then the smaller diff (lines added + removed, from the same tree comparison `forkd diff` uses): a smaller change is less to review and less to break, and among passing results it's the best cheap signal we have;
+   3. then the shorter agent time, only to make the order total.
+   A sandbox whose agent timed out still has its test run on whatever it left, and ranks by that. No weights, no scores.
+5. **Concurrency.** All N start at once up to `--jobs` (default 8); the rest wait in a queue and start as earlier sandboxes finish their tests. Why 8: agents spend most of their time waiting on a model API, but tests and builds are CPU-heavy, and 8 two-vCPU VMs building at once already keep the M4's 10 cores busy (8 `next build`s: 19.4 s, faster than 8 on the Mac, PERF.md). At N=16 with the default, 8 run, 8 queue; nothing is refused. Memory: each VM's ceiling is 1 GB and it holds what its programs touched (~250 MB after node loads a framework, PERF.md); idle kept VMs are stopped under memory pressure as today.
+6. **Timeouts.** `--agent-timeout` (default 1800 s) and `--test-timeout` (default 600 s). On expiry `race` kills its `forkd run` client; the guest kills the command's process group when its host connection drops (`init.c`, `run_command`), and the daemon stops that sandbox's VM. A timed-out test counts as failed. Status shows which.
+7. **Output.** Plain text. While it runs, one line per event (`race-3: agent done in 92 s (exit 0)`, `race-3: test passed in 4 s`, `race-4: agent timed out after 1800 s`). At the end: a ranked table (rank, sandbox, test, agent time, diff +/−, files changed), the winner's full diff, and two commands: `forkd merge <winner>` and `forkd rm` for the rest. Exit status 0 when at least one test passed, 1 when none did, 2 on a usage error.
+8. **The losers are kept** until the user runs `rm`. Deleting an agent's work is irreversible, and the user may prefer the second-ranked diff or want to read why one failed. `race` prints the `rm` line so cleanup is one paste.
+9. **MCP: left out of M7.** A race runs for minutes; MCP tool calls are synchronous and clients time them out, and an agent that races sub-agents is a work-tree feature (M13). Agents can already `forkd_create`/`forkd_run`/`forkd_diff` sandboxes themselves.
+
+## Done when (each is a test that fails before the change)
+
+`tests/race/run.sh`, no model involved: the base holds one failing test and a fake agent that branches on `FORKD_RACE_INDEX`: 1 makes a small correct fix, 2 a wrong fix, 3 a larger correct fix, 4 hangs.
+
+- `race -n 4 --agent-timeout 5` ranks 1, 3, 2, 4 (pass small, pass large, fail, timed out), prints 1's diff and `forkd merge race-1`, exits 0; with only wrong fixes it exits 1.
+- Agent 4 is stopped within the timeout plus a few seconds, its VM is stopped, and its test still runs.
+- With `-n 4 --jobs 2`, no more than 2 agents run at once (each agent records its start and end time).
+- With `--secret ANTHROPIC_API_KEY`, each sandbox's agent sees a different placeholder and none sees the value; with `--allow-host H`, H is reachable and another host isn't.
+- All four sandboxes exist afterwards; `forkd merge race-1` applies the winner's change to the base.
+- Existing suites stay green: `make escape-test`, `image-test`, `deps-test`, `create-test`, `keep-test`, `mcp-test`.
+- A real race: Claude Code with Haiku 5.5, `-n 4`, `--secret ANTHROPIC_API_KEY`, on a tiny repo with one failing test; cost, wall time, passes and the winner's diff reported (budget under $2).
+
+## Order
+
+1. `race` creates the N sandboxes and runs the agent and test in each, serially, with logs; ranking and the final report. Test: ranking and output with agents that finish.
+2. Concurrency (`--jobs`) and the no-barrier pipeline. Test: the `--jobs 2` overlap check.
+3. Timeouts. Test: the hanging agent.
+4. Secrets and allowlist through race. Test: distinct placeholders, allowlist.
+5. The real Claude Code race.
+6. Docs: README Quickstart and race section, Roadmap, LIMITS.
+
+## Risks
+
+- **Ranking can be gamed.** An agent that deletes or weakens the failing test passes with a small diff and wins. `race` doesn't stop that; the table lists files changed per sandbox so a winner that touched test files stands out, and the user reads the diff before merging. (Running the base's own copy of the tests is a later option.)
+- **Flaky tests make the ranking noisy**; `race` runs each test once.
+- **Spend.** N agents spend N times; there's no per-secret request cap yet (M9's optional `--secret-max-requests` was never built). The agent command's own limits (`--max-turns`, a budget flag) are the control for now, and LIMITS says so.
+- **Merge conflicts.** If the base changes while the race runs, `merge <winner>` can refuse, as any merge does.
+- **Agents need their tools in the sandbox.** The Debian root has Node and npm but no agent CLI; the agent command installs it (e.g. `npx -y @anthropic-ai/claude-code`, with `--allow-host registry.npmjs.org`), once per sandbox.
