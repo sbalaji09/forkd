@@ -21,7 +21,7 @@ rm -f "$OUT.part"
 docker export "$CONTAINER" | docker run --rm -i --platform linux/arm64 \
     -v "$(dirname "$OUT")":/out -v "$ENV_FILE":/env.txt:ro \
     -e WORKDIR="$WORKDIR" -e PART="/out/$(basename "$OUT").part" -e SIZE="$SIZE" \
-    alpine:3.24 sh -eu -c '
+    mirror.gcr.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -eu -c '
 apk add -q e2fsprogs
 mkdir /rootfs
 tar -xf - -C /rootfs
