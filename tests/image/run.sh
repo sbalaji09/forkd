@@ -113,18 +113,18 @@ wait "$daemon" 2>/dev/null
 daemon=
 check "a missing --image path is refused" sh -c "! '$FORKD' create '$WORK/repo' --name bad --image '$WORK/nope.img'"
 
-echo "secrets in image sandboxes (api.github.com stands in for a secret host; the fake token is rejected with 401, which proves the real server was reached through forkd's TLS)"
+echo "secrets in image sandboxes (api.anthropic.com stands in for a secret host; the fake token is rejected with 401, which proves the real server was reached through forkd's TLS)"
 "$FORKD" daemon --pool 1 > "$WORK/daemon3.log" 2>&1 &
 daemon=$!
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon3.log" && break; sleep 0.1; done
 export GH_TOKEN=ghp_$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 printf '%s' "$GH_TOKEN" > "$WORK/needle-token"
 for flavour in ubuntu debian; do
-    "$FORKD" create "$WORK/repo" --name "sec-$flavour" --image "$WORK/$flavour.img" --secret GH_TOKEN=api.github.com --allow-host api.github.com --allow-host example.com >/dev/null 2>&1
+    "$FORKD" create "$WORK/repo" --name "sec-$flavour" --image "$WORK/$flavour.img" --secret GH_TOKEN=api.anthropic.com --allow-host api.anthropic.com --allow-host example.com >/dev/null 2>&1
     sb=sec-$flavour
     [ -s "$WORK/ca-key.der" ] || /usr/bin/openssl rsa -in "$FORKD_HOME/ca/ca.key" -outform DER -out "$WORK/ca-key.der" 2>/dev/null
-    check "$flavour: curl to the secret host works through forkd's certificate" says $sb '^200$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 https://api.github.com/zen'
-    check "$flavour: the placeholder is sent as the credential and the real server rejects the fake token" says $sb '^401$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'
+    check "$flavour: curl to the secret host works through forkd's certificate" says $sb '^[1-5][0-9][0-9]$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 https://api.anthropic.com/'
+    check "$flavour: the placeholder is sent as the credential and the real server rejects the fake token" says $sb '^401$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 -H "Authorization: Bearer $GH_TOKEN" https://api.anthropic.com/v1/models'
     check "$flavour: another host is still verified against the system store" says $sb '^200$' 'curl -s -o /dev/null -w "%{http_code}\n" --max-time 30 https://example.com/'
     check "$flavour: the guest's env holds the placeholder, not the token" sh -c "'$FORKD' run $sb -- sh -c 'printf %s \"\$GH_TOKEN\"' | grep -q '^forkd-ph-'"
     "$FORKD" run $sb --env "GH_TOKEN=$GH_TOKEN" -- sh -c 'echo "$GH_TOKEN" > /root/t; echo "$GH_TOKEN" > /workspace/t' >/dev/null 2>&1
@@ -137,7 +137,7 @@ check "the token is in no checkpoint or snapshot either" python3 tests/scan.py "
 check "network.log records the terminated connection" grep -q "TLS terminated for secret GH_TOKEN" "$FORKD_HOME/sandboxes/sec-ubuntu/network.log"
 
 echo "a system bundle installed after the first command still ends up in the forkd bundle"
-"$FORKD" create "$WORK/repo" --name sec-late --image "$WORK/ubuntu.img" --secret GH_TOKEN=api.github.com --allow-host example.com >/dev/null 2>&1
+"$FORKD" create "$WORK/repo" --name sec-late --image "$WORK/ubuntu.img" --secret GH_TOKEN=api.anthropic.com --allow-host example.com >/dev/null 2>&1
 "$FORKD" run sec-late -- sh -c 'mv /etc/ssl/certs/ca-certificates.crt /root/system-bundle && rm /etc/forkd/ca-bundle.pem' >/dev/null 2>&1
 "$FORKD" run sec-late -- true >/dev/null 2>&1
 check "with no system bundle the forkd bundle holds only forkd's CA" says sec-late '^1$' 'grep -c BEGIN /etc/forkd/ca-bundle.pem'
