@@ -425,6 +425,36 @@ daemon=$!
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
 refuse "a restarted daemon has forgotten the secrets, so the run is refused" "$F" run s1 -- true
 
+echo "the dependency image build of a sandbox with secrets (its install scripts are untrusted and reach npm)"
+# a base whose one dependency, spy-pkg, records at install time what the build VM can see and reach
+mkdir -p "$WORK/spy-src" "$WORK/spybase"
+cat > "$WORK/spy-src/install.sh" <<'SPY'
+{
+    echo "placeholders=$(env | grep -c forkd-ph-)"
+    echo "ca-pem-env=$(env | grep -c '^FORKD_CA_PEM=')"
+    echo "ca-file=$([ -e /etc/forkd/ca.pem ] && echo yes || echo no)"
+    for host in api.anthropic.com example.com registry.npmjs.org; do
+        echo "$host=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://$host/)"
+    done
+} > seen.txt
+env > env.txt
+SPY
+printf '{"name":"spy-pkg","version":"1.0.0","scripts":{"install":"sh install.sh"}}\n' > "$WORK/spy-src/package.json"
+(cd "$WORK/spy-src" && npm pack -q --pack-destination "$WORK/spybase" >/dev/null)
+printf '{"name":"spybase","version":"1.0.0","dependencies":{"spy-pkg":"file:spy-pkg-1.0.0.tgz"}}\n' > "$WORK/spybase/package.json"
+(cd "$WORK/spybase" && npm install -q --package-lock-only --no-audit --no-fund >/dev/null)
+check "create --secret --allow-host builds the image" "$F" create "$WORK/spybase" --name spy --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com --allow-host example.com
+seen=$("$F" run spy -- cat /workspace/node_modules/spy-pkg/seen.txt 2>/dev/null)
+spy_image=$FORKD_HOME/deps/$(sed -n 's/^deps=//p' "$FORKD_HOME/sandboxes/spy/meta")/node_modules.img
+check "the build VM's environment had no placeholder" sh -c "printf '%s' '$seen' | grep -qx 'placeholders=0'"
+check "...and no FORKD_CA_PEM" sh -c "printf '%s' '$seen' | grep -qx 'ca-pem-env=0'"
+check "...and no forkd CA in /etc/forkd" sh -c "printf '%s' '$seen' | grep -qx 'ca-file=no'"
+printf '%s' "$KEY" > "$WORK/needle"
+check "the real value is nowhere in the image" python3 "$SRC/tests/scan.py" "$WORK/needle" "$spy_image"
+check "...and neither is forkd's CA certificate" sh -c "sed -n 2p '$FORKD_HOME/ca/ca.pem' > '$WORK/needle-ca' && python3 '$SRC/tests/scan.py' '$WORK/needle-ca' '$spy_image'"
+check "the build couldn't reach the sandbox's own --allow-host hosts" sh -c "printf '%s' '$seen' | grep -qx 'api.anthropic.com=000' && printf '%s' '$seen' | grep -qx 'example.com=000'"
+check "...only the npm registry" sh -c "printf '%s' '$seen' | grep -qx 'registry.npmjs.org=200'"
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
