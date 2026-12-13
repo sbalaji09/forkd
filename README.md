@@ -294,7 +294,7 @@ Where forkd is still slower, and why:
 
 - **`tsc` is 1.6× the Mac.** With the same official Node build, the VM costs ~12% more CPU for this JavaScript-heavy work, and `tsc` keeps about 2 cores busy on the Mac (207%), which a 2-vCPU sandbox can just match.
 - **Node starts 5 ms slower in a kept VM** (26 vs 21 ms), and a sandbox's very first command is slower still (0.22 vs 0.12 s alone; 0.76 vs 0.24 s for 8 at once, where 8 VMs compete for the same cores).
-- **`next build` is at parity for one agent** (7.31 vs 7.28 s, the same CPU time), and **8 builds at once finish sooner in sandboxes** (19.45 vs 22.83 s). That last one is inferred, not traced: each VM caps its build at 2 vCPUs, while 8 builds on the Mac each start workers for all 10 cores.
+- **`next build` is at parity for one agent** (7.31 vs 7.28 s, the same CPU time), and **8 builds at once finish sooner in sandboxes** (19.45 vs 22.83 s). Why is not known. Capping each Mac build's workers with next's `experimental.cpus` barely changes it (2026-12-13, 5 rounds: sandboxes 19.37 s; Mac 21.67 s uncapped, 21.38 s capped at 2, 20.92 s capped at 1), so it isn't next's worker count. Untested: the threads inside next's native compiler and Node's thread pool, which that setting doesn't cap.
 - **The Alpine root was the gap.** Its Node package and musl cost ~20% of CPU on `next build` and `tsc` and ~35 ms per node start (PERF.md has the split by Node version, libc and virtualization). Copying node_modules from the Mac also left glibc sandboxes with next's WASM compiler, which is why images are now installed in the guest.
 - **Where `next build` writes `.next/` doesn't matter**: virtio-fs, a tmpfs and the overlay disk measured within 0.15 s of each other, so the build output stays visible on the Mac.
 

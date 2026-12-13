@@ -169,7 +169,7 @@ def eight_sandboxes(cpus, memory):
         subprocess.run([run.FORKD, "rm", *names], stdout=subprocess.DEVNULL, env=ENV)
 
 
-def eight_worktrees():
+def eight_worktrees(cpus=None):
     wts = [os.path.join(run.BENCH, "wt", f"nb{i}") for i in range(run.AGENTS)]
     for wt in wts:
         shutil.rmtree(wt, ignore_errors=True)
@@ -177,6 +177,10 @@ def eight_worktrees():
     for wt in wts:
         subprocess.run(["git", "-C", run.REPO, "worktree", "add", "-q", "--detach", wt], check=True)
         run.clonefile(os.path.join(run.REPO, "node_modules"), os.path.join(wt, "node_modules"))
+        if cpus:
+            # next sizes its build workers from the CPUs it sees (all 10 on the Mac, 2 in a sandbox); this caps them
+            with open(os.path.join(wt, "next.config.js"), "w") as f:
+                f.write(f"module.exports = {{ experimental: {{ cpus: {cpus} }} }};\n")
     start = time.perf_counter()
     try:
         run.parallel(lambda wt: subprocess.run(["bash", "-c", f"{BUILD} >/dev/null 2>&1"], cwd=wt, timeout=900).returncode == 0, wts)
@@ -189,9 +193,11 @@ def eight_worktrees():
 
 def parallel_builds(sizes_, reps):
     setup()
-    variants = [(f"8 sandboxes, {c} vCPU {m} MB each", lambda c=c, m=m: eight_sandboxes(c, m)) for c, m in sizes_]
+    variants = [(f"8 sandboxes, {c} vCPU {m} MB each", lambda c=c, m=m: eight_sandboxes(c, m)) for c, m in sizes_ if (c, m) != (0, 0)]
     variants += [("8 sandboxes, default size", lambda: eight_sandboxes(None, None)),
-                 ("8 git worktrees on the Mac", eight_worktrees)]
+                 ("8 git worktrees on the Mac", eight_worktrees),
+                 ("8 git worktrees on the Mac, next's workers capped at 2 (experimental.cpus)", lambda: eight_worktrees(2)),
+                 ("8 git worktrees on the Mac, next's workers capped at 1", lambda: eight_worktrees(1))]
     results = {name: [] for name, _ in variants}
     for i in range(reps):
         for name, fn in variants[i % len(variants):] + variants[:i % len(variants)]:

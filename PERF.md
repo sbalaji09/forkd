@@ -401,6 +401,19 @@ The CPU-gap split (above, after its correction) showed the Alpine root's Node pa
 
 Against the Mac in the same runs: one `next build` 7.31 vs 7.28 s (`--where`), 8 at once 19.45 vs 22.83 s (`--parallel 2x1024`), repeat `tsc` 1.39 vs 0.86 s and `node -e 1` 26 vs 21 ms (`--repeat`). The `--roots` and `--repeat` numbers differ a little for the same command because `--roots` times `forkd run` from a fresh process per call over 3–5 calls, `--repeat` over 10.
 
+### 8 builds at once: sandboxes against the Mac with next's workers capped (measured 2026-12-13, M4, on AC power)
+
+8 sandboxes finished 8 `next build`s in 19.45 s against 22.83 s for 8 git worktrees on the Mac. To test whether that's 8 Mac builds each starting workers for all 10 cores, `bench/nextbuild.py --parallel 0x0` adds Mac variants with next's `experimental.cpus` set in each worktree's `next.config.js` (next prints "Experiments: cpus: 2"). 5 rounds in rotating order, median wall until all 8 are done:
+
+| 8 builds at once | wall |
+|---|---:|
+| 8 sandboxes, 2 vCPU / 1 GB | 19.37 s |
+| 8 git worktrees on the Mac | 21.67 s |
+| ...with next's workers capped at 2 | 21.38 s |
+| ...capped at 1 | 20.92 s |
+
+Capped Mac builds don't catch up, so next's worker count isn't the explanation. Not tested: threads that `experimental.cpus` doesn't cap (next's native SWC compiler and Node's libuv pool size themselves from the CPU count), or the Mac's scheduler placing 8 processes differently from 16 vCPU threads. The gap stays unexplained.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):
