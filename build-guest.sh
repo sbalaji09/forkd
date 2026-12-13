@@ -85,7 +85,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources \
  && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261211T000000Z bookworm main' > /etc/apt/sources.list \
  && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261211T000000Z bookworm-security main' >> /etc/apt/sources.list \
  && apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends bash coreutils curl git python3 python3-pip make ca-certificates e2fsprogs xz-utils >/dev/null \
+ && apt-get install -y -qq --no-install-recommends bash coreutils curl git python3 python3-pip make ca-certificates e2fsprogs xz-utils procps wget unzip less netcat-openbsd file iproute2 >/dev/null \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /tmp/node.tar.xz https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.xz \
  && echo '1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31  /tmp/node.tar.xz' | sha256sum -c - >/dev/null \
