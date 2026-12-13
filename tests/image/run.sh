@@ -69,7 +69,7 @@ phase() {
     check "a sandbox sized --cpus 2 sees 2 CPUs" says sized '^2$' 'nproc'
     check "a sandbox sized --memory 2048 sees about 2 GB" says sized 'MemTotal: *[12][0-9]\{6\} kB' 'grep MemTotal /proc/meminfo'
     check "apt-get update works with --allow-host '*'" says aptbox 'Packages' 'apt-get update >/dev/null 2>&1 && ls /var/lib/apt/lists'
-    check "an ordinary sandbox still boots Alpine" says plain 'alpinelinux.org' 'cat /etc/apk/repositories'
+    check "an ordinary sandbox still boots the default Debian root" says plain '^12\.' 'cat /etc/debian_version'
     check "an ordinary sandbox does not see the image's files" says plain 'No such file' 'cat /root/marker'
 }
 

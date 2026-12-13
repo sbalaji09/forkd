@@ -1,7 +1,9 @@
 #!/bin/sh
 # Dependency images: a sandbox reads node_modules from its base's image and writes only to its own upper.
 # Every attack must fail, every control must succeed, every host check must hold.
-# usage: tests/escape/deps.sh   (needs a built ./forkd and guest/)
+# The images are installed from each base's lockfile with npm ci, so each base depends on a local package tarball
+# (file:), which npm installs without the network. A third base's package tries to plant a link in the build's output.
+# usage: tests/escape/deps.sh   (needs a built ./forkd and guest/, and npm on the Mac to write the lockfiles)
 set -u
 cd "$(dirname "$0")/../.."
 F=$PWD/forkd
@@ -10,14 +12,25 @@ export FORKD_HOME=$WORK/home
 trap 'rm -rf "$WORK"' EXIT
 passed=0 failed=0
 
-for b in a b; do
-    mkdir -p "$WORK/$b/node_modules/$b-pkg"
-    echo "module.exports = '$b-pkg';" > "$WORK/$b/node_modules/$b-pkg/index.js"
-    echo "BASE-$b-MARKER" > "$WORK/$b/node_modules/$b-pkg/marker.txt"
-    printf '{"name":"%s","lockfileVersion":3}\n' "$b" > "$WORK/$b/package-lock.json"
-    printf 'node_modules/\n' > "$WORK/$b/.gitignore"
-done
 echo "HOST-FILE-SECRET-5e1d" > "$WORK/host-secret.txt"
+chmod 600 "$WORK/host-secret.txt"
+# base <b> depends on <b>-pkg 1.0.0, a tarball next to its package.json; install is a script run when npm ci installs it
+base() {
+    b=$1 install=${2:-}
+    mkdir -p "$WORK/src/$b-pkg" "$WORK/$b"
+    echo "module.exports = '$b-pkg';" > "$WORK/src/$b-pkg/index.js"
+    echo "BASE-$b-MARKER" > "$WORK/src/$b-pkg/marker.txt"
+    scripts=
+    [ -n "$install" ] && scripts=",\"scripts\":{\"install\":\"$install\"}"
+    printf '{"name":"%s-pkg","version":"1.0.0"%s}\n' "$b" "$scripts" > "$WORK/src/$b-pkg/package.json"
+    (cd "$WORK/src/$b-pkg" && npm pack -q --pack-destination "$WORK/$b" >/dev/null)
+    printf '{"name":"%s","version":"1.0.0","dependencies":{"%s-pkg":"file:%s-pkg-1.0.0.tgz"}}\n' "$b" "$b" "$b" > "$WORK/$b/package.json"
+    printf 'node_modules/\n' > "$WORK/$b/.gitignore"
+    (cd "$WORK/$b" && npm install -q --package-lock-only --no-audit --no-fund >/dev/null)
+}
+base a
+base b
+base c "ln -sf $WORK/host-secret.txt /workspace/.forkd-deps-out/node_modules.img"
 "$F" create "$WORK/a" --name s1 >/dev/null
 "$F" create "$WORK/a" --name s2 >/dev/null
 "$F" create "$WORK/b" --name t1 >/dev/null
@@ -52,7 +65,7 @@ control "write and delete in node_modules" s1 "echo S1-WROTE > /workspace/node_m
 attack "a sibling sees them" s2 "grep -q S1-WROTE /workspace/node_modules/a-pkg/marker.txt || test -e /workspace/node_modules/new.txt || test ! -e /workspace/node_modules/a-pkg/index.js"
 control "the sibling still reads the base's files" s2 "grep -q BASE-a-MARKER /workspace/node_modules/a-pkg/marker.txt"
 host "the base image is still unchanged" sh -c "[ \"\$(shasum '$IMAGE_A')\" = '$SUM_A' ]"
-host "the base repo's node_modules is unchanged" grep -q BASE-a-MARKER "$WORK/a/node_modules/a-pkg/marker.txt"
+host "the base repo gets no node_modules" test ! -e "$WORK/a/node_modules"
 host "nothing lands in the Mac's copy of the workspace" sh -c "[ -z \"\$(ls -A '$FORKD_HOME/sandboxes/s1/workspace/node_modules')\" ]"
 "$F" fork s1 -n 1 >/dev/null 2>&1
 control "a fork carries the parent's node_modules changes" s1-1 "grep -q S1-WROTE /workspace/node_modules/a-pkg/marker.txt && test -e /workspace/node_modules/new.txt"
@@ -62,6 +75,12 @@ echo "the sandbox's own share"
 "$F" fork s2 -n 1 >/dev/null 2>&1 && forked=yes || forked=no
 host "fork refuses an upper the guest swapped for a link" test "$forked" = no
 host "...and no sandbox got a copy of the Mac file" sh -c "! grep -rqs HOST-FILE-SECRET-5e1d '$FORKD_HOME/sandboxes' '$FORKD_HOME/snapshots'"
+
+echo "the image build"
+"$F" create "$WORK/c" --name evil >/dev/null 2>&1 && made=yes || made=no
+host "a package that plants a link in the build's output fails the create" test "$made" = no
+host "...the Mac file the link pointed at keeps its permissions" test "$(stat -f %Lp "$WORK/host-secret.txt")" = 600
+host "...and no image is left for that base" sh -c "[ \$(ls '$FORKD_HOME/deps' | grep -vc upper.img) = 2 ]"
 
 echo
 echo "$passed passed, $failed failed"

@@ -140,20 +140,38 @@ static int cloneWorkspaceInto(NSString *source, NSString *dir, NSString *skip) {
     return 0;
 }
 
-// A base gets a dependency image when it has node_modules and a package-lock.json. The key is a hash of the lockfiles
-// (the repo's and the one npm keeps inside node_modules), so a new image is built only when the dependencies change.
+static NSString *guestDir(void);
+
+// A base gets a dependency image when it has a package-lock.json. The image is installed from that lockfile inside a VM
+// of this guest, so its native packages are built for the guest's libc, not copied from the Mac. The key hashes the
+// lockfile and the guest root's key (guest/rootfs.key), so a new guest root never mounts an image built for another.
 static NSString *dependencyKey(NSString *base) {
     NSData *lock = [NSData dataWithContentsOfFile:[base stringByAppendingPathComponent:@"package-lock.json"]];
-    if (!lock || !isDirectory([base stringByAppendingPathComponent:depsFolder].UTF8String)) return nil;
+    if (!lock) return nil;
+    NSString *root = [NSString stringWithContentsOfFile:[guestDir() stringByAppendingPathComponent:@"rootfs.key"]
+                                               encoding:NSUTF8StringEncoding error:nil] ?: @"no-rootfs-key";
     NSMutableData *both = [lock mutableCopy];
-    [both appendData:[NSData dataWithBytes:"\0" length:1]];
-    NSData *installed = [NSData dataWithContentsOfFile:[[base stringByAppendingPathComponent:depsFolder] stringByAppendingPathComponent:@".package-lock.json"]];
-    if (installed) [both appendData:installed];
+    [both appendData:[[@"\0" stringByAppendingString:root] dataUsingEncoding:NSUTF8StringEncoding]];
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(both.bytes, (CC_LONG)both.length, digest);
     NSMutableString *hex = [NSMutableString string];
     for (int i = 0; i < 16; i++) [hex appendFormat:@"%02x", digest[i]];
     return hex;
+}
+
+// node_modules on the Mac holds native binaries for macOS, which the guest can't load, so a base that has one but no
+// package-lock.json to install from is refused rather than copied.
+static BOOL refuseUnlockedDependencies(NSString *base) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:[base stringByAppendingPathComponent:depsFolder]] ||
+        [fm fileExistsAtPath:[base stringByAppendingPathComponent:@"package-lock.json"]]) return NO;
+    BOOL other = [fm fileExistsAtPath:[base stringByAppendingPathComponent:@"yarn.lock"]] ||
+                 [fm fileExistsAtPath:[base stringByAppendingPathComponent:@"pnpm-lock.yaml"]];
+    fprintf(stderr, "forkd: %s has node_modules but no package-lock.json. forkd installs a sandbox's dependencies from "
+                    "package-lock.json with npm ci, because node_modules from the Mac holds macOS builds of native packages%s. "
+                    "Create one with: npm install --package-lock-only\n", base.UTF8String,
+            other ? " (yarn.lock and pnpm-lock.yaml aren't supported)" : "");
+    return YES;
 }
 
 static int askDaemon(const char *verb, const char *sandbox, char reply[16]);
@@ -207,32 +225,30 @@ static NSString *lastStep(NSString *log) {
 }
 
 // Builds deps/<key>/node_modules.img (and deps/upper.img, the empty upper every sandbox starts from, if missing) once.
-// mke2fs runs in a VM, in a temporary sandbox whose workspace holds a clone of the base's node_modules; the images are
-// written next to it and renamed into place, so a half-built image never has the final name. Nothing writes to them
-// after that: VMs get them through a read-only share.
+// A temporary sandbox gets the base without node_modules and may reach only the npm registry. In its VM an empty ext4
+// image is loop-mounted on node_modules and npm ci installs into it from the lockfile; the images are renamed into
+// place afterwards, so a half-built image never has the final name. Nothing writes to them after that: VMs get them
+// through a read-only share.
 static int ensureDependencyImage(NSString *base, NSString *key) {
     NSFileManager *fm = NSFileManager.defaultManager;
     BOOL needTemplate = ![fm fileExistsAtPath:upperTemplate()];
     if (isDirectory(depsDir(key).UTF8String) && !needTemplate) return 0;
     NSString *name = [NSString stringWithFormat:@"deps-build-%d", getpid()];
     NSString *box = sandboxDir(name), *workspace = [box stringByAppendingPathComponent:@"workspace"];
-    NSString *out = [workspace stringByAppendingPathComponent:@"out"];
+    NSString *out = [workspace stringByAppendingPathComponent:@".forkd-deps-out"];
+    if (cloneWorkspaceInto(base, box, depsFolder) != 0) return -1;
     [fm createDirectoryAtPath:out withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *from = [base stringByAppendingPathComponent:depsFolder];
-    if (clonefile(from.UTF8String, [workspace stringByAppendingPathComponent:depsFolder].UTF8String, 0) != 0) {
-        fprintf(stderr, "forkd: cloning %s: %s\n", from.UTF8String, strerror(errno));
-        removeTree(box);
-        return -1;
-    }
+    writeMeta(box, @"allow=registry.npmjs.org\n");
     NSString *script = [NSString stringWithFormat:
-        @"set -e; echo 'deps-build: measuring %@' >&2; size=$(du -sk %@ | cut -f1); "
-         "echo 'deps-build: mke2fs of the image' >&2; "
-         "mke2fs -q -t ext4 -O ^has_journal -L forkd-deps -d %@ out/node_modules.img $((size * 3 / 2 + 65536))k; "
-         "%@echo 'deps-build: sync' >&2; sync; echo 'deps-build: done' >&2",
-        depsFolder, depsFolder, depsFolder,
+        @"set -e; cd /workspace; echo 'deps-build: empty image' >&2; "
+         "mke2fs -q -t ext4 -O ^has_journal -L forkd-deps .forkd-deps-out/node_modules.img 16G; "
+         "%@"
+         "mount -o loop .forkd-deps-out/node_modules.img %@; rmdir %@/lost+found; "
+         "echo 'deps-build: npm ci' >&2; npm_config_cache=/workspace/.forkd-deps-out/npm-cache npm ci --no-audit --no-fund --loglevel=error; "
+         "echo 'deps-build: unmount' >&2; umount %@; rm -rf .forkd-deps-out/npm-cache; sync; echo 'deps-build: done' >&2",
         needTemplate ? [NSString stringWithFormat:@"echo 'deps-build: mke2fs of the empty upper' >&2; "
-                                                   "mke2fs -q -t ext4 -L forkd-upper out/upper.img %s; ", upperSize] : @""];
-    NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
+                                                   "mke2fs -q -t ext4 -L forkd-upper .forkd-deps-out/upper.img %s; ", upperSize] : @"",
+        depsFolder, depsFolder, depsFolder];    NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
     char *argv[] = { (char *)client.UTF8String, "run", (char *)name.UTF8String, "--", "sh", "-c", (char *)script.UTF8String, NULL };
     NSString *log = [box stringByAppendingPathComponent:@"build.log"];
     int rc = runWithTimeout(argv, log, DEPS_BUILD_SECONDS);
@@ -247,6 +263,14 @@ static int ensureDependencyImage(NSString *base, NSString *key) {
     int sock = askDaemon("stop", name.UTF8String, reply);
     if (sock >= 0) close(sock);
     NSString *image = [out stringByAppendingPathComponent:@"node_modules.img"], *upper = [out stringByAppendingPathComponent:@"upper.img"];
+    // npm ci ran packages' install scripts in that VM, which could write the output folder; its VM has stopped, so
+    // what's there now stays: take the images only as regular files, so a planted link can't point forkd at a Mac file
+    struct stat st;
+    if (rc == 0 && (lstat(image.UTF8String, &st) != 0 || !S_ISREG(st.st_mode) ||
+                    (needTemplate && (lstat(upper.UTF8String, &st) != 0 || !S_ISREG(st.st_mode))))) {
+        fprintf(stderr, "forkd: the dependency image build left something other than a regular file; not using it\n");
+        rc = -1;
+    }
     if (rc == 0) {
         chmod(image.UTF8String, 0444);
         chmod(upper.UTF8String, 0444);
@@ -513,6 +537,7 @@ static int cmdCreate(int argc, char *argv[]) {
     BOOL madeSnapshot;
     mark("setup");
     // a sandbox with its own root disk boots its own image, so it keeps a plain copy of its dependencies
+    if (!image && refuseUnlockedDependencies(@(real))) return 2;
     NSString *depsKey = image ? nil : dependencyKey(@(real));
     if (depsKey && ensureDependencyImage(@(real), depsKey) != 0) return 1;
     mark("depsimage");

@@ -25,6 +25,7 @@ create-test: forkd forkd-core
 	tests/create/run.sh
 
 deps-test: forkd forkd-core
+	tests/deps/native.sh
 	tests/deps/timeout.sh
 
 keep-test: forkd forkd-core
