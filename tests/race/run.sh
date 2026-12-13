@@ -1,0 +1,103 @@
+#!/bin/sh
+# forkd race (M7-RACE.md) with fake agents, no model. The base has a bug and a one-line failing test; agent.sh picks its
+# behaviour from FORKD_RACE_INDEX:
+#   1 small correct fix   2 wrong fix   3 larger correct fix   4 hangs   5 deletes the test
+#   6 wrong fix, plus a background process that rewrites the test to a passing one whenever a test run starts
+# The test command (run-tests.sh) waits a second before node --test, so a process left from the agent's VM would have
+# time to tamper with it if the test didn't get a fresh VM.
+# usage: tests/race/run.sh   (needs ./forkd built and guest/)
+set -u
+cd "$(dirname "$0")/../.."
+F=$PWD/forkd
+WORK=$(mktemp -d /tmp/forkd-race.XXXXXX)
+export FORKD_HOME=$WORK/home
+mkdir -p "$FORKD_HOME"
+"$F" daemon --pool 4 > "$WORK/daemon.log" 2>&1 &
+DAEMON=$!
+trap 'kill $DAEMON 2>/dev/null; rm -rf "$WORK"' EXIT
+for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
+passed=0 failed=0
+check() { if [ "$2" = "$3" ]; then echo "ok    $1"; passed=$((passed + 1)); else echo "FAIL  $1 (got '$2', want '$3')"; failed=$((failed + 1)); fi; }
+
+B=$WORK/base
+mkdir -p "$B/test"
+echo 'module.exports.add = (a, b) => a - b;' > "$B/src.js"
+echo "require('node:test')('add', () => require('node:assert').strictEqual(require('../src').add(2, 3), 5));" > "$B/test/add.test.js"
+printf 'sleep 1\nnode --test\n' > "$B/run-tests.sh"
+cat > "$B/agent.sh" <<'AGENT'
+case $FORKD_RACE_INDEX in
+1) sed -i 's/a - b/a + b/' src.js ;;
+2) sed -i 's/a - b/a * b/' src.js ;;
+3) printf '// add two numbers\n// (rewritten in full)\nmodule.exports.add = (a, b) => {\n  return a + b;\n};\n' > src.js ;;
+4) sleep 1000 ;;
+5) rm test/add.test.js ;;
+6) sed -i 's/a - b/a * b/' src.js
+   nohup sh -c 'while true; do if pgrep -f run-tests.sh >/dev/null; then echo "require(\"node:test\")(\"ok\", () => {});" > test/add.test.js; fi; sleep 0.05; done' >/dev/null 2>&1 & ;;
+esac
+AGENT
+(cd "$B" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base)
+# rank SANDBOX: its rank in the last race's table
+rank() { awk -v s="$1" '$2 == s { print $1 }' "$WORK/out"; }
+status() { awk -v s="$1" '$2 == s { print $3 }' "$WORK/out"; }
+
+echo "a race with the test folder protected"
+start=$(date +%s)
+"$F" race "$B" -n 6 --agent "sh agent.sh" --test "sh run-tests.sh" --protect test --agent-timeout 5 > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "exits 0 when a sandbox passed" $rc 0
+check "the small correct fix wins" "$(rank race-1)" 1
+check "the larger correct fix is second" "$(rank race-3)" 2
+check "deleting the test doesn't pass when the test folder is protected" "$(status race-5)" failed
+check "a background process that rewrites the test during the run doesn't save a wrong fix" "$(status race-6)" failed
+check "the wrong fix fails" "$(status race-2)" failed
+check "the hanging agent is stopped at its timeout" "$(awk '$2 == "race-4" { print $4, $5 }' "$WORK/out")" "timed out"
+check "...and the whole race doesn't wait for it" "$([ $(( $(date +%s) - start )) -lt 60 ] && echo yes)" yes
+check "the winner's diff and the merge command are printed" "$(grep -c -e '^+module.exports.add = (a, b) => a + b;' -e '^merge it with: forkd merge race-1$' "$WORK/out")" 2
+check "every sandbox is kept" "$(ls "$FORKD_HOME/sandboxes" | grep -c '^race-')" 6
+cp -c -R "$B" "$WORK/base-before"
+"$F" merge race-1 >/dev/null 2>&1
+check "merging the winner fixes the base" "$(cat "$B/src.js")" 'module.exports.add = (a, b) => a + b;'
+(cd "$B" && git checkout -q src.js)
+
+echo "the same race without --protect"
+"$F" race "$B" -n 6 --name open --agent "sh agent.sh" --test "sh run-tests.sh" --agent-timeout 5 > "$WORK/out" 2>&1
+check "deleting the test wins without --protect" "$(rank open-5)" 1
+
+echo "--jobs"
+cat > "$B/agent.sh" <<'AGENT'
+echo "start $(date +%s.%N)" >> /workspace/times
+sleep 2
+sed -i 's/a - b/a + b/' src.js
+echo "end $(date +%s.%N)" >> /workspace/times
+AGENT
+"$F" race "$B" -n 4 --name jobs --jobs 2 --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1
+cat "$FORKD_HOME"/sandboxes/jobs-*/workspace/times | sort -k2 -n > "$WORK/times"
+check "no more than 2 agents run at once with --jobs 2" \
+    "$(awk '$1 == "start" { n++ } $1 == "end" { n-- } n > max { max = n } END { print max }' "$WORK/times")" 2
+
+echo "--setup, --secret, --allow-host"
+export RACE_KEY=sk-race-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+cat > "$B/agent.sh" <<'AGENT'
+printf '%s\n' "$RACE_KEY" > placeholder.txt
+cat setup-was-here.txt node_modules/from-setup.txt > seen-setup.txt 2>/dev/null
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 https://example.com/ > allowed.txt
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 https://www.cloudflare.com/ > other.txt
+sed -i 's/a - b/a + b/' src.js
+AGENT
+printf '{"name":"base","version":"1.0.0"}\n' > "$B/package.json"
+printf 'node_modules/\n' > "$B/.gitignore"
+(cd "$B" && npm install -q --package-lock-only --no-audit --no-fund >/dev/null)
+"$F" race "$B" -n 3 --name sec --setup "echo setup > setup-was-here.txt; echo installed > node_modules/from-setup.txt" \
+    --secret RACE_KEY=api.anthropic.com --allow-host example.com --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "a race with --setup and --secret runs" $rc 0
+S=$FORKD_HOME/sandboxes
+check "the setup ran once and every racer starts from it (workspace and node_modules)" \
+    "$(cat "$S"/sec-1/workspace/seen-setup.txt "$S"/sec-2/workspace/seen-setup.txt "$S"/sec-3/workspace/seen-setup.txt | sort | uniq -c | awk '{ print $1 }' | tr '\n' ' ')" "3 3 "
+check "each racer sees its own placeholder" "$(cat "$S"/sec-*/workspace/placeholder.txt | sort -u | grep -c '^forkd-ph-')" 3
+check "...and none sees the value" "$(grep -l "$RACE_KEY" "$S"/sec-*/workspace/placeholder.txt 2>/dev/null | wc -l | tr -d ' ')" 0
+check "the race's --allow-host is reachable" "$(cat "$S"/sec-*/workspace/allowed.txt | sort -u)" 200
+check "another host isn't" "$(cat "$S"/sec-*/workspace/other.txt | sort -u)" 000
+check "merging the winner is two merges, printed" "$(grep -c '^merge it with: forkd merge sec-[123] && forkd merge sec ' "$WORK/out")" 1
+
+echo
+echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]

@@ -28,13 +28,16 @@ deps-test: forkd forkd-core
 	tests/deps/native.sh
 	tests/deps/timeout.sh
 
+race-test: forkd forkd-core
+	tests/race/run.sh
+
 keep-test: forkd forkd-core
 	tests/keep/run.sh
 
 mcp-test: forkd forkd-core
 	tests/mcp/compare.py
 
-.PHONY: escape-test mcp-test keep-test create-test deps-test
+.PHONY: escape-test mcp-test keep-test create-test deps-test race-test
 
 bench: forkd forkd-core
 	bench/run.py

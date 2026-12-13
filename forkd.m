@@ -1115,6 +1115,244 @@ static int cmdMerge(int argc, char *argv[]) {
     return result;
 }
 
+// forkd race: the same agent command in N sandboxes, then the same test in each, ranked (M7-RACE.md).
+
+// Restores one --protect path in workspace from original (the sandbox's starting snapshot). The agent could have
+// turned any folder on the way into a link, so each prefix that is a link is removed first: the copy and the delete
+// then stay inside the workspace. The sandbox's VM is stopped while this runs.
+static int restoreProtected(NSString *original, NSString *workspace, NSString *path) {
+    NSArray<NSString *> *parts = path.pathComponents;
+    NSString *prefix = workspace;
+    for (NSString *part in parts) {
+        prefix = [prefix stringByAppendingPathComponent:part];
+        struct stat st;
+        if (lstat(prefix.UTF8String, &st) == 0 && S_ISLNK(st.st_mode)) unlink(prefix.UTF8String);
+    }
+    NSString *target = [workspace stringByAppendingPathComponent:path], *source = [original stringByAppendingPathComponent:path];
+    struct stat st;
+    if (lstat(target.UTF8String, &st) == 0 && removeTree(target) != 0) return -1;
+    if (lstat(source.UTF8String, &st) != 0) return 0;
+    [NSFileManager.defaultManager createDirectoryAtPath:target.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    return clonefile(source.UTF8String, target.UTF8String, CLONE_NOFOLLOW) == 0 ? 0 : -1;
+}
+
+static BOOL validProtectPath(const char *path) {
+    if (!*path || path[0] == '/') return NO;
+    for (NSString *part in @(path).pathComponents) {
+        if ([part isEqualToString:@".."] || [part isEqualToString:@"/"]) return NO;
+    }
+    return YES;
+}
+
+static void raceSay(NSString *line) {
+    @synchronized([NSFileHandle class]) {
+        printf("%s\n", line.UTF8String);
+        fflush(stdout);
+    }
+}
+
+@interface Racer : NSObject
+@property NSString *name;
+@property int index, agentExit, testExit, added, removed;
+@property BOOL agentTimedOut, testTimedOut;
+@property double agentSeconds, testSeconds;
+@property NSArray<NSString *> *files;
+@end
+@implementation Racer
+@end
+
+static int cmdRace(int argc, char *argv[]) {
+    const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
+    int count = 0, jobs = 8, agentTimeout = 1800, testTimeout = 600;
+    NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!v && a[0] == '-') return usage();
+        if (strcmp(a, "-n") == 0) count = atoi(argv[++i]);
+        else if (strcmp(a, "--agent") == 0) agent = argv[++i];
+        else if (strcmp(a, "--test") == 0) test = argv[++i];
+        else if (strcmp(a, "--setup") == 0) setup = argv[++i];
+        else if (strcmp(a, "--name") == 0) name = argv[++i];
+        else if (strcmp(a, "--jobs") == 0) jobs = atoi(argv[++i]);
+        else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
+        else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
+        else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
+        else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
+        else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
+        else if (a[0] != '-' && !base) base = a;
+        else return usage();
+    }
+    if (!base || !agent || !test || count < 1 || count > 64 || jobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
+    for (NSString *path in protect) {
+        if (!validProtectPath(path.UTF8String)) {
+            fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
+            return 2;
+        }
+    }
+    NSMutableArray<Racer *> *racers = [NSMutableArray array];
+    for (int k = 1; k <= count; k++) {
+        Racer *r = [[Racer alloc] init];
+        r.index = k;
+        r.name = [NSString stringWithFormat:@"%s-%d", name, k];
+        [racers addObject:r];
+    }
+    NSMutableArray<NSString *> *taken = [NSMutableArray array];
+    for (NSString *n in [[racers valueForKey:@"name"] arrayByAddingObjectsFromArray:setup ? @[ @(name) ] : @[]]) {
+        if (isDirectory(sandboxDir(n).UTF8String)) [taken addObject:n];
+    }
+    if (taken.count) {
+        fprintf(stderr, "forkd: %s already exist%s; pick another --name\n", [taken componentsJoinedByString:@", "].UTF8String,
+                taken.count == 1 ? "s" : "");
+        return 2;
+    }
+
+    NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
+    // runs forkd with args, output to log (or nowhere), for at most timeout seconds; the exit status, or -2 on timeout
+    int (^forkdRun)(NSArray<NSString *> *, NSString *, int) = ^int(NSArray<NSString *> *args, NSString *log, int timeout) {
+        char **argvv = calloc(args.count + 2, sizeof(char *));
+        argvv[0] = (char *)client.UTF8String;
+        for (NSUInteger i = 0; i < args.count; i++) argvv[i + 1] = (char *)args[i].UTF8String;
+        int rc = runWithTimeout(argvv, log ?: @"/dev/null", timeout);
+        free(argvv);
+        return rc;
+    };
+    NSMutableArray<NSString *> *createArgs = [NSMutableArray array];
+    for (NSString *h in allow) [createArgs addObjectsFromArray:@[ @"--allow-host", h ]];
+    for (NSString *sec in secrets) [createArgs addObjectsFromArray:@[ @"--secret", sec ]];
+    NSString *raceLog = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/race-%d.log", getpid()]];
+    [NSFileManager.defaultManager createDirectoryAtPath:raceLog.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    BOOL (^step)(NSString *, NSArray<NSString *> *, int) = ^BOOL(NSString *what, NSArray<NSString *> *args, int timeout) {
+        int rc = forkdRun(args, raceLog, timeout);
+        if (rc == 0) return YES;
+        fprintf(stderr, "forkd: race: %s failed (%s):\n%s", what.UTF8String, rc == -2 ? "timed out" : "exit status",
+                [NSString stringWithContentsOfFile:raceLog encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "");
+        return NO;
+    };
+
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    if (setup) {
+        // the racers are forks of one sandbox that ran the setup, so it runs once; fork re-registers secrets per child
+        if (!step(@"creating the setup sandbox", [@[ @"create", @(base), @"--name", @(name) ] arrayByAddingObjectsFromArray:createArgs], 900)) return 1;
+        struct timespec s;
+        clock_gettime(CLOCK_MONOTONIC, &s);
+        if (!step(@"the setup command", @[ @"run", @(name), @"--", @"sh", @"-c", @(setup) ], agentTimeout)) return 1;
+        raceSay([NSString stringWithFormat:@"setup done in %.0f s", msSince(s) / 1000]);
+        NSMutableArray *forkArgs = [@[ @"fork", @(name), @"-n", [NSString stringWithFormat:@"%d", count] ] mutableCopy];
+        for (NSString *sec in secrets) [forkArgs addObjectsFromArray:@[ @"--secret", sec ]];
+        if (!step(@"forking the racers", forkArgs, 900)) return 1;
+    } else {
+        for (Racer *r in racers) {
+            if (!step([NSString stringWithFormat:@"creating %@", r.name],
+                      [@[ @"create", @(base), @"--name", r.name ] arrayByAddingObjectsFromArray:createArgs], 900)) return 1;
+        }
+    }
+    raceSay([NSString stringWithFormat:@"%d sandboxes ready in %.1f s; running the agent in up to %d at a time", count, msSince(start) / 1000, jobs]);
+
+    dispatch_semaphore_t slots = dispatch_semaphore_create(jobs);
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    for (Racer *r in racers) {
+        dispatch_group_async(group, queue, ^{
+            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            NSString *dir = sandboxDir(r.name), *logs = [dir stringByAppendingPathComponent:@"race"];
+            [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            int rc = forkdRun(@[ @"run", r.name, @"--env", [NSString stringWithFormat:@"FORKD_RACE_INDEX=%d", r.index], @"--", @"sh", @"-c", @(agent) ],
+                              [logs stringByAppendingPathComponent:@"agent.log"], agentTimeout);
+            r.agentSeconds = msSince(t) / 1000;
+            r.agentTimedOut = rc == -2;
+            r.agentExit = rc;
+            raceSay(r.agentTimedOut ? [NSString stringWithFormat:@"%@: agent timed out after %d s", r.name, agentTimeout]
+                                    : [NSString stringWithFormat:@"%@: agent done in %.0f s (exit %d)", r.name, r.agentSeconds, rc]);
+            // the test gets a fresh VM, so nothing the agent left running can touch it, and protected paths go back
+            // to how the sandbox started
+            char reply[16];
+            int sock = askDaemon("stop", r.name.UTF8String, reply);
+            if (sock >= 0) close(sock);
+            NSString *original = originalOf(dir), *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+            for (NSString *path in protect) {
+                if (!original || restoreProtected(original, workspace, path) != 0) raceSay([NSString stringWithFormat:@"%@: couldn't restore %@", r.name, path]);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            rc = forkdRun(@[ @"run", r.name, @"--", @"sh", @"-c", @(test) ], [logs stringByAppendingPathComponent:@"test.log"], testTimeout);
+            r.testSeconds = msSince(t) / 1000;
+            r.testTimedOut = rc == -2;
+            r.testExit = rc;
+            raceSay(r.testTimedOut ? [NSString stringWithFormat:@"%@: test timed out after %d s", r.name, testTimeout]
+                                   : [NSString stringWithFormat:@"%@: test %@ in %.0f s", r.name, rc == 0 ? @"passed" : @"failed", r.testSeconds]);
+            sock = askDaemon("stop", r.name.UTF8String, reply);
+            if (sock >= 0) close(sock);
+            dispatch_semaphore_signal(slots);
+        });
+    }
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    unlink(raceLog.UTF8String);
+
+    // diff sizes, one sandbox at a time (writeDiff uses a temp folder per process)
+    for (Racer *r in racers) {
+        NSString *dir = sandboxDir(r.name), *patch = [dir stringByAppendingPathComponent:@"race/diff.patch"];
+        FILE *out = fopen(patch.UTF8String, "w");
+        NSString *original = originalOf(dir);
+        if (out && original) writeDiff(original, [dir stringByAppendingPathComponent:@"workspace"], out, NO, NO);
+        if (out) fclose(out);
+        int added = 0, removed = 0;
+        NSMutableArray *files = [NSMutableArray array];
+        for (NSString *line in [[NSString stringWithContentsOfFile:patch encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) {
+            if ([line hasPrefix:@"+++ "] || [line hasPrefix:@"--- "]) continue;
+            if ([line hasPrefix:@"diff --git a/"]) [files addObject:[[line substringFromIndex:13] componentsSeparatedByString:@" b/"].firstObject];
+            else if ([line hasPrefix:@"+"]) added++;
+            else if ([line hasPrefix:@"-"]) removed++;
+        }
+        r.added = added;
+        r.removed = removed;
+        r.files = files;
+    }
+
+    // passed before failed; then the smaller diff; then the shorter agent time
+    [racers sortUsingComparator:^NSComparisonResult(Racer *a, Racer *b) {
+        BOOL pa = a.testExit == 0, pb = b.testExit == 0;
+        if (pa != pb) return pa ? NSOrderedAscending : NSOrderedDescending;
+        int da = a.added + a.removed, db = b.added + b.removed;
+        if (da != db) return da < db ? NSOrderedAscending : NSOrderedDescending;
+        if (a.agentSeconds != b.agentSeconds) return a.agentSeconds < b.agentSeconds ? NSOrderedAscending : NSOrderedDescending;
+        return a.index < b.index ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    printf("\nrace finished in %.0f s; ranked (passed first, then the smaller diff, then the faster agent):\n\n", msSince(start) / 1000);
+    printf("%-4s %-16s %-10s %-18s %-12s %s\n", "rank", "sandbox", "test", "agent", "diff", "files changed");
+    int rank = 0;
+    for (Racer *r in racers) {
+        NSString *testCol = r.testTimedOut ? @"timed out" : r.testExit == 0 ? @"passed" : @"failed";
+        NSString *agentCol = r.agentTimedOut ? [NSString stringWithFormat:@"timed out %d s", agentTimeout]
+                                             : [NSString stringWithFormat:@"exit %d, %.0f s", r.agentExit, r.agentSeconds];
+        NSString *diffCol = [NSString stringWithFormat:@"+%d -%d", r.added, r.removed];
+        NSString *filesCol = r.files.count ? [r.files componentsJoinedByString:@", "] : @"(none)";
+        printf("%-4d %-16s %-10s %-18s %-12s %s\n", ++rank, r.name.UTF8String, testCol.UTF8String, agentCol.UTF8String,
+               diffCol.UTF8String, filesCol.UTF8String);
+    }
+    Racer *winner = racers.firstObject;
+    NSMutableArray *names = [[racers valueForKey:@"name"] mutableCopy];
+    if (setup) [names addObject:@(name)];
+    if (winner.testExit != 0) {
+        printf("\nno sandbox passed the test. Logs are in each sandbox's race/ folder under %s. Remove them with: forkd rm %s\n",
+               [forkdHome() stringByAppendingPathComponent:@"sandboxes"].UTF8String, [names componentsJoinedByString:@" "].UTF8String);
+        return 1;
+    }
+    printf("\nwinner: %s. Its diff:\n\n", winner.name.UTF8String);
+    NSString *patch = [NSString stringWithContentsOfFile:[sandboxDir(winner.name) stringByAppendingPathComponent:@"race/diff.patch"]
+                                                encoding:NSUTF8StringEncoding error:nil];
+    printf("%s\n", patch.length ? patch.UTF8String : "(no changes)\n");
+    if (setup) {
+        printf("merge it with: forkd merge %s && forkd merge %s   (into %s, then into the base)\n", winner.name.UTF8String, name, name);
+    } else {
+        printf("merge it with: forkd merge %s\n", winner.name.UTF8String);
+    }
+    printf("remove the rest with: forkd rm %s   (logs and diffs are in each sandbox's race/ folder)\n",
+           [names componentsJoinedByString:@" "].UTF8String);
+    return 0;
+}
+
 static int cmdRm(int argc, char *argv[]) {
     BOOL force = NO;
     int named = 0, failed = 0;
@@ -3631,6 +3869,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "merge") == 0) return cmdMerge(argc - 1, argv + 1);
         if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);
         if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
+        if (strcmp(command, "race") == 0) return cmdRace(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "daemon") == 0) return cmdDaemon(argc - 1, argv + 1);
         if (strcmp(command, "mcp") == 0) return cmdMcp();
