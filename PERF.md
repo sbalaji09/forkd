@@ -382,6 +382,25 @@ The sandbox `node -e 1` times include `forkd run` (a few ms); the Mac's don't.
 - **musl vs glibc (same official Node 24.24.0, same VM):** glibc takes 21% less CPU for `tsc` and 10 ms less to start node. The "7% more for `next build`" here was WASM against native; see the correction above.
 - **What's left is virtualization and the OS (official glibc build in the VM vs the official Mac build):** 11% more CPU for `tsc`, ~6 ms more per node start, 33% more for `next build` (which also swaps the darwin SWC binary for the Linux one). Not tuned further: the obvious levers weaken isolation (e.g. `mitigations=off`).
 
+### Debian root with the official Node, dependency images installed in the guest (done 2026-12-12)
+
+The CPU-gap split (above, after its correction) showed the Alpine root's Node package and musl were most of the gap. The default root is now Debian 12 slim with the official Node 24.24.0 (pinned by digest, snapshot date and checksum in `build-guest.sh`), and dependency images are installed with `npm ci` from `package-lock.json` in the guest, so native packages are glibc builds (copying the base's `node_modules` would give glibc next's WASM compiler). `bench/nextbuild.py --roots` against 9023b35 with the Alpine root, 5 rounds in rotating order; `--first` 5 rounds; `bench/interleave.py --quick` 10 rounds. Medians:
+
+| | Alpine root (9023b35) | Debian root |
+|---|---:|---:|
+| cold boot, `forkd run -- true` | 0.387 s | 0.348 s |
+| idle pool VM `phys_footprint` | 140 MB | 134 MB |
+| first create of a new base (image build) | 20.7 s (copy) | 6.7 s (`npm ci`) |
+| repeat `node -e 1` | 73 ms | 37 ms |
+| repeat node requiring next, react-dom, typescript | 0.185 s | 0.127 s |
+| repeat `tsc --noEmit` | 1.70 s | 1.45 s |
+| first command, one agent / 8 at once | 0.27 / 0.82 s | 0.22 / 0.76 s |
+| 8 agents created / first commands done | 0.31 / 1.17 s | 0.32 / 1.12 s |
+| `next build`, one agent | 8.25 s | 7.19 s |
+| `next build`, 8 at once | 20.96 s | 17.40 s |
+
+Against the Mac in the same runs: one `next build` 7.31 vs 7.28 s (`--where`), 8 at once 19.45 vs 22.83 s (`--parallel 2x1024`), repeat `tsc` 1.39 vs 0.86 s and `node -e 1` 26 vs 21 ms (`--repeat`). The `--roots` and `--repeat` numbers differ a little for the same command because `--roots` times `forkd run` from a fresh process per call over 3–5 calls, `--repeat` over 10.
+
 ### Terminal-Bench trials (done 2026-12-04)
 
 Under Harbor, forkd started out slower per trial than Docker even though its start and stop were ~2 s cheaper. Three causes, each measured and fixed (details and data in HARBOR.md step 4 and `research/trial-speed/` on branch `research/trial-speed`):

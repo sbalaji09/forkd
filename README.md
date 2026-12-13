@@ -133,7 +133,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 ### Making VMs lightweight
 
 - **Minimal kernel:** custom Linux config with only the needed virtio drivers built in, no modules, booted directly (no UEFI or bootloader).
-- **Tiny guest:** small read-only root image plus a single static init binary that runs the vsock agent. No systemd.
+- **Small init, shared root:** a single static init binary in the initrd runs the vsock agent (no systemd). The root disk is Debian 12 slim with the official Node 24.24.0, git and python (462 MB on disk), attached read-only and shared by every VM, with a RAM overlay per VM.
 - **Small by default:** 2 vCPUs and 1 GB per agent (1 vCPU and 512 MB before 2026-12-12; `create --cpus/--memory` to change). Memory is a ceiling, not a reservation: an idle pool VM uses ~140 MB. Limits are fixed at boot, so they're hard ceilings.
 - **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
 - **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes, `/tmp` and anything installed outside `/workspace` carry over between commands. The VM stops after 5 minutes with no commands, or on `forkd rm`. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
@@ -259,6 +259,7 @@ Results, 2026-12-12, M4 MacBook Pro (32 GB) on AC power, 10 rounds, rotating ord
 - **The Mac wins `next build`**: 7.2 s on the Mac vs 12.5 s in a default sandbox (1 vCPU, 512 MB).
 - **The non-isolated floor is still ahead**: in the same run, a symlink to one shared `node_modules` created 8 agents 0.47 s sooner than forkd with the image and finished their first commands 1.06 s sooner (0.17 s and 0.76 s against the one-check version, but that comes from a separate run). Agents sharing one writable `node_modules` can corrupt it for each other; forkd's can't.
 - **The first create of a new base pays ~16 s once** to build the image. Every create after it, until the lockfile changes, takes ~26 ms (`bench/run.py --create`).
+- **Since 2026-12-12 the image is installed with `npm ci` in the guest** instead of copied from the base's `node_modules`, so its native packages match the guest. On the benchmark repo the first create of a new base dropped from 20.7 s (copy, Alpine root) to 6.7 s (`npm ci`, Debian root), median of 5 interleaved rounds (`bench/nextbuild.py --roots`).
 
 Trade-offs of the image:
 
@@ -269,34 +270,33 @@ Trade-offs of the image:
 
 ### Work inside a sandbox, against the Mac (2026-12-12)
 
-Measured on the same M4 (10 cores: 4 performance, 6 efficiency) on AC power, after the default VM went from 1 vCPU / 512 MB to 2 vCPU / 1 GB. `next build` of the benchmark app. A **first command** is a sandbox's first, right after create (once per agent); a **repeat command** runs in a sandbox whose VM is already up, as most of an agent's commands do. Medians; scripts and round counts in PERF.md (`bench/nextbuild.py`).
+Measured on the same M4 (10 cores: 4 performance, 6 efficiency) on AC power. The same day the default VM went from 1 vCPU / 512 MB to 2 vCPU / 1 GB, and the default guest root from Alpine (musl, Alpine's own Node package) to Debian 12 with the official Node 24.24.0 (glibc), with dependency images installed by `npm ci` in the guest. `next build` of the benchmark app. A **first command** is a sandbox's first, right after create (once per agent); a **repeat command** runs in a sandbox whose VM is already up, as most of an agent's commands do. Medians; scripts and round counts in PERF.md (`bench/nextbuild.py`).
 
-| | Mac (git worktree) | sandbox, 1 vCPU 512 MB (old default) | sandbox, 2 vCPU 1 GB (default) |
-|---|---:|---:|---:|
-| `next build`, one agent | 7.09 s | 12.30 s | 8.27 s |
-| `next build`, 8 agents at once (until all done) | 21.11 s | 24.23 s | 22.67 s |
-| first command, one agent | 0.12 s | 0.26 s | 0.27 s |
-| first command, 8 agents at once (until all done) | 0.24 s | 0.73 s | 0.83 s |
-| peak memory of 8 VMs building | - | 4.4 GB | 6.1 GB |
+| | Mac (git worktree) | Alpine, 1 vCPU 512 MB | Alpine, 2 vCPU 1 GB | **Debian, 2 vCPU 1 GB (default)** |
+|---|---:|---:|---:|---:|
+| `next build`, one agent | 7.09 s | 12.30 s | 8.27 s | **7.31 s** (Mac 7.28 s, same run) |
+| `next build`, 8 agents at once (until all done) | 21.11 s | 24.23 s | 22.67 s | **19.45 s** (Mac 22.83 s, same run) |
+| first command, one agent | 0.12 s | 0.26 s | 0.27 s | 0.22 s |
+| first command, 8 agents at once (until all done) | 0.24 s | 0.73 s | 0.83 s | 0.76 s |
+| peak memory of 8 VMs building | - | 4.4 GB | 6.1 GB | 6.6 GB |
 
-Repeat commands in a kept VM (2 vCPU, 1 GB), one warm-up then 10 runs alternating with a git worktree on the Mac, median wall from the host including `forkd run`'s own cost:
+Repeat commands in a kept VM (2 vCPU, 1 GB), one warm-up then 10 runs alternating with a git worktree on the Mac, median wall from the host including `forkd run`'s own cost. The Alpine column is from an earlier run (its Mac numbers were within 4% of these):
 
-| Repeat command | Mac | sandbox | sandbox / Mac |
-|---|---:|---:|---:|
-| `node -e 1` | 0.020 s | 0.062 s | 3.1× |
-| `node` requiring next, react-dom, typescript | 0.112 s | 0.172 s | 1.5× |
-| `tsc --noEmit` on the app | 0.856 s | 1.653 s | 1.9× |
-| `git status` | 0.011 s | 0.007 s | 0.6× |
-| `git diff` | 0.010 s | 0.005 s | 0.4× |
+| Repeat command | Mac | Alpine root | **Debian root (default)** | Debian / Mac |
+|---|---:|---:|---:|---:|
+| `node -e 1` | 0.021 s | 0.062 s | **0.026 s** | 1.24× |
+| `node` requiring next, react-dom, typescript | 0.116 s | 0.172 s | **0.126 s** | 1.09× |
+| `tsc --noEmit` on the app | 0.863 s | 1.653 s | **1.393 s** | 1.61× |
+| `git status` | 0.012 s | 0.007 s | 0.008 s | 0.72× |
+| `git diff` | 0.011 s | 0.005 s | 0.006 s | 0.53× |
 
 Where forkd is still slower, and why:
 
-- **Anything that runs node, even in a kept VM.** Starting node costs ~42 ms more, mostly the guest's Alpine Node package (62 ms to start against 36 ms for the official musl build and 26 ms for glibc). JavaScript-heavy work like `tsc` costs ~21% more CPU on musl than on glibc, and ~11% more in the VM than on the Mac with the same Node 24.24.0 build. The Node version isn't the cause (PERF.md has the split).
-
-- **One `next build` is 17% slower** (8.27 vs 7.09 s). The same build uses 21% more CPU time in the guest (Node 24 under virtualization vs Node 23 natively; not broken down further), and next keeps ~1.5 CPUs busy at 2 vCPUs vs 1.4 on the Mac. 4 vCPUs gets within 6% (7.50 s) but is slower when 8 agents build at once (24.99 s).
-- **8 builds at once are 7% slower** (22.67 vs 21.11 s): both sides are limited by the same 10 cores.
-- **First commands are 2–3.5× slower** (0.27 vs 0.12 s alone, 0.83 vs 0.24 s for 8). Alone it's node's startup in a fresh VM; with 8 at once each guest's CPU time goes up 2.2×, so it's the host's cores doing the work more slowly, and the bigger default adds ~0.1 s there (16 vCPUs on 10 cores). Running node once at boot would save 0.05 s for one agent and nothing for 8, for 74 MB per idle pool VM, so it isn't done.
-- **Where `next build` writes `.next/` doesn't matter**: virtio-fs, a tmpfs and the overlay disk measured within 0.1 s of each other, so the build output stays visible on the Mac.
+- **`tsc` is 1.6× the Mac.** With the same official Node build, the VM costs ~12% more CPU for this JavaScript-heavy work, and `tsc` keeps about 2 cores busy on the Mac (207%), which a 2-vCPU sandbox can just match.
+- **Node starts 5 ms slower in a kept VM** (26 vs 21 ms), and a sandbox's very first command is slower still (0.22 vs 0.12 s alone; 0.76 vs 0.24 s for 8 at once, where 8 VMs compete for the same cores).
+- **`next build` is at parity for one agent** (7.31 vs 7.28 s, the same CPU time), and **8 builds at once finish sooner in sandboxes** (19.45 vs 22.83 s). That last one is inferred, not traced: each VM caps its build at 2 vCPUs, while 8 builds on the Mac each start workers for all 10 cores.
+- **The Alpine root was the gap.** Its Node package and musl cost ~20% of CPU on `next build` and `tsc` and ~35 ms per node start (PERF.md has the split by Node version, libc and virtualization). Copying node_modules from the Mac also left glibc sandboxes with next's WASM compiler, which is why images are now installed in the guest.
+- **Where `next build` writes `.next/` doesn't matter**: virtio-fs, a tmpfs and the overlay disk measured within 0.15 s of each other, so the build output stays visible on the Mac.
 
 Memory with 8 agents running (from `make bench` on 2026-11-24, RSS; the 2026-12-11 runs measured 1.4 GB for forkd's 8 VMs):
 
@@ -376,7 +376,8 @@ forkd's design point is strong isolation, copy-on-write workspaces, secret hidin
 
 - Apple silicon Mac, macOS 14+ (full fork uses VM save/restore, available from macOS 14)
 - Xcode command line tools (clang, git)
-- Docker, only to build the guest image (`make guest` builds it in an Alpine container)
+- Docker, only to build the guest (`make guest` builds the Debian root from a pinned Dockerfile and compiles `init` in a pinned Alpine container)
+- Network access to registry.npmjs.org when creating a sandbox of a repo whose dependencies changed: its dependency image is installed with `npm ci` from `package-lock.json` in a VM. A repo with `node_modules` but no `package-lock.json` (including yarn and pnpm repos) is refused.
 - `forkd-core` is signed with the `com.apple.security.virtualization` entitlement (`make` signs it ad hoc)
 
 ```bash

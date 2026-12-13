@@ -121,6 +121,8 @@ These block real use or are already broken:
 
 ## Escape tests (M5)
 
+- [ ] **The suite leans on api.github.com, which allows 60 unauthenticated requests an hour.** A few checks poll it every half second, so running `make escape-test` and `make image-test` more than about twice in an hour fails 3 checks in `run.sh` (and `--cache`) and 2 in the image test with 403s that have nothing to do with forkd (seen 2026-12-12).
+  *Fix:* point those checks at a host without a rate limit, or at a local TLS server like `tests/escape/tlsserver.py`.
 - [ ] **Run by hand** with `make escape-test`, not on every commit. CI needs an Apple silicon Mac with virtualization, and the controls need internet access.
 - [ ] **Not covered yet:** resource exhaustion (fork bomb, filling the disk, using all memory), a hostile guest sending malformed vsock frames to the host, and the daemon socket. Secret substitution has its own tests (`tests/escape/secrets.sh`, run by `make escape-test`).
 
@@ -196,23 +198,33 @@ These block real use or are already broken:
 
 ## Work inside a sandbox (measured 2026-12-12)
 
-- [ ] **One `next build` is 17% slower than on the Mac** (8.27 vs 7.09 s at the 2 vCPU / 1 GB default). The guest spends 21% more CPU time on the same build (not broken down: Node 24 virtualized vs Node 23 native).
+- [x] **One `next build` was 17% slower than on the Mac** on the Alpine root. On the Debian root it's at parity: 7.31 vs 7.28 s, the same CPU time; 8 at once finish sooner in sandboxes (19.45 vs 22.83 s).
 - [ ] **First commands are 2–3.5× slower than on the Mac** (0.27 vs 0.12 s alone; 0.83 vs 0.24 s for 8 at once). With 8 at once it's contention for the host's cores, not per-VM cost.
 - [ ] **The default VM is 2 vCPUs and 1 GB.** That's 8.27 s instead of 12.30 s for one `next build` and 22.67 s instead of 24.23 s for 8 at once, for +16 MB per idle pool VM and +1.7 GB peak across 8 building agents. It costs ~0.1 s when 8 agents run their first command at once (0.83 vs 0.73 s).
 - [ ] **Many vCPUs with little memory thrashes.** At 8 vCPUs and 512 MB one `next build` took 34.6–46.5 s (7.8 s with 1 GB). It isn't killed: the guest logged no OOM kill and the build succeeds, but it took 16,562 major page faults against 329–366 at 2 vCPU / 512 MB and 8 vCPU / 1 GB, so next's parallel workers push code and files out of the page cache and they're read back again and again. `create` doesn't refuse such sizes, because the memory a workload needs per CPU varies: give each vCPU at least 256–512 MB for builds that run a worker per CPU.
 - [ ] **More than 2 vCPUs per agent doesn't help when agents work at once**: 8 builds at 4 vCPUs each took 24.99 s vs 22.67 s at 2.
-- [ ] **Repeat commands that run node are slower than on the Mac**, even in a kept VM: `node -e 1` 62 vs 20 ms, node requiring next/react-dom/typescript 0.172 vs 0.112 s, `tsc --noEmit` 1.65 vs 0.86 s. `git status` and `git diff` are faster in the sandbox.
-- [ ] **The default guest's Node package starts slowly.** Alpine's `nodejs` 24.24 takes 62 ms to run `node -e 1` against 36 ms for the official musl build of the same version and 26 ms for the official glibc build; build CPU is the same.
+- [ ] **Repeat commands that run node are still slower than on the Mac** (Debian root): `node -e 1` 26 vs 21 ms, node requiring next/react-dom/typescript 0.126 vs 0.116 s, `tsc --noEmit` 1.39 vs 0.86 s (1.65 s on the Alpine root). `git status` and `git diff` are faster in the sandbox.
+- [x] **The default guest's Node package started slowly.** Fixed by the Debian root with the official Node build (26 ms). Alpine's `nodejs` 24.24 takes 62 ms to run `node -e 1` against 36 ms for the official musl build of the same version and 26 ms for the official glibc build; build CPU is the same.
 - [ ] **musl costs pure JavaScript ~21% CPU** (`tsc`: 2.91 s on musl, 2.29 s on glibc, same official Node 24.24.0, same VM), but `next build` used 7% less CPU on musl (its native SWC compiler differs per libc).
 - [ ] **What's left is virtualization and the OS**: with the official glibc Node in the VM against the official Mac build, 11% more CPU for `tsc`, ~6 ms more per node start, 33% more for `next build` (which also swaps the darwin SWC binary for the Linux one). Not tuned: the known levers weaken isolation.
-- [ ] **node_modules installed on one platform carries only that platform's native binaries.** The benchmark repo's node_modules (installed on Alpine) has only the musl SWC compiler; on another libc or OS, next fetches the right one on first build, which a sandbox can only do with `--allow-host registry.npmjs.org`.
+- [x] **node_modules installed on one platform carries only that platform's native binaries.** Fixed: dependency images are installed in the guest from the lockfile, so they get the guest's own (glibc) builds. Copying them left glibc sandboxes with next's WASM compiler and esbuild unable to start (`make deps-test` covers a repo installed on the Mac).
 - [ ] **Node isn't warmed at boot.** It would save 0.05 s on one agent's first command and nothing for 8 at once, for 74 MB per idle pool VM.
+
+## Guest root (Debian, 2026-12-12)
+
+- [ ] **The root disk is 462 MB on disk** (Debian 12 slim, the official Node 24.24.0, git, python, procps and a few other tools), against 144 MB for the Alpine root. One copy, shared read-only by every VM; idle VM memory and boot time didn't change (134 vs 140 MB, 0.35 vs 0.39 s).
+- [ ] **Tools beyond what's installed aren't there.** Alpine's busybox gave every applet; Debian slim has only the packages listed in `build-guest.sh` (no editors beyond `less`, no compiler). `apt-get install` works in a sandbox with `--allow-host` for the mirror, into its RAM overlay.
+- [ ] **The pins age.** The kernel package is pinned by version and checksum, and Alpine drops old builds from its index, so a fresh clone needs the pin bumped once it's gone. apt reads snapshot.debian.org at a fixed date, so security updates after 2026-12-11 aren't in the root until the date is moved.
+- [ ] **Rebuilds aren't byte-identical**: two `--no-cache` builds give the same 13,184 files except 6 logs and caches (dpkg, apt and alternatives logs, ldconfig's aux-cache), and the ext4 image differs in timestamps and UUID.
 
 ## Dependency images (PERF step 7)
 
-- [ ] **Only `node_modules`, and only with a `package-lock.json`.** Other dependency folders (`.venv`, `vendor`, `target`, build output) and other lockfiles (yarn, pnpm) still get a clone per sandbox.
-- [ ] **The image is keyed on the lockfiles, not on `node_modules` itself.** The key hashes `package-lock.json` and `node_modules/.package-lock.json`. A change to `node_modules` that changes neither (editing a package by hand, `npm link`, a postinstall that writes files) keeps the old image.
-- [ ] **The first create after a dependency change builds the image: ~15–17 s for 17,851 files.** mke2fs runs in a VM and reads `node_modules` through virtio-fs; reading is the slow part (9.4 s for mke2fs even when writing to guest RAM, 1.0 s from a Linux disk). The image is 1.5× `node_modules` in apparent size (706 MB here), about its size on disk (418 MB).
+- [ ] **Only `node_modules`, and only from a `package-lock.json`.** A base with `node_modules` but no `package-lock.json` is refused, yarn and pnpm repos included (the error gives `npm install --package-lock-only`); supporting them would mean running yarn or pnpm in the guest. Other dependency folders (`.venv`, `vendor`, `target`, build output) still get a clone per sandbox, with whatever platform's binaries they hold.
+- [ ] **Sandboxes don't get the Mac's `node_modules`.** The image is installed with `npm ci` from `package-lock.json` in a VM of the current guest, keyed on the lockfile and `guest/rootfs.key`. Anything in the Mac's `node_modules` that the lockfile doesn't say (`npm link`, hand edits, files a postinstall wrote on the Mac) isn't in the sandbox; postinstall scripts run again in the build VM.
+- [ ] **The first create after a dependency change runs `npm ci` in a VM**: 6.7 s for the benchmark repo (copying `node_modules` took 20.7 s). It downloads every package again; there's no npm cache shared between builds.
+- [ ] **The image build reaches only registry.npmjs.org.** Private registries and `.npmrc` auth, git or tarball-URL dependencies, and install scripts that download from other hosts (a browser for puppeteer, say) fail, and so does the create, with npm's output. Packages that need build tools the root lacks (a C++ compiler for node-gyp) fail too.
+- [ ] **The image is a sparse 16 GB ext4 file**: a `node_modules` over ~16 GB can't be installed. It takes about `node_modules`' size on disk.
+- [ ] **Install scripts run in the build VM with write access to the build's output folder.** forkd takes the image only if it's still a regular file, so a planted link can't point it at a Mac file (escape test); a malicious package can still put anything it likes into the image, which every sandbox of that base then reads, as it would on the Mac.
 - [ ] **The build runs under the store lock, for up to 10 minutes.** A build that takes longer is killed (its whole process group, and its VM through the daemon), its temporary sandbox and partial image are removed, and create fails with the step it stopped at (`deps-build: ...`); the next create builds again. Every `create`, `fork`, `rm` and `gc` waits while a build runs. Once in about 50 builds on 2026-12-11 a build hung for over 5 minutes (the VM had started `sh` and never finished); 30 builds on 2026-12-12 (15 cold, 15 through the daemon, 90 s timeout) didn't hang, so the cause is unknown. A `node_modules` large enough to need over 10 minutes can't be built.
   *Fix:* build outside the store lock.
 - [ ] **A crash during a build leaves a `deps-build-<pid>` sandbox** in `forkd list`; `forkd rm` it.
