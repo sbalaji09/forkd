@@ -64,7 +64,7 @@ def start(label, binary):
     env = dict(os.environ, FORKD_HOME=home)
     log = os.path.join(run.BENCH, f"daemon-{label}.log")
     with open(log, "w") as out:
-        daemon = subprocess.Popen([binary, "daemon", "--pool", str(run.AGENTS)], stdout=out, stderr=out, env=env)
+        daemon = run.spawn_daemon(binary, run.AGENTS, env, out)
     quiet([binary, "create", run.REPO, "--name", "anchor"], env=env)
     return dict(binary=binary, home=home, env=env, log=log, daemon=daemon)
 

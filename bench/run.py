@@ -18,11 +18,13 @@ Usage: bench/run.py [--reps N]   (from the repo root; needs ./forkd, guest/, and
                                           over K sandboxes, default 1, without waiting between runs; no Docker)
 """
 
+import atexit
 import ctypes
 import json
 import os
 import platform
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -179,9 +181,35 @@ def wait_for_deletes(timeout=120):
         time.sleep(0.1)
 
 
+DAEMONS = []
+
+
+def spawn_daemon(binary, pool, env, out):
+    daemon = subprocess.Popen([binary, "daemon", "--pool", str(pool)], stdout=out, stderr=out, env=env)
+    DAEMONS.append(daemon)
+    return daemon
+
+
+@atexit.register
+def stop_daemons():
+    for daemon in DAEMONS:
+        if daemon.poll() is None:
+            daemon.terminate()
+            try:
+                daemon.wait(30)
+            except subprocess.TimeoutExpired:
+                daemon.kill()
+                daemon.wait()
+
+
+# atexit runs on a normal exit, an exception and Ctrl-C, but not when a signal kills the process; these become exits
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_sig, lambda sig, frame: sys.exit(128 + sig))
+
+
 def start_daemon(pool):
     log = open(os.path.join(BENCH, "daemon.log"), "w")
-    daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(pool)], stdout=log, stderr=log, env=ENV)
+    daemon = spawn_daemon(FORKD, pool, ENV, log)
     wait_for_pool(pool)
     return daemon
 
@@ -352,7 +380,7 @@ def start_tiny_daemon(names=("tiny",)):
         create_tiny(env, name)
     with open(log, "w") as out:
         start = time.monotonic()
-        daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(LATENCY_POOL)], stdout=out, stderr=out, env=env)
+        daemon = spawn_daemon(FORKD, LATENCY_POOL, env, out)
     try:
         wait_for_ready_lines(log, LATENCY_POOL)
     except BaseException:
@@ -567,7 +595,7 @@ def memory_bench(pressure):
         subprocess.run([FORKD, "create", REPO, "--name", name], check=True, stdout=subprocess.DEVNULL, env=env)
     log = os.path.join(BENCH, "memory-daemon.log")
     with open(log, "w") as out:
-        daemon = subprocess.Popen([FORKD, "daemon", "--pool", str(AGENTS)], stdout=out, stderr=out, env=env)
+        daemon = spawn_daemon(FORKD, AGENTS, env, out)
     rows = {}
     try:
         wait_for_ready_lines(log, AGENTS)

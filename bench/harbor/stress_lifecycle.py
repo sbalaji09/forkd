@@ -5,6 +5,7 @@ usage: python3 -I stress_lifecycle.py <workers> <rounds> [forkd binary]
 """
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -53,6 +54,7 @@ def main():
     workers, rounds = int(sys.argv[1]), int(sys.argv[2])
     shutil.rmtree(HOME, ignore_errors=True)
     (HOME / "src").mkdir(parents=True)
+    signal.signal(signal.SIGTERM, lambda sig, frame: sys.exit(143))  # so the finally below stops the daemon
     daemon = subprocess.Popen([FORKD, "daemon", "--pool", "1"], env=ENV,
                               stdout=open(HOME / "daemon.log", "w"), stderr=subprocess.STDOUT)
     try:
