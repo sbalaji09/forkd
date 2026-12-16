@@ -96,7 +96,15 @@ check "each racer sees its own placeholder" "$(cat "$S"/sec-*/workspace/placehol
 check "...and none sees the value" "$(grep -l "$RACE_KEY" "$S"/sec-*/workspace/placeholder.txt 2>/dev/null | wc -l | tr -d ' ')" 0
 check "the race's --allow-host is reachable" "$(cat "$S"/sec-*/workspace/allowed.txt | sort -u)" 200
 check "another host isn't" "$(cat "$S"/sec-*/workspace/other.txt | sort -u)" 000
-check "merging the winner is two merges, printed" "$(grep -c '^merge it with: forkd merge sec-[123] && forkd merge sec ' "$WORK/out")" 1
+winner=$(sed -n 's/^merge it with: forkd merge \(sec-[123]\)$/\1/p' "$WORK/out")
+check "merging the winner is one command, printed" "$(echo "$winner" | grep -c '^sec-[123]$')" 1
+(cd "$B" && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm 'race base')
+"$F" merge "$winner" >/dev/null 2>&1 && rc=0 || rc=$?
+check "that one merge succeeds" $rc 0
+check "...applies the agent's fix to the base" "$(cat "$B/src.js")" 'module.exports.add = (a, b) => a + b;'
+check "...and none of the setup's changes" "$(ls "$B/setup-was-here.txt" "$B/node_modules" 2>/dev/null | wc -l | tr -d ' ')" 0
+check "...only the agent's files changed in the base" "$(cd "$B" && git status --porcelain | awk '{ print $2 }' | sort | tr '\n' ' ')" \
+    "allowed.txt other.txt placeholder.txt seen-setup.txt src.js "
 
 echo
 echo "$passed passed, $failed failed"

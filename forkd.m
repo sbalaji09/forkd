@@ -1241,6 +1241,18 @@ static int cmdRace(int argc, char *argv[]) {
         NSMutableArray *forkArgs = [@[ @"fork", @(name), @"-n", [NSString stringWithFormat:@"%d", count] ] mutableCopy];
         for (NSString *sec in secrets) [forkArgs addObjectsFromArray:@[ @"--secret", sec ]];
         if (!step(@"forking the racers", forkArgs, 900)) return 1;
+        // each racer merges straight into the repo, and its diff base stays the post-setup snapshot, so only the
+        // agent's change is merged and the setup's own changes never reach the repo
+        NSString *repo = readMeta(sandboxDir(@(name)), @"base");
+        for (Racer *r in racers) {
+            NSString *meta = [NSString stringWithContentsOfFile:[sandboxDir(r.name) stringByAppendingPathComponent:@"meta"]
+                                                       encoding:NSUTF8StringEncoding error:nil];
+            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithObject:[@"base=" stringByAppendingString:repo]];
+            for (NSString *line in [meta componentsSeparatedByString:@"\n"]) {
+                if (line.length && ![line hasPrefix:@"parent="] && ![line hasPrefix:@"base="]) [lines addObject:line];
+            }
+            writeMeta(sandboxDir(r.name), [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+        }
     } else {
         for (Racer *r in racers) {
             if (!step([NSString stringWithFormat:@"creating %@", r.name],
@@ -1343,11 +1355,7 @@ static int cmdRace(int argc, char *argv[]) {
     NSString *patch = [NSString stringWithContentsOfFile:[sandboxDir(winner.name) stringByAppendingPathComponent:@"race/diff.patch"]
                                                 encoding:NSUTF8StringEncoding error:nil];
     printf("%s\n", patch.length ? patch.UTF8String : "(no changes)\n");
-    if (setup) {
-        printf("merge it with: forkd merge %s && forkd merge %s   (into %s, then into the base)\n", winner.name.UTF8String, name, name);
-    } else {
-        printf("merge it with: forkd merge %s\n", winner.name.UTF8String);
-    }
+    printf("merge it with: forkd merge %s\n", winner.name.UTF8String);
     printf("remove the rest with: forkd rm %s   (logs and diffs are in each sandbox's race/ folder)\n",
            [names componentsJoinedByString:@" "].UTF8String);
     return 0;

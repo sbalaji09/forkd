@@ -216,8 +216,7 @@ These block real use or are already broken:
 - [ ] **No spending cap.** N agents spend N times, and nothing in forkd limits requests through a secret (M9's `--secret-max-requests` was never built). Bound it in the agent command (`--max-turns`, a budget flag) and with `--agent-timeout`.
 - [ ] **Each test runs once**, so a flaky test makes the ranking noisy.
 - [ ] **`--setup` only carries the workspace and `node_modules` into the racers.** Anything it installs into the VM's root (`npm i -g`, `apt-get install`) is gone in the forks, which get fresh VMs.
-- [ ] **With `--setup`, merging the winner is two merges** (`forkd merge <winner> && forkd merge <race>`), because the racers are forks of the setup sandbox and `merge` goes one level up. `race` prints both, but it's a usability problem: easy to run only the first and think it's merged, and the second also carries any tracked files the setup changed.
-  *Fix (about 10 lines in `cmdRace`, plus a check in `tests/race`):* after forking, rewrite each racer's `meta` to `base=<the repo>` without `parent=`, keeping `snapshot=` as the post-setup snapshot. `diff` then shows only the agent's change, and `forkd merge <winner>` applies it straight to the base, leaving the setup's own changes out, which is what setup is for.
+- [x] **With `--setup`, merging the winner was two merges** (into the setup sandbox, then the base), and the second also carried what setup changed. Fixed: after forking, each racer's merge target is the base repo and its diff base stays the post-setup snapshot, so `forkd merge <winner>` applies only the agent's change, straight to the base.
 - [ ] **A timed-out agent's test still runs** on whatever it left; a timed-out test counts as failed.
 - [ ] **Agents' output isn't shown while they run**, only one line per agent when it ends; it's in `race/agent.log`.
 - [ ] **No MCP tool.** A race runs for minutes and MCP calls are synchronous; agents can drive sandboxes with the existing tools.
