@@ -34,7 +34,7 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | **Secret substitution** | Agents only ever see placeholder tokens; forkd swaps in real API keys on the way out, for allowlisted hosts only |
 | **Fork** | Filesystem fork into N children. *Full fork of a running VM's memory: planned, M12* |
 | **Dev environment per fork** | *Planned, M10.* Each fork runs its own services, ports and database copy |
-| **`forkd race`** | *Planned, M7.* Give one task to N agents, test every result, rank them, merge the winner |
+| **`forkd race`** | Give one task to N agents, test every result in a fresh VM, rank them, merge the winner |
 | **Work trees** | *Planned, M13.* Split a big task across a tree of sandboxes, then merge results back up level by level |
 | **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in sandboxes |
 | **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
@@ -43,7 +43,7 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 
 ---
 
-## Quickstart (planned interface)
+## Quickstart
 
 ```bash
 # Register a repo as a base
@@ -69,16 +69,22 @@ forkd merge feature-auth-2
 forkd gc
 ```
 
-### Race N agents on one task (planned, M7)
+### Race N agents on one task
 
 ```bash
 forkd race my-app -n 4 \
-  --agent "claude -p 'Fix the failing auth tests'" \
-  --test "npm test" \
-  --allow-host api.anthropic.com
-# → 4 agents in 4 sandboxes, each result tested, ranked, diffs printed
-forkd merge <winner>
+  --setup "npm install --no-save @anthropic-ai/claude-code@2.1.346" \
+  --agent "IS_SANDBOX=1 ./node_modules/.bin/claude -p 'The test in test/slugify.test.js fails. Fix src/slugify.js so that node --test passes. Do not change the tests.' --model claude-haiku-5-5 --max-turns 12 --max-budget-usd 0.50 --output-format json --dangerously-skip-permissions" \
+  --test "node --test" --protect test \
+  --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com --allow-host registry.npmjs.org \
+  --agent-timeout 300
 ```
+
+`race` gives every sandbox the same agent command (with `FORKD_RACE_INDEX=1..N` in its environment), then tests each as soon as its agent ends, in a fresh VM so nothing the agent left running can touch the test, after putting the `--protect` paths back as they started. It prints one line per event while it runs, then a ranked table (a passing test first, then the smaller diff, then the faster agent), the winner's diff, and the commands to merge it and to remove the rest; every sandbox is kept until you `rm` it. `--setup` runs once in a sandbox named after the race and the racers are forked from it, so it can install the agent once (into the workspace or `node_modules`: installs into the VM's own root don't survive the fork). `--jobs` (default 8) caps how many run at once. Logs and diffs: `~/.forkd/sandboxes/<racer>/race/`. Design and limits: [M7-RACE.md](M7-RACE.md), [LIMITS.md](LIMITS.md).
+
+`IS_SANDBOX=1` lets Claude Code skip its permission prompts as root, which is what an agent runs as in the VM; the VM, its allowlist and the secret placeholder are the sandbox. Bound the spend in the agent command (`--max-budget-usd`, `--max-turns`): forkd has no spending cap of its own.
+
+That exact command, run 2026-12-16 on a tiny repo whose one test (5 cases: spaces, punctuation, accents) failed: setup 6 s (installing Claude Code once instead of in each sandbox: race 5–6 s vs 16–18 s, 2 rounds, no model calls), all 4 agents passed in 7–8 s with 3–4 turns each, the race took 15 s, and the four together cost **$0.0078** (none near its $0.50 cap). All four diffs were the same size (+6 −1, NFD-normalise, strip accents, collapse non-alphanumerics into hyphens, trim), so the faster agent won. After the run the real key appeared in none of the 345 files under the race's `FORKD_HOME`, its logs or the daemon log (`tests/scan.py`).
 
 ---
 
@@ -137,7 +143,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 - **Small by default:** 2 vCPUs and 1 GB per agent (1 vCPU and 512 MB before 2026-12-12; `create --cpus/--memory` to change). Memory is a ceiling, not a reservation: an idle pool VM uses ~140 MB. Limits are fixed at boot, so they're hard ceilings.
 - **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
 - **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes, `/tmp` and anything installed outside `/workspace` carry over between commands. The VM stops after 5 minutes with no commands, or on `forkd rm`. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
-- **Cheap resets (planned, M7 and M11):** `race` and `gym` would reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
+- **Cheap resets (planned, M11):** `gym` would reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
 
 ### Isolation model: secure by construction
 
@@ -400,7 +406,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [x] **M4: Warm pool + filesystem fork.** Pre-booted VMs, `fork`, `diff`, `merge`, `gc`
 - [x] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
 - [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
-- [ ] **M7: `forkd race`.** N agents, test, rank, merge
+- [x] **M7: `forkd race`.** N agents, test, rank, merge (see M7-RACE.md)
 - [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
 - [x] **M9: Secret substitution.** Placeholder tokens, TLS termination for secret hosts, header-only substitution (see M9-SECRETS.md)
 - [ ] **M10: Dev environment per fork + dashboard**

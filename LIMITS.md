@@ -210,6 +210,19 @@ These block real use or are already broken:
 - [x] **node_modules installed on one platform carries only that platform's native binaries.** Fixed: dependency images are installed in the guest from the lockfile, so they get the guest's own (glibc) builds. Copying them left glibc sandboxes with next's WASM compiler and esbuild unable to start (`make deps-test` covers a repo installed on the Mac).
 - [ ] **Node isn't warmed at boot.** It would save 0.05 s on one agent's first command and nothing for 8 at once, for 74 MB per idle pool VM.
 
+## `forkd race` (M7)
+
+- [ ] **The ranking can be gamed, and `--protect` isn't airtight.** An agent that deletes or weakens the failing test passes with a small diff and wins (the race test shows it). `--protect <path>` puts those paths back from the sandbox's starting snapshot before the test, but the agent can still change what the test command runs: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), `node_modules` (its own layer), or code the tests import. Read the winner's diff before merging; the table lists files changed.
+- [ ] **No spending cap.** N agents spend N times, and nothing in forkd limits requests through a secret (M9's `--secret-max-requests` was never built). Bound it in the agent command (`--max-turns`, a budget flag) and with `--agent-timeout`.
+- [ ] **Each test runs once**, so a flaky test makes the ranking noisy.
+- [ ] **`--setup` only carries the workspace and `node_modules` into the racers.** Anything it installs into the VM's root (`npm i -g`, `apt-get install`) is gone in the forks, which get fresh VMs.
+- [ ] **With `--setup`, merging the winner is two merges** (`forkd merge <winner> && forkd merge <race>`), because the racers are forks of the setup sandbox and `merge` goes one level up. `race` prints both, but it's a usability problem: easy to run only the first and think it's merged, and the second also carries any tracked files the setup changed.
+  *Fix (about 10 lines in `cmdRace`, plus a check in `tests/race`):* after forking, rewrite each racer's `meta` to `base=<the repo>` without `parent=`, keeping `snapshot=` as the post-setup snapshot. `diff` then shows only the agent's change, and `forkd merge <winner>` applies it straight to the base, leaving the setup's own changes out, which is what setup is for.
+- [ ] **A timed-out agent's test still runs** on whatever it left; a timed-out test counts as failed.
+- [ ] **Agents' output isn't shown while they run**, only one line per agent when it ends; it's in `race/agent.log`.
+- [ ] **No MCP tool.** A race runs for minutes and MCP calls are synchronous; agents can drive sandboxes with the existing tools.
+- [ ] **Up to 64 racers**, `--jobs` (default 8) at once. A race whose names are taken is refused (`--name` to pick others).
+
 ## Guest root (Debian, 2026-12-12)
 
 - [ ] **The root disk is 462 MB on disk** (Debian 12 slim, the official Node 24.24.0, git, python, procps and a few other tools), against 144 MB for the Alpine root. One copy, shared read-only by every VM; idle VM memory and boot time didn't change (134 vs 140 MB, 0.35 vs 0.39 s).
