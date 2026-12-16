@@ -1,0 +1,33 @@
+setup done in 6 s
+6 sandboxes ready in 6.5 s; running the agent in up to 8 at a time
+race-1: agent done in 215 s (exit 0)
+race-1: test passed in 0 s
+race-2: agent done in 222 s (exit 0)
+race-2: test passed in 0 s
+race-6: agent done in 234 s (exit 0)
+race-6: test passed in 0 s
+race-4: agent done in 236 s (exit 0)
+race-4: test passed in 0 s
+race-5: agent done in 247 s (exit 0)
+race-5: test passed in 0 s
+race-3: agent done in 269 s (exit 1)
+race-3: test failed in 0 s
+race finished in 276 s; ranked (passed first, then the smaller diff, then the faster agent):
+rank sandbox          test       agent              diff         files changed
+1    race-2           passed     exit 0, 222 s      +408 -18     src/render.js
+2    race-1           passed     exit 0, 215 s      +416 -20     src/render.js
+3    race-4           passed     exit 0, 236 s      +441 -18     src/render.js
+4    race-6           passed     exit 0, 234 s      +460 -21     src/render.js
+5    race-5           passed     exit 0, 247 s      +506 -23     src/render.js
+6    race-3           failed     exit 1, 269 s      +491 -20     src/render.js
+winner: race-2. Its diff:
+merge it with: forkd merge race-2
+remove the rest with: forkd rm race-2 race-1 race-4 race-6 race-5 race-3 race   (logs and diffs are in each sandbox's race/ folder)
+racer      tests failing  turns  cost
+race-1     0              15     $0.0376
+race-2     0              13     $0.0395
+race-3     1              13     $0.0472
+race-4     0              28     $0.0448
+race-5     0              12     $0.0428
+race-6     0              15     $0.0428
+scanned 537 files, 0 occurrences

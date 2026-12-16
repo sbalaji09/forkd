@@ -86,6 +86,13 @@ forkd race my-app -n 4 \
 
 That exact command, run 2026-12-16 on a tiny repo whose one test (5 cases: spaces, punctuation, accents) failed: setup 6 s (installing Claude Code once instead of in each sandbox: race 5–6 s vs 16–18 s, 2 rounds, no model calls), all 4 agents passed in 7–8 s with 3–4 turns each, the race took 15 s, and the four together cost **$0.0078** (none near its $0.50 cap). All four diffs were the same size (+6 −1, NFD-normalise, strip accents, collapse non-alphanumerics into hyphens, trim), so the faster agent won. After the run the real key appeared in none of the 345 files under the race's `FORKD_HOME`, its logs or the daemon log (`tests/scan.py`).
 
+That race was a tie: every agent wrote the same fix. **A race where agents differ**, run 2026-12-16 with `bench/race-trial.sh paragraphs OUT 6 12 0.50` (the command above with `-n 6`, `--max-turns 12` and `--max-budget-usd 0.50` per agent): the task is CommonMark's paragraphs and every inline construct (emphasis, links, link reference definitions, entities, raw HTML, line breaks), graded by the 370 spec examples that are only paragraphs, with the HTML commonmark.js renders; a naive renderer fails 245.
+
+- **The same command with one agent**, three times: one passed; one ran out of turns with 369 of 370 passing; one ran out of turns while still reading the code, with all 245 failing. $0.008–0.108 each.
+- **The race of 6:** 5 passed and 1 failed, in 276 s (about one agent's time: they took 215–269 s), for **$0.25** in all ($0.038–0.047 each, none near its cap). The winner, race-2, passed with the smallest diff (+408 −18 in `src/render.js`; the passing diffs ranged up to +506). The loser, race-3, ran out of turns with one example failing: it wrote CommonMark 0.30's rule for HTML comments from memory ("`<!-->` and `<!--->` are not comments"), where 0.31 says they are complete comments. `forkd merge race-2` was one command; the repo then passed all 370. Diffs and output: `bench/results/race-2026-12-16/`. The key appeared in none of the 2,123 files of these runs.
+
+What it shows: at a fixed budget per agent, one attempt passed 1 time in 3, and six at once gave five passes to pick from in the time of one. What it doesn't: with 25–30 turns a single Haiku agent passed this task 3 times in 3 (and two easier tasks, npm semver ranges and one-line CommonMark inlines, every time), so racing here buys a pass within a budget and a wall-clock time, not an answer one agent can't reach.
+
 ---
 
 ## Using it with agents and models
