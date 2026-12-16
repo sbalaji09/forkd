@@ -51,7 +51,7 @@ forkd is not an agent framework (README, Non-goals). It never decides how to spl
 - Two sibling leaves that edit the same line: their group stops with the conflict named, its parent never runs its test, and the sibling group elsewhere still finishes.
 - A leaf that breaks a test its group needs: the group's test fails and the tree stops there, with the group named.
 - `--resolve` with a fake resolver that keeps one side: the conflicting group passes and the root passes. With a resolver that leaves markers: the group stops.
-- `--tasks -` reads the tasks from standard input; a malformed file (indentation that skips a level, more than 64 leaves) is a usage error before any sandbox is made.
+- `--tasks -` reads the tasks from standard input; a malformed file (indentation that skips a level, more than 64 leaves or 8 levels) is a usage error before any sandbox is made.
 - Existing suites stay green: `make race-test`, `create-test`, `keep-test`, `mcp-test`, `escape-test`, `image-test`, `deps-test`.
 - A real tree: a small repo split into 2–3 subtasks along module boundaries, two levels, Claude Code with Haiku 5.5, `--secret ANTHROPIC_API_KEY`, merged up with the test at each level, under $3 in all; cost, wall time, each level's result and the final diff reported.
 
@@ -72,4 +72,4 @@ forkd is not an agent framework (README, Non-goals). It never decides how to spl
 - **The merged tree comes from git, not the files.** Both sides are read through `git add -A`, so ignored files are never merged (same as today) and git's own rules for renames and binary files apply. Binary files that both sides changed are a conflict, never markers.
 - **Merge cost grows with the tree.** Each merge hashes three trees; a tree of 64 leaves over a large repo pays that ~70 times. The persistent object store in LIMITS is the fix if it matters; measure first.
 - **Secrets and spending.** Every leaf and resolver gets its own placeholder through `fork`, as racers do. Spend is N agents plus resolvers, bounded only by the agent command's own flags, as in race.
-- **Depth and width.** At most 64 leaves (as race), depth bounded by the name length limit; both checked before any sandbox exists.
+- **Depth and width.** At most 64 leaves (as race) and 8 levels; both checked before any sandbox exists.
