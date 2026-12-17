@@ -1,9 +1,12 @@
 #!/bin/sh
 # A dependency-image build that runs out of time is stopped: create fails with a clear error, no partial image or
 # temporary sandbox is left, and the next create (with the normal timeout) builds the image. Cold VMs, then the daemon.
-# Builds its own forkd with a 3 s build timeout; needs ./forkd built, guest/, and the benchmark repo from `make bench`.
+# Builds its own forkd with a 3 s build timeout; needs ./forkd built and guest/. Rebuilds the benchmark repo the way
+# `make bench` does when it's incomplete: macOS deletes old files under /tmp, and a repo left with no package.json makes
+# npm ci fail at once, before any timeout.
 set -u
 cd "$(dirname "$0")/../.."
+python3 -c 'import sys; sys.path.insert(0, "bench"); import run; run.setup()' || exit 1
 REPO=/tmp/forkd-bench/repo
 WORK=$(mktemp -d /tmp/forkd-timeout.XXXXXX)
 mkdir -p "$WORK/bin"
