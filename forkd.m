@@ -1250,6 +1250,57 @@ static void raceSay(NSString *line) {
 @implementation Racer
 @end
 
+// runs this forkd's client with args, output to log (or nowhere), for at most timeout seconds; the exit status, or -2
+// on timeout
+static int forkdRun(NSArray<NSString *> *args, NSString *log, int timeout) {
+    NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
+    char **argvv = calloc(args.count + 2, sizeof(char *));
+    argvv[0] = (char *)client.UTF8String;
+    for (NSUInteger i = 0; i < args.count; i++) argvv[i + 1] = (char *)args[i].UTF8String;
+    int rc = runWithTimeout(argvv, log ?: @"/dev/null", timeout);
+    free(argvv);
+    return rc;
+}
+
+// One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
+// the VM is stopped, the --protect paths go back to how the sandbox started, and the test runs in a fresh VM, so
+// nothing the agent left running can touch it. Logs go to <sandbox>/race/<role>.log and <testRole>.log.
+static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSString *> *env, int agentTimeout,
+                          NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect) {
+    NSString *dir = sandboxDir(r.name), *logs = [dir stringByAppendingPathComponent:@"race"];
+    [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    struct timespec t;
+    char reply[16];
+    int rc, sock;
+    if (agent) {
+        NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:@"run", r.name, nil];
+        for (NSString *e in env) [args addObjectsFromArray:@[ @"--env", e ]];
+        [args addObjectsFromArray:@[ @"--", @"sh", @"-c", agent ]];
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        rc = forkdRun(args, [logs stringByAppendingPathComponent:[role stringByAppendingString:@".log"]], agentTimeout);
+        r.agentSeconds = msSince(t) / 1000;
+        r.agentTimedOut = rc == -2;
+        r.agentExit = rc;
+        raceSay(r.agentTimedOut ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, role, agentTimeout]
+                                : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
+        sock = askDaemon("stop", r.name.UTF8String, reply);
+        if (sock >= 0) close(sock);
+    }
+    NSString *original = originalOf(dir), *workspace = [dir stringByAppendingPathComponent:@"workspace"];
+    for (NSString *path in protect) {
+        if (!original || restoreProtected(original, workspace, path) != 0) raceSay([NSString stringWithFormat:@"%@: couldn't restore %@", r.name, path]);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    rc = forkdRun(@[ @"run", r.name, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout);
+    r.testSeconds = msSince(t) / 1000;
+    r.testTimedOut = rc == -2;
+    r.testExit = rc;
+    raceSay(r.testTimedOut ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
+                           : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, rc == 0 ? @"passed" : @"failed", r.testSeconds]);
+    sock = askDaemon("stop", r.name.UTF8String, reply);
+    if (sock >= 0) close(sock);
+}
+
 static int cmdRace(int argc, char *argv[]) {
     const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
     int count = 0, jobs = 8, agentTimeout = 1800, testTimeout = 600;
@@ -1295,16 +1346,6 @@ static int cmdRace(int argc, char *argv[]) {
         return 2;
     }
 
-    NSString *client = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"forkd"];
-    // runs forkd with args, output to log (or nowhere), for at most timeout seconds; the exit status, or -2 on timeout
-    int (^forkdRun)(NSArray<NSString *> *, NSString *, int) = ^int(NSArray<NSString *> *args, NSString *log, int timeout) {
-        char **argvv = calloc(args.count + 2, sizeof(char *));
-        argvv[0] = (char *)client.UTF8String;
-        for (NSUInteger i = 0; i < args.count; i++) argvv[i + 1] = (char *)args[i].UTF8String;
-        int rc = runWithTimeout(argvv, log ?: @"/dev/null", timeout);
-        free(argvv);
-        return rc;
-    };
     NSMutableArray<NSString *> *createArgs = [NSMutableArray array];
     for (NSString *h in allow) [createArgs addObjectsFromArray:@[ @"--allow-host", h ]];
     for (NSString *sec in secrets) [createArgs addObjectsFromArray:@[ @"--secret", sec ]];
@@ -1356,35 +1397,8 @@ static int cmdRace(int argc, char *argv[]) {
     for (Racer *r in racers) {
         dispatch_group_async(group, queue, ^{
             dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-            NSString *dir = sandboxDir(r.name), *logs = [dir stringByAppendingPathComponent:@"race"];
-            [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
-            struct timespec t;
-            clock_gettime(CLOCK_MONOTONIC, &t);
-            int rc = forkdRun(@[ @"run", r.name, @"--env", [NSString stringWithFormat:@"FORKD_RACE_INDEX=%d", r.index], @"--", @"sh", @"-c", @(agent) ],
-                              [logs stringByAppendingPathComponent:@"agent.log"], agentTimeout);
-            r.agentSeconds = msSince(t) / 1000;
-            r.agentTimedOut = rc == -2;
-            r.agentExit = rc;
-            raceSay(r.agentTimedOut ? [NSString stringWithFormat:@"%@: agent timed out after %d s", r.name, agentTimeout]
-                                    : [NSString stringWithFormat:@"%@: agent done in %.0f s (exit %d)", r.name, r.agentSeconds, rc]);
-            // the test gets a fresh VM, so nothing the agent left running can touch it, and protected paths go back
-            // to how the sandbox started
-            char reply[16];
-            int sock = askDaemon("stop", r.name.UTF8String, reply);
-            if (sock >= 0) close(sock);
-            NSString *original = originalOf(dir), *workspace = [dir stringByAppendingPathComponent:@"workspace"];
-            for (NSString *path in protect) {
-                if (!original || restoreProtected(original, workspace, path) != 0) raceSay([NSString stringWithFormat:@"%@: couldn't restore %@", r.name, path]);
-            }
-            clock_gettime(CLOCK_MONOTONIC, &t);
-            rc = forkdRun(@[ @"run", r.name, @"--", @"sh", @"-c", @(test) ], [logs stringByAppendingPathComponent:@"test.log"], testTimeout);
-            r.testSeconds = msSince(t) / 1000;
-            r.testTimedOut = rc == -2;
-            r.testExit = rc;
-            raceSay(r.testTimedOut ? [NSString stringWithFormat:@"%@: test timed out after %d s", r.name, testTimeout]
-                                   : [NSString stringWithFormat:@"%@: test %@ in %.0f s", r.name, rc == 0 ? @"passed" : @"failed", r.testSeconds]);
-            sock = askDaemon("stop", r.name.UTF8String, reply);
-            if (sock >= 0) close(sock);
+            agentThenTest(r, @"agent", @(agent), @[ [NSString stringWithFormat:@"FORKD_RACE_INDEX=%d", r.index] ], agentTimeout,
+                          @"test", @(test), testTimeout, protect);
             dispatch_semaphore_signal(slots);
         });
     }
