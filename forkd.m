@@ -1301,6 +1301,27 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     if (sock >= 0) close(sock);
 }
 
+// writes the sandbox's diff to race/diff.patch and counts its lines added and removed and its files
+static void diffStats(Racer *r) {
+    NSString *dir = sandboxDir(r.name), *patch = [dir stringByAppendingPathComponent:@"race/diff.patch"];
+    [NSFileManager.defaultManager createDirectoryAtPath:patch.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    FILE *out = fopen(patch.UTF8String, "w");
+    NSString *original = originalOf(dir);
+    if (out && original) writeDiff(original, [dir stringByAppendingPathComponent:@"workspace"], out, NO, NO);
+    if (out) fclose(out);
+    int added = 0, removed = 0;
+    NSMutableArray *files = [NSMutableArray array];
+    for (NSString *line in [[NSString stringWithContentsOfFile:patch encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:@"+++ "] || [line hasPrefix:@"--- "]) continue;
+        if ([line hasPrefix:@"diff --git a/"]) [files addObject:[[line substringFromIndex:13] componentsSeparatedByString:@" b/"].firstObject];
+        else if ([line hasPrefix:@"+"]) added++;
+        else if ([line hasPrefix:@"-"]) removed++;
+    }
+    r.added = added;
+    r.removed = removed;
+    r.files = files;
+}
+
 static int cmdRace(int argc, char *argv[]) {
     const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
     int count = 0, jobs = 8, agentTimeout = 1800, testTimeout = 600;
@@ -1405,25 +1426,8 @@ static int cmdRace(int argc, char *argv[]) {
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
     unlink(raceLog.UTF8String);
 
-    // diff sizes, one sandbox at a time (writeDiff uses a temp folder per process)
-    for (Racer *r in racers) {
-        NSString *dir = sandboxDir(r.name), *patch = [dir stringByAppendingPathComponent:@"race/diff.patch"];
-        FILE *out = fopen(patch.UTF8String, "w");
-        NSString *original = originalOf(dir);
-        if (out && original) writeDiff(original, [dir stringByAppendingPathComponent:@"workspace"], out, NO, NO);
-        if (out) fclose(out);
-        int added = 0, removed = 0;
-        NSMutableArray *files = [NSMutableArray array];
-        for (NSString *line in [[NSString stringWithContentsOfFile:patch encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) {
-            if ([line hasPrefix:@"+++ "] || [line hasPrefix:@"--- "]) continue;
-            if ([line hasPrefix:@"diff --git a/"]) [files addObject:[[line substringFromIndex:13] componentsSeparatedByString:@" b/"].firstObject];
-            else if ([line hasPrefix:@"+"]) added++;
-            else if ([line hasPrefix:@"-"]) removed++;
-        }
-        r.added = added;
-        r.removed = removed;
-        r.files = files;
-    }
+    // one sandbox at a time: writeDiff uses a temp folder per process
+    for (Racer *r in racers) diffStats(r);
 
     // passed before failed; then the smaller diff; then the shorter agent time
     [racers sortUsingComparator:^NSComparisonResult(Racer *a, Racer *b) {
@@ -1462,6 +1466,368 @@ static int cmdRace(int argc, char *argv[]) {
     printf("remove the rest with: forkd rm %s   (logs and diffs are in each sandbox's race/ folder)\n",
            [names componentsJoinedByString:@" "].UTF8String);
     return 0;
+}
+
+// forkd tree: a task split across a tree of sandboxes, merged back up with the test at every level (M13-WORKTREES.md).
+
+@interface TreeNode : NSObject
+@property NSString *text, *path; // the task line (untrusted: it reaches commands only as FORKD_TASK) and "2-1"
+@property NSMutableArray<TreeNode *> *children;
+@property (weak) TreeNode *parent;
+@property Racer *run;            // name, agent and test results
+@property int pending;           // children not finished yet
+@property int depth;
+@property BOOL passed, stopped;  // a group passed; a group stopped (nothing above it can pass)
+@property NSString *outcome;     // a group's state in words
+@end
+@implementation TreeNode
+@end
+
+static TreeNode *treeNode(NSString *text, NSString *path, NSString *name, TreeNode *parent) {
+    TreeNode *n = [[TreeNode alloc] init];
+    n.text = text;
+    n.path = path;
+    n.children = [NSMutableArray array];
+    n.parent = parent;
+    n.depth = parent ? parent.depth + 1 : 0;
+    n.run = [[Racer alloc] init];
+    n.run.name = name;
+    return n;
+}
+
+// The tasks file: one task per line, two spaces of indentation per level make a line a child of the one above it;
+// blank lines and lines starting with # are skipped. The root (no text) holds the top-level lines. nil and a message
+// on stderr when it's malformed.
+static TreeNode *parseTasks(NSData *data, NSString *name) {
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!text) {
+        fprintf(stderr, "forkd: the tasks aren't UTF-8 text\n");
+        return nil;
+    }
+    TreeNode *root = treeNode(@"", @"", name, nil);
+    NSMutableArray<TreeNode *> *stack = [NSMutableArray arrayWithObject:root];
+    int lineNo = 0, leaves = 0;
+    for (NSString *raw in [text componentsSeparatedByString:@"\n"]) {
+        lineNo++;
+        NSString *line = [raw hasSuffix:@"\r"] ? [raw substringToIndex:raw.length - 1] : raw;
+        NSUInteger spaces = 0;
+        while (spaces < line.length && [line characterAtIndex:spaces] == ' ') spaces++;
+        NSString *task = [line substringFromIndex:spaces];
+        if (!task.length || [task hasPrefix:@"#"]) continue;
+        if ([task hasPrefix:@"\t"]) {
+            fprintf(stderr, "forkd: tasks line %d: indent with spaces, not tabs\n", lineNo);
+            return nil;
+        }
+        if ([task rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange(0, 1)]].location != NSNotFound) {
+            fprintf(stderr, "forkd: tasks line %d holds a NUL byte\n", lineNo);
+            return nil;
+        }
+        NSUInteger level = spaces / 2 + 1;
+        if (spaces % 2 || level > stack.count) {
+            fprintf(stderr, "forkd: tasks line %d: indentation must be two spaces per level, one level deeper than the line above at most\n", lineNo);
+            return nil;
+        }
+        if (level > 8) {
+            fprintf(stderr, "forkd: tasks line %d: more than 8 levels\n", lineNo);
+            return nil;
+        }
+        [stack removeObjectsInRange:NSMakeRange(level, stack.count - level)];
+        TreeNode *parent = stack.lastObject;
+        NSString *path = [NSString stringWithFormat:@"%@%s%lu", parent.path, parent.path.length ? "-" : "", (unsigned long)parent.children.count + 1];
+        TreeNode *node = treeNode(task, path, [NSString stringWithFormat:@"%@-%@", name, path], parent);
+        [parent.children addObject:node];
+        [stack addObject:node];
+    }
+    NSMutableArray<TreeNode *> *all = [NSMutableArray arrayWithObject:root];
+    for (NSUInteger i = 0; i < all.count; i++) {
+        [all addObjectsFromArray:all[i].children];
+        if (i > 0 && !all[i].children.count) leaves++;
+    }
+    if (!leaves) {
+        fprintf(stderr, "forkd: no tasks\n");
+        return nil;
+    }
+    if (leaves > 64) {
+        fprintf(stderr, "forkd: %d tasks; at most 64\n", leaves);
+        return nil;
+    }
+    return root;
+}
+
+static NSArray<TreeNode *> *treeNodes(TreeNode *root) {
+    NSMutableArray<TreeNode *> *all = [NSMutableArray arrayWithObject:root];
+    for (NSUInteger i = 0; i < all.count; i++) [all addObjectsFromArray:all[i].children];
+    return all;
+}
+
+// task text for the terminal: control characters shown as ?, cut to fit
+static NSString *taskForDisplay(NSString *text) {
+    NSMutableString *out = [NSMutableString string];
+    for (NSUInteger i = 0; i < text.length && out.length < 60; i++) {
+        unichar c = [text characterAtIndex:i];
+        [out appendString:c < 32 || c == 127 ? @"?" : [NSString stringWithCharacters:&c length:1]];
+    }
+    return text.length > 60 ? [out stringByAppendingString:@"..."] : out;
+}
+
+@interface TreeRun : NSObject
+@property NSString *agent, *test, *resolve;
+@property NSArray<NSString *> *protect;
+@property int agentTimeout, testTimeout;
+@property dispatch_semaphore_t slots;
+@end
+@implementation TreeRun
+@end
+
+// whether a conflicted file still holds git's markers
+static BOOL hasMarkers(NSString *file) {
+    NSString *text = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil];
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:@"<<<<<<< "] || [line hasPrefix:@">>>>>>> "] || [line isEqualToString:@"======="]) return YES;
+    }
+    return NO;
+}
+
+static BOOL nodeOK(TreeNode *n) {
+    return n.children.count ? n.passed : n.run.testExit == 0;
+}
+
+// A group whose children are all finished: merge them in, in file order, then test. A conflict stops it. A failing
+// test stops it when every child passed its own test (the merge broke something); when a child was already failing,
+// the failure isn't new and the group goes on upward, so the levels above, and finally the root, decide. --resolve gets
+// one attempt at a conflict, at a failure the merge caused, and at a failing root.
+static void runGroup(TreeNode *g, TreeRun *t) {
+    NSString *name = g.run.name, *logs = [sandboxDir(name) stringByAppendingPathComponent:@"race"];
+    [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    for (TreeNode *c in g.children) {
+        if (c.children.count && c.stopped) {
+            g.stopped = YES;
+            g.outcome = [NSString stringWithFormat:@"not merged: %@ stopped", c.run.name];
+            raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
+            return;
+        }
+    }
+    NSMutableArray<NSString *> *conflicted = [NSMutableArray array];
+    BOOL conflict = NO;
+    for (TreeNode *c in g.children) {
+        NSString *log = [logs stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%@.log", c.run.name]];
+        int rc = forkdRun(@[ @"merge", c.run.name ], log, 600);
+        NSString *out = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        if (rc == 0) continue;
+        if (rc != 1 || ![out containsString:@"CONFLICT ("]) {
+            g.stopped = YES;
+            g.outcome = [NSString stringWithFormat:@"merging %@ failed (race/merge-%@.log)", c.run.name, c.run.name];
+            raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
+            return;
+        }
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        for (NSString *line in [out componentsSeparatedByString:@"\n"]) {
+            NSString *l = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if ([l hasPrefix:@"CONFLICT ("]) [lines addObject:l];
+        }
+        if (!t.resolve) {
+            g.stopped = YES;
+            g.outcome = [NSString stringWithFormat:@"conflict merging %@: %@", c.run.name, [lines componentsJoinedByString:@"; "]];
+            raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
+            return;
+        }
+        conflict = YES;
+        raceSay([NSString stringWithFormat:@"%@: conflict merging %@, merged with markers for --resolve: %@", name, c.run.name, [lines componentsJoinedByString:@"; "]]);
+        forkdRun(@[ @"merge", c.run.name, @"--markers" ], [logs stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%@-markers.log", c.run.name]], 600);
+        for (NSString *l in lines) {
+            NSRange in = [l rangeOfString:@"Merge conflict in "];
+            if (in.location != NSNotFound) [conflicted addObject:[l substringFromIndex:NSMaxRange(in)]];
+        }
+    }
+    raceSay([NSString stringWithFormat:@"%@: merged %lu", name, (unsigned long)g.children.count]);
+    BOOL childrenOK = YES;
+    for (TreeNode *c in g.children) childrenOK = childrenOK && nodeOK(c);
+    if (!conflict) {
+        agentThenTest(g.run, nil, nil, nil, 0, @"test", t.test, t.testTimeout, t.protect);
+        if (g.run.testExit == 0) {
+            g.passed = YES;
+            g.outcome = @"merged, test passed";
+            return;
+        }
+        if (!childrenOK && g.parent) {
+            g.outcome = @"merged, test failed (a child was already failing; going on up)";
+            return;
+        }
+    }
+    NSString *why = conflict ? @"conflict" : @"test";
+    if (!t.resolve) {
+        g.stopped = YES;
+        g.outcome = g.parent ? @"stopped: its children passed, the test failed after merging them" : @"merged, test failed";
+        raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
+        return;
+    }
+    agentThenTest(g.run, @"resolve", t.resolve, @[ [@"FORKD_RESOLVE=" stringByAppendingString:why], [@"FORKD_TASK=" stringByAppendingString:g.text],
+                                                   [@"FORKD_TASK_PATH=" stringByAppendingString:g.path] ],
+                  t.agentTimeout, @"test-after-resolve", t.test, t.testTimeout, t.protect);
+    NSString *workspace = [sandboxDir(name) stringByAppendingPathComponent:@"workspace"];
+    NSMutableArray<NSString *> *marked = [NSMutableArray array];
+    for (NSString *file in conflicted) {
+        if (hasMarkers([workspace stringByAppendingPathComponent:file])) [marked addObject:file];
+    }
+    g.passed = g.run.testExit == 0 && !marked.count;
+    g.stopped = !g.passed;
+    g.outcome = g.passed ? [NSString stringWithFormat:@"resolved (%@), test passed", why]
+              : marked.count ? [NSString stringWithFormat:@"stopped: conflict markers left in %@ after --resolve", [marked componentsJoinedByString:@", "]]
+                             : [NSString stringWithFormat:@"stopped: test failed after --resolve (%@)", why];
+    raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
+}
+
+// a node is finished: when it was its group's last, the group runs, and so on upward
+static void treeFinished(TreeNode *n, TreeRun *t) {
+    TreeNode *g = n.parent;
+    if (!g) return;
+    BOOL last;
+    @synchronized(g) {
+        last = --g.pending == 0;
+    }
+    if (!last) return;
+    dispatch_semaphore_wait(t.slots, DISPATCH_TIME_FOREVER);
+    runGroup(g, t);
+    dispatch_semaphore_signal(t.slots);
+    treeFinished(g, t);
+}
+
+static void printTree(TreeNode *n) {
+    NSString *label = [[@"" stringByPaddingToLength:n.depth * 2 withString:@" " startingAtIndex:0] stringByAppendingString:n.run.name];
+    NSString *state;
+    if (n.children.count) {
+        state = n.outcome ?: @"not run";
+    } else {
+        Racer *r = n.run;
+        state = [NSString stringWithFormat:@"agent %@, test %@, +%d -%d", r.agentTimedOut ? @"timed out" : [NSString stringWithFormat:@"exit %d, %.0f s", r.agentExit, r.agentSeconds],
+                                           r.testTimedOut ? @"timed out" : r.testExit == 0 ? @"passed" : @"failed", r.added, r.removed];
+    }
+    printf("%-22s %s%s%s\n", label.UTF8String, state.UTF8String, n.text.length ? "   " : "", n.text.length ? [NSString stringWithFormat:@"\"%@\"", taskForDisplay(n.text)].UTF8String : "");
+    for (TreeNode *c in n.children) printTree(c);
+}
+
+static int cmdTree(int argc, char *argv[]) {
+    const char *base = NULL, *tasks = NULL, *agent = NULL, *test = NULL, *resolve = NULL, *setup = NULL, *name = "tree";
+    int jobs = 8, agentTimeout = 1800, testTimeout = 600;
+    NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!v && a[0] == '-') return usage();
+        if (strcmp(a, "--tasks") == 0) tasks = argv[++i];
+        else if (strcmp(a, "--agent") == 0) agent = argv[++i];
+        else if (strcmp(a, "--test") == 0) test = argv[++i];
+        else if (strcmp(a, "--resolve") == 0) resolve = argv[++i];
+        else if (strcmp(a, "--setup") == 0) setup = argv[++i];
+        else if (strcmp(a, "--name") == 0) name = argv[++i];
+        else if (strcmp(a, "--jobs") == 0) jobs = atoi(argv[++i]);
+        else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
+        else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
+        else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
+        else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
+        else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
+        else if (a[0] != '-' && !base) base = a;
+        else return usage();
+    }
+    if (!base || !tasks || !agent || !test || jobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
+    for (NSString *path in protect) {
+        if (!validProtectPath(path.UTF8String)) {
+            fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
+            return 2;
+        }
+    }
+    NSData *data = strcmp(tasks, "-") == 0 ? [NSFileHandle.fileHandleWithStandardInput readDataToEndOfFile] : [NSData dataWithContentsOfFile:@(tasks)];
+    if (!data) {
+        fprintf(stderr, "forkd: can't read %s\n", tasks);
+        return 2;
+    }
+    TreeNode *root = parseTasks(data, @(name));
+    if (!root) return 2;
+    NSArray<TreeNode *> *all = treeNodes(root);
+    NSString *setupCheckpoint = [NSString stringWithFormat:@"%s-setup", name];
+    NSMutableArray<NSString *> *taken = [NSMutableArray array];
+    for (TreeNode *n in all) {
+        if (isDirectory(sandboxDir(n.run.name).UTF8String) || isDirectory(snapshotDir(n.run.name).UTF8String)) [taken addObject:n.run.name];
+    }
+    if (setup && (isDirectory(sandboxDir(setupCheckpoint).UTF8String) || isDirectory(snapshotDir(setupCheckpoint).UTF8String))) [taken addObject:setupCheckpoint];
+    if (taken.count) {
+        fprintf(stderr, "forkd: %s already exist%s; pick another --name\n", [taken componentsJoinedByString:@", "].UTF8String, taken.count == 1 ? "s" : "");
+        return 2;
+    }
+
+    NSString *treeLog = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/tree-%d.log", getpid()]];
+    [NSFileManager.defaultManager createDirectoryAtPath:treeLog.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    BOOL (^step)(NSString *, NSArray<NSString *> *, int) = ^BOOL(NSString *what, NSArray<NSString *> *args, int timeout) {
+        int rc = forkdRun(args, treeLog, timeout);
+        if (rc == 0) return YES;
+        fprintf(stderr, "forkd: tree: %s failed (%s):\n%s", what.UTF8String, rc == -2 ? "timed out" : "exit status",
+                [NSString stringWithContentsOfFile:treeLog encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "");
+        return NO;
+    };
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    NSMutableArray<NSString *> *createArgs = [NSMutableArray arrayWithObjects:@"create", @(base), @"--name", @(name), nil];
+    for (NSString *h in allow) [createArgs addObjectsFromArray:@[ @"--allow-host", h ]];
+    for (NSString *sec in secrets) [createArgs addObjectsFromArray:@[ @"--secret", sec ]];
+    if (!step(@"creating the root sandbox", createArgs, 900)) return 1;
+    if (setup) {
+        struct timespec s;
+        clock_gettime(CLOCK_MONOTONIC, &s);
+        if (!step(@"the setup command", @[ @"run", @(name), @"--", @"sh", @"-c", @(setup) ], agentTimeout)) return 1;
+        // the root's diff, and so `merge <root>`, then starts after the setup, so what setup changed never reaches the repo
+        if (!step(@"checkpointing the setup", @[ @"checkpoint", @(name), @"--name", setupCheckpoint ], 900)) return 1;
+        NSString *meta = [NSString stringWithContentsOfFile:[sandboxDir(@(name)) stringByAppendingPathComponent:@"meta"] encoding:NSUTF8StringEncoding error:nil];
+        NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithObject:[@"snapshot=" stringByAppendingString:setupCheckpoint]];
+        for (NSString *line in [meta componentsSeparatedByString:@"\n"]) {
+            if (line.length && ![line hasPrefix:@"snapshot="]) [lines addObject:line];
+        }
+        writeMeta(sandboxDir(@(name)), [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+        raceSay([NSString stringWithFormat:@"setup done in %.0f s", msSince(s) / 1000]);
+    }
+    for (TreeNode *g in all) {
+        if (!g.children.count) continue;
+        NSMutableArray *forkArgs = [@[ @"fork", g.run.name, @"-n", [NSString stringWithFormat:@"%lu", (unsigned long)g.children.count] ] mutableCopy];
+        for (NSString *sec in secrets) [forkArgs addObjectsFromArray:@[ @"--secret", sec ]];
+        if (!step([NSString stringWithFormat:@"forking %@", g.run.name], forkArgs, 900)) return 1;
+        g.pending = (int)g.children.count;
+    }
+    NSArray<TreeNode *> *leaves = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"children.@count == 0"]];
+    raceSay([NSString stringWithFormat:@"%lu sandboxes ready in %.1f s; %lu tasks, up to %d at a time", (unsigned long)all.count, msSince(start) / 1000,
+                                       (unsigned long)leaves.count, jobs]);
+
+    TreeRun *t = [[TreeRun alloc] init];
+    t.agent = @(agent);
+    t.test = @(test);
+    t.resolve = resolve ? @(resolve) : nil;
+    t.protect = protect;
+    t.agentTimeout = agentTimeout;
+    t.testTimeout = testTimeout;
+    t.slots = dispatch_semaphore_create(jobs);
+    dispatch_group_t group = dispatch_group_create();
+    for (TreeNode *leaf in leaves) {
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            dispatch_semaphore_wait(t.slots, DISPATCH_TIME_FOREVER);
+            agentThenTest(leaf.run, @"agent", t.agent, @[ [@"FORKD_TASK=" stringByAppendingString:leaf.text], [@"FORKD_TASK_PATH=" stringByAppendingString:leaf.path] ],
+                          t.agentTimeout, @"test", t.test, t.testTimeout, t.protect);
+            dispatch_semaphore_signal(t.slots);
+            treeFinished(leaf, t);
+        });
+    }
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    unlink(treeLog.UTF8String);
+
+    for (TreeNode *n in all) diffStats(n.run);
+    printf("\ntree finished in %.0f s:\n\n", msSince(start) / 1000);
+    printTree(root);
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (TreeNode *n in all.reverseObjectEnumerator) [names addObject:n.run.name];
+    if (setup) [names addObject:setupCheckpoint];
+    if (root.passed) {
+        printf("\n%s passed. Its diff: forkd diff %s\nmerge it with: forkd merge %s\n", name, name, name);
+    } else {
+        printf("\n%s didn't pass. Logs are in each sandbox's race/ folder under %s\n", name, [forkdHome() stringByAppendingPathComponent:@"sandboxes"].UTF8String);
+    }
+    printf("remove them all with: forkd rm %s\n", [names componentsJoinedByString:@" "].UTF8String);
+    return root.passed ? 0 : 1;
 }
 
 static int cmdRm(int argc, char *argv[]) {
@@ -3981,6 +4347,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);
         if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
         if (strcmp(command, "race") == 0) return cmdRace(argc - 1, argv + 1);
+        if (strcmp(command, "tree") == 0) return cmdTree(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "daemon") == 0) return cmdDaemon(argc - 1, argv + 1);
         if (strcmp(command, "mcp") == 0) return cmdMcp();

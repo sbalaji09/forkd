@@ -78,3 +78,13 @@ forkd is not an agent framework (README, Non-goals). It never decides how to spl
 - **Merge cost grows with the tree.** Each merge hashes three trees; a tree of 64 leaves over a large repo pays that ~70 times. The persistent object store in LIMITS is the fix if it matters; measure first.
 - **Secrets and spending.** Every leaf and resolver gets its own placeholder through `fork`, as racers do. Spend is N agents plus resolvers, bounded only by the agent command's own flags, as in race.
 - **Depth and width.** At most 64 leaves (as race) and 8 levels; both checked before any sandbox exists.
+
+## Status: built (2026-12-16)
+
+Steps 1 to 5 are built and tested: `tests/merge/run.sh` (22 checks, 13 failed before step 1) and `tests/tree/run.sh` (28 checks). Steps 3 to 5 landed in one commit: `--resolve` and `--tasks -` are a few lines each inside the same group step.
+
+What differed from the plan:
+
+- **A failing group test doesn't always stop the tree.** One `--test` runs at every level, so a group usually fails while subtasks elsewhere in the tree aren't merged in yet. A group stops on its test only when every child passed its own test: then the merge itself broke something, which is the regression to catch at that level. When a child was already failing, the failure isn't new, and the group goes on up for the levels above (finally the root) to decide. Conflicts always stop the group. `--resolve` runs on a conflict, on a failure the merge caused, and on a failing root.
+- **With `--setup`, the root's diff starts after the setup.** The setup runs in the root, which is then checkpointed as `<name>-setup` and that checkpoint becomes the root's starting snapshot, so `forkd merge <root>` never carries what setup changed (race does the same with its racers).
+- **Task text on the terminal** has control characters shown as `?`, so a task line can't send escape sequences to the user's terminal.

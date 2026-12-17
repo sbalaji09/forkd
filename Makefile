@@ -34,13 +34,16 @@ race-test: forkd forkd-core
 merge-test:
 	tests/merge/run.sh
 
+tree-test: forkd forkd-core
+	tests/tree/run.sh
+
 keep-test: forkd forkd-core
 	tests/keep/run.sh
 
 mcp-test: forkd forkd-core
 	tests/mcp/compare.py
 
-.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test
+.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test
 
 bench: forkd forkd-core
 	bench/run.py
