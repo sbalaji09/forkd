@@ -147,9 +147,10 @@ SH
 "$FORKD" daemon --pool 1 > "$WORK/daemon.log" 2>&1 &
 daemon=$!
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
-wide='nohup sh curlloop.sh >/dev/null 2>&1 &
-nohup python3 tunnel.py >/dev/null 2>&1 &
+wide='nohup sh curlloop.sh >/tmp/curlloop.err 2>&1 &
+nohup python3 tunnel.py >/tmp/tunnel.err 2>&1 &
 for _ in $(seq 1 150); do grep -qs " 0 200$" /tmp/curl.log && grep -qs "^open HTTP/1.1 200" /tmp/tunnel.log && exit; sleep 0.1; done
+echo "in $(pwd):"; ls -la; echo "curl loop errors:"; cat /tmp/curlloop.err; echo "tunnel.py errors:"; cat /tmp/tunnel.err
 echo "curl.log (start end exit code):"; cat /tmp/curl.log; cat /tmp/tunnel.log; exit 1'
 narrow='start=$(date +%s.%N); echo "narrow run started $start"; sleep 4
 late() { awk -v t="$start" "\$1 > t" /tmp/curl.log; }
