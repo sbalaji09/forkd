@@ -194,6 +194,15 @@ forkd merge tree        # the whole result into my-app, when the root passed
 - **`--resolve "<command>"`** gives a stopped group one agent attempt: the conflicts are merged with markers, the command runs in the group with `FORKD_RESOLVE=conflict` or `test`, `--protect` paths are put back, and the test runs again. The group passes only if the test passes and no conflict markers remain. Without it, forkd stops and reports, since a conflict usually means the split put two subtasks in the same file.
 - **Search instead of split** (beam search: `race` repeated from the best few) is not built; it needs a ranking finer than pass or fail (M13-WORKTREES.md).
 
+**A real tree against one agent**, run 2026-12-16 with `bench/tree-trial.sh` (Claude Code, Haiku 5.5, `--setup` installing it once, `--protect test`, `--secret ANTHROPIC_API_KEY`). The task (`bench/tree-tasks/units`): three modules that must behave exactly like the npm packages `ms`, `bytes` and `camelcase`, without using them (120 tests generated from those packages), each exported from one shared `src/index.js`. The tree split it along the modules, two levels: "parsing" (durations, bytes) and "text" (case), with a Haiku resolver. The single agent got the whole task with the tree's total budget ($1.45 and 80 turns, against 3 leaves at $0.35 and 20 turns plus resolvers at $0.20 and 10).
+
+| | Passed | Wall time (after setup) | Cost | Conflicts |
+|---|---|---|---|---|
+| `forkd tree`, 3 leaves | yes, 121/121 | 83 s (54 s) | $0.022 | 2, both in `src/index.js`, both resolved by the resolver |
+| one agent, whole task | yes, 121/121 | 103 s (61 s) | $0.012 | none |
+
+Each leaf implemented its module and added its exports to `src/index.js` in 23–27 s; the three insertions conflicted at both levels, and the resolver merged them in 15 s and 9 s (at "parsing" its test still failed, since "text" wasn't merged yet, so it went on up; at the root it passed). `forkd merge tree` was one command and the repo passed all 121. **The tree wasn't better here.** It cost 1.8× as much, its 7 s lead after setup is one run each, within noise, and its `src/index.js` came out clumsier (the resolver kept both sides' exports, one of them twice) than the single agent's three lines. One agent can hold a task this size, so splitting only added two merges to resolve. A tree should pay off when the whole task is more than one agent finishes within its turns, and this run doesn't show that. Outputs and diffs: `bench/results/tree-2026-12-16/`. The key appeared in none of the 980 files of the run.
+
 Splits work best along module boundaries. Design and limits: [M13-WORKTREES.md](M13-WORKTREES.md), [LIMITS.md](LIMITS.md).
 
 ---

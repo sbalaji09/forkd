@@ -1,0 +1,33 @@
+setup done in 29 s
+6 sandboxes ready in 28.9 s; 3 tasks, up to 8 at a time
+tree-1-2: agent done in 23 s (exit 0)
+tree-1-2: test failed in 0 s
+tree-2-1: agent done in 24 s (exit 0)
+tree-2-1: test failed in 0 s
+tree-2: merged 1
+tree-2: test failed in 0 s
+tree-1-1: agent done in 27 s (exit 0)
+tree-1-1: test failed in 0 s
+tree-1: conflict merging tree-1-2, merged with markers for --resolve: CONFLICT (content): Merge conflict in src/index.js
+tree-1: merged 2
+tree-1: resolve done in 15 s (exit 0)
+tree-1: test-after-resolve failed in 0 s
+tree-1: resolved (conflict), test failed (a child was already failing; going on up)
+tree: conflict merging tree-2, merged with markers for --resolve: CONFLICT (content): Merge conflict in src/index.js
+tree: merged 2
+tree: resolve done in 9 s (exit 0)
+tree: test-after-resolve passed in 0 s
+tree: resolved (conflict), test passed
+
+tree finished in 83 s:
+
+tree                   resolved (conflict), test passed
+  tree-1               resolved (conflict), test failed (a child was already failing; going on up)   "parsing: durations and byte sizes"
+    tree-1-1           agent exit 0, 27 s, test failed, +69 -5   "Implement src/duration.js as README.md describes, and export..."
+    tree-1-2           agent exit 0, 23 s, test failed, +83 -5   "Implement src/bytes.js as README.md describes, and export it..."
+  tree-2               merged, test failed (a child was already failing; going on up)   "text"
+    tree-2-1           agent exit 0, 24 s, test failed, +109 -3   "Implement src/case.js as README.md describes, and export its..."
+
+tree passed. Its diff: forkd diff tree
+merge it with: forkd merge tree
+remove them all with: forkd rm tree-2-1 tree-1-2 tree-1-1 tree-2 tree-1 tree tree-setup

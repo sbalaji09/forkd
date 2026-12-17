@@ -1,0 +1,10 @@
+setup done in 42 s
+1 sandboxes ready in 42.1 s; running the agent in up to 8 at a time
+single-1: agent done in 60 s (exit 0)
+single-1: test passed in 0 s
+race finished in 103 s; ranked (passed first, then the smaller diff, then the faster agent):
+rank sandbox          test       agent              diff         files changed
+1    single-1         passed     exit 0, 60 s       +217 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+winner: single-1. Its diff:
+merge it with: forkd merge single-1
+remove the rest with: forkd rm single-1 single   (logs and diffs are in each sandbox's race/ folder)

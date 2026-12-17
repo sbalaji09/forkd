@@ -1,0 +1,11 @@
+tree: exit 0, 83 s
+single agent: exit 0, 103 s
+
+sandbox      log                        turns  cost      tests failing after
+single-1     agent.log                  7      $0.0117   0
+tree-1-1     agent.log                  8      $0.0062   65
+tree-1-2     agent.log                  6      $0.0052   89
+tree-2-1     agent.log                  6      $0.0051   85
+tree-1       resolve.log                6      $0.0032   35
+tree         resolve.log                5      $0.0019   0
+scanned 980 files, 0 occurrences
