@@ -24,10 +24,12 @@ for x in a b c; do
     echo "module.exports = () => 'wrong';" > "$M/src/$x.js"
     echo "require('node:test')('$x', () => require('node:assert').strictEqual(require('../src/$x')(), '$x'));" > "$M/test/$x.test.js"
 done
+echo modules > "$M/INDEX"
 cat > "$M/agent.sh" <<'AGENT'
 case $FORKD_TASK in
 "fix "?) x=${FORKD_TASK#fix }; echo "module.exports = () => '$x';" > src/$x.js ;;
 "a as "*) echo "module.exports = () => '${FORKD_TASK#a as }';" > src/a.js ;;
+"index "?) x=${FORKD_TASK#index }; echo "module.exports = () => '$x';" > src/$x.js; echo "$x" >> INDEX ;;
 esac
 AGENT
 commit "$M"
@@ -76,6 +78,15 @@ check "a resolver that keeps one side passes the root" "$rc $(grep -c '^res .*re
 check "...with that side in the file" "$(tr '\n' ' ' < "$S/res/workspace/NOTES")" "notes one end "
 "$F" tree "$N" --name lazy --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" --resolve "true" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "a resolver that leaves the markers doesn't, though the test passes" "$rc $(grep -c '^lazy .*stopped: conflict markers left in NOTES after --resolve' "$WORK/out")" "1 1"
+
+echo "--resolve at every level, below a root that needs the whole tree"
+printf 'first group\n  index a\n  index b\nsecond group\n  index c\n' > "$WORK/tasks"
+"$F" tree "$M" --name both --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" \
+    --resolve "sed -i '/^<<<<<<< /d; /^=======\$/d; /^>>>>>>> /d' INDEX" > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "a resolved group whose children were failing goes on up" \
+    "$(grep -c '^  both-1 .*resolved (conflict), test failed (a child was already failing; going on up)' "$WORK/out")" 1
+check "...and the root resolves its own conflict and passes" "$rc $(grep -c '^both .*resolved (conflict), test passed' "$WORK/out")" "0 1"
+check "...with every subtask's line in the shared file" "$(sort "$S/both/workspace/INDEX" | tr '\n' ' ')" "a b c modules "
 
 echo "task text reaches the agent only as FORKD_TASK"
 printf '%s' "\$(touch /workspace/pwned1) \`touch /workspace/pwned2\` 'single' \"double\" back\\slash\\n; touch /workspace/pwned3 \$(touch $WORK/pwned4)" > "$WORK/want"

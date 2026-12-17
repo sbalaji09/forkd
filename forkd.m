@@ -1669,11 +1669,15 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     for (NSString *file in conflicted) {
         if (hasMarkers([workspace stringByAppendingPathComponent:file])) [marked addObject:file];
     }
+    // after resolving, the test is judged as it would have been without a conflict: a failure only stops the group
+    // when every child passed, or at the root
     g.passed = g.run.testExit == 0 && !marked.count;
-    g.stopped = !g.passed;
+    BOOL goesOn = !g.passed && !marked.count && !childrenOK && g.parent;
+    g.stopped = !g.passed && !goesOn;
     g.outcome = g.passed ? [NSString stringWithFormat:@"resolved (%@), test passed", why]
               : marked.count ? [NSString stringWithFormat:@"stopped: conflict markers left in %@ after --resolve", [marked componentsJoinedByString:@", "]]
-                             : [NSString stringWithFormat:@"stopped: test failed after --resolve (%@)", why];
+              : goesOn ? [NSString stringWithFormat:@"resolved (%@), test failed (a child was already failing; going on up)", why]
+                       : [NSString stringWithFormat:@"stopped: test failed after --resolve (%@)", why];
     raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
 }
 
