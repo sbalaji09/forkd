@@ -273,15 +273,13 @@ These block real use or are already broken:
   *Fix:* `--include-ignored` flag, or `--include <path>`.
 - [ ] **Nested git repositories** (a subfolder with its own `.git`) become "Subproject commit" entries instead of their files, which `merge` can't apply meaningfully.
   *Fix:* detect and either recurse into them or skip with a warning.
-- [ ] **Not a true three-way merge.** `merge` applies a patch, so edits on both sides that are close together (within 3 lines) conflict even when a real three-way merge could combine them. It never silently produces a wrong result; it refuses.
-  *Fix:* per-file `git merge-file` with the snapshot as base, writing conflict markers or reporting them.
-- [ ] **No conflict resolution.** A conflict refuses the whole merge and lists files. There's no "merge what you can" or conflict markers.
-  *Fix:* comes with the three-way merge above; an agent could resolve markers (work trees, M13).
-- [ ] **Merged changes are left uncommitted** in the target repo, and there's no undo.
-  *Fix:* optional `--commit`; save the applied patch so `merge --undo` can reverse it.
-- [ ] **"Already merged" is detected by trying the patch in reverse.** If the parent changed the same files after the merge, a second merge reports a conflict instead.
-  *Fix:* record merges in `meta`.
+- [x] **Not a true three-way merge.** Fixed (M13): `merge` is `git merge-tree` over three snapshots (the sandbox's starting snapshot as base, the target's files as they are, the sandbox's), so edits close together but not overlapping combine, and add/add, modify/delete and content conflicts are named. Only the diff from the target's files to the merged tree is applied, so the target's own uncommitted edits and ignored files stay. Needs git 2.38 or later (checked).
+- [ ] **A conflict still refuses the whole merge into your repo.** `--markers` writes git's conflict markers instead, but only into a sandbox (a person or an agent resolves them there, then merges that sandbox); into your repo it is refused, so a half-merged state never lands there.
+- [ ] **Merged changes are left uncommitted** in the target repo. Each applied merge is saved as `~/.forkd/merges/<time>-<sandbox>.patch` and `merge` prints the `git apply -R` that reverses it; there's no `merge --undo`, and reversing fails if the merged files were edited since (as any reverse patch does). The saved patches are never cleaned up.
+  *Fix:* optional `--commit`.
+- [x] **"Already merged" was detected by trying the patch in reverse**, so a parent that changed the same files after the merge got a conflict. Fixed by the three-way merge: when the merged tree is the target's, it's already merged.
 - [x] **Merging into a parent sandbox with a running VM** isn't prevented. Fixed: `merge` takes both sandboxes' locks.
+- [ ] **A repo that changes during a merge is caught, but not atomically.** `merge` snapshots your repo, works out the merge, snapshots it again and refuses if anything changed; an edit in the moment between that second snapshot and the write can still be merged over (the patch then usually fails to apply, and nothing changes).
 - [ ] **`diff` doesn't lock,** on purpose, so you can watch an agent's progress. While the VM is writing, it may show a half-written file.
 - [ ] **`merge` brings in symlinks the agent created,** including ones pointing outside the repo (e.g. at `~/.ssh`). Nothing follows them automatically, but tools that later read them would. They show in `diff` as `new file mode 120000`.
   *Fix:* refuse or warn on symlinks whose target is absolute or leaves the repo.

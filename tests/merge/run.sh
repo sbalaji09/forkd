@@ -1,0 +1,101 @@
+#!/bin/sh
+# forkd merge as a three-way merge (M13-WORKTREES.md step 1). No VM: each check edits sandbox workspaces from the host.
+# Builds its own forkd with -DFORKD_TESTING for the check that changes the repo during a merge.
+# usage: tests/merge/run.sh
+set -u
+cd "$(dirname "$0")/../.."
+WORK=$(mktemp -d /tmp/fkmerge.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/bin"
+clang -O2 -Wall forkd.c run.c -o "$WORK/bin/forkd" || exit 1
+clang -fobjc-arc -Wall -DFORKD_TESTING -framework Foundation -framework Virtualization -framework Network -framework Security \
+    forkd.m run.c -o "$WORK/bin/forkd-core" || exit 1
+codesign -s - --entitlements forkd.entitlements -f "$WORK/bin/forkd-core" 2>/dev/null
+F=$WORK/bin/forkd
+export FORKD_HOME=$WORK/home
+S=$FORKD_HOME/sandboxes
+passed=0 failed=0
+check() { if [ "$2" = "$3" ]; then echo "ok    $1"; passed=$((passed + 1)); else echo "FAIL  $1 (got '$2', want '$3')"; failed=$((failed + 1)); fi; }
+lines() { tr '\n' ' ' < "$1"; }
+# repo NAME: a fresh committed repo with f (lines 1-6), g and a .gitignore for .env and node_modules
+repo() {
+    R=$WORK/$1
+    mkdir -p "$R"
+    printf '1\n2\n3\n4\n5\n6\n' > "$R/f"
+    printf 'g\n' > "$R/g"
+    printf '.env\nnode_modules/\n' > "$R/.gitignore"
+    (cd "$R" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base)
+}
+edit() { sed -i '' "$2" "$1"; }
+
+echo "sandbox into sandbox"
+repo r1
+"$F" create "$WORK/r1" --name p >/dev/null 2>&1
+"$F" fork p -n 3 >/dev/null 2>&1
+edit "$S/p/workspace/f" 's/^2$/PARENT/'
+edit "$S/p-1/workspace/f" 's/^4$/CHILD/'
+"$F" merge p-1 > "$WORK/out" 2>&1; rc=$?
+check "edits two lines apart in the parent and the child merge cleanly" "$rc $(lines "$S/p/workspace/f")" "0 1 PARENT 3 CHILD 5 6 "
+edit "$S/p/workspace/f" 's/^6$/PARENT-AGAIN/'
+"$F" merge p-1 > "$WORK/out" 2>&1; rc=$?
+check "merging it again is a no-op, though the parent edited the same file since" "$rc $(cat "$WORK/out")" "0 p-1 is already merged into p"
+cp "$S/p/workspace/f" "$WORK/p-f"
+edit "$S/p-2/workspace/f" 's/^2$/OTHER/'
+printf 'two\n' > "$S/p-2/workspace/new"
+printf 'one\n' > "$S/p/workspace/new"
+"$F" merge p-2 > "$WORK/out" 2>&1; rc=$?
+check "the same line changed on both sides is refused" $rc 1
+check "...naming it a content conflict" "$(grep -c 'CONFLICT (content): Merge conflict in f' "$WORK/out")" 1
+check "...and a file added on both sides an add/add conflict" "$(grep -c 'CONFLICT (add/add): Merge conflict in new' "$WORK/out")" 1
+check "...and nothing in the parent changes" "$(cmp -s "$WORK/p-f" "$S/p/workspace/f" && cat "$S/p/workspace/new")" one
+rm "$S/p-3/workspace/g"
+printf 'parent changed g\n' > "$S/p/workspace/g"
+"$F" merge p-3 > "$WORK/out" 2>&1; rc=$?
+check "deleting a file the parent changed is a modify/delete conflict" "$rc $(grep -c 'CONFLICT (modify/delete): g deleted in p-3 and modified in p' "$WORK/out")" "1 1"
+"$F" merge p-2 --markers > "$WORK/out" 2>&1; rc=$?
+check "--markers merges with the conflicts marked, labelled with both sandboxes, and exits 1" \
+    "$rc $(grep -c -e '^<<<<<<< p$' -e '^=======$' -e '^>>>>>>> p-2$' "$S/p/workspace/f")" "1 3"
+check "...and says which" "$(grep -c 'CONFLICT (content)' "$WORK/out")" 1
+
+echo "sandbox into your repo"
+repo r2
+"$F" create "$WORK/r2" --name c >/dev/null 2>&1
+edit "$S/c/workspace/f" 's/^5$/SANDBOX/'
+printf 'added by the sandbox\n' > "$S/c/workspace/h"
+edit "$WORK/r2/f" 's/^1$/MINE/'
+printf 'my edit\n' > "$WORK/r2/g"
+printf 'SECRET=1\n' > "$WORK/r2/.env"
+mkdir -p "$WORK/r2/node_modules/x" && printf 'dep\n' > "$WORK/r2/node_modules/x/index.js"
+cp -R "$WORK/r2" "$WORK/r2-before"
+"$F" merge c --markers > "$WORK/out" 2>&1; rc=$?
+check "--markers is refused into your repo" "$rc $(cmp -s "$WORK/r2/f" "$WORK/r2-before/f" && echo unchanged)" "2 unchanged"
+"$F" merge c > "$WORK/out" 2>&1; rc=$?
+check "the merge applies" $rc 0
+check "...keeping your uncommitted edit in the same file, merged" "$(lines "$WORK/r2/f")" "MINE 2 3 4 SANDBOX 6 "
+check "...your uncommitted edit in a file the sandbox didn't touch" "$(cat "$WORK/r2/g")" "my edit"
+check "...and your ignored files" "$(cat "$WORK/r2/.env" "$WORK/r2/node_modules/x/index.js" | tr '\n' ' ')" "SECRET=1 dep "
+check "...and adds the sandbox's new file" "$(cat "$WORK/r2/h")" "added by the sandbox"
+patch=$(ls "$FORKD_HOME"/merges/*-c.patch 2>/dev/null)
+check "the applied change is saved" "$(echo "$patch" | grep -c '\.patch$')" 1
+undo=$(sed -n "s/^to undo it: //p" "$WORK/out")
+check "...and the command to reverse it is printed" "$undo" "git -C '$(cd "$WORK/r2" && pwd -P)' apply -R '$patch'"
+sh -c "$undo"
+check "...which puts your repo back exactly" "$(diff -r -x .git "$WORK/r2-before" "$WORK/r2" >/dev/null && echo same)" same
+
+repo r3
+"$F" create "$WORK/r3" --name d >/dev/null 2>&1
+edit "$S/d/workspace/f" 's/^5$/SANDBOX/'
+FORKD_TEST_MERGE_HOOK="printf 'typed during the merge\n' > '$WORK/r3/g'" "$F" merge d > "$WORK/out" 2>&1; rc=$?
+check "a repo that changes while merging is refused" "$rc $(grep -c 'changed while merging' "$WORK/out")" "1 1"
+check "...and not overwritten" "$(cat "$WORK/r3/g") $(lines "$WORK/r3/f")" "typed during the merge 1 2 3 4 5 6 "
+check "...and no patch is left saved for it" "$(ls "$FORKD_HOME"/merges/ | grep -c -- '-d\.patch$')" 0
+
+echo "git version"
+mkdir -p "$WORK/oldgit"
+printf '#!/bin/sh\necho "git version 2.37.1"\n' > "$WORK/oldgit/git" && chmod +x "$WORK/oldgit/git"
+PATH="$WORK/oldgit:$PATH" "$F" merge d > "$WORK/out" 2>&1; rc=$?
+check "git older than 2.38 gets a clear error" "$rc $(grep -c 'needs git 2.38 or later' "$WORK/out")" "2 1"
+
+echo
+echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]

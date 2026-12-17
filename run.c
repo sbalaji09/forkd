@@ -43,7 +43,7 @@ int usage(void) {
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>] [--secret NAME[=host]]\n"
             "  forkd diff <sandbox>\n"
-            "  forkd merge <sandbox> [--dry-run]\n"
+            "  forkd merge <sandbox> [--dry-run] [--markers]\n"
             "  forkd rm [--force] <sandbox-or-checkpoint>...\n"
             "  forkd gc [--dry-run]\n"
             "  forkd race <base-or-dir> -n <count> --agent <command> --test <command> [--setup <command>] [--protect <path>]...\n"

@@ -939,7 +939,8 @@ static void freeEnv(char **envp, NSUInteger extraCount) {
     free(envp);
 }
 
-static NSString *runCapture(NSString *dir, char *argv[], char *envp[]) {
+// stdout of argv, trimmed; nil when it can't run, or when it exits non-zero and status is NULL (else status gets the exit)
+static NSString *runCapture(NSString *dir, char *argv[], char *envp[], int *status) {
     int out[2];
     if (pipe(out) != 0) return nil;
     int devnull = open("/dev/null", O_WRONLY);
@@ -950,7 +951,9 @@ static NSString *runCapture(NSString *dir, char *argv[], char *envp[]) {
     NSFileHandle *reader = [[NSFileHandle alloc] initWithFileDescriptor:out[0] closeOnDealloc:YES];
     if (rc != 0) return nil;
     NSData *data = [reader readDataToEndOfFile];
-    if (waitFor(pid) != 0) return nil;
+    int exit = waitFor(pid);
+    if (status) *status = exit;
+    else if (exit != 0) return nil;
     NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
@@ -963,7 +966,7 @@ static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) 
     NSString *tree = nil;
     if (runIn(workTree, add, envp, YES) == 0) {
         mark("add");
-        tree = runCapture(workTree, writeTree, envp);
+        tree = runCapture(workTree, writeTree, envp, NULL);
         mark("writetree");
     }
     freeEnv(envp, vars.count);
@@ -1031,12 +1034,27 @@ static int cmdDiff(int argc, char *argv[]) {
     return files > 0 ? 1 : 0;
 }
 
+// git merge-tree --write-tree arrived in 2.38
+static BOOL gitCanMerge(void) {
+    char *version[] = { "git", "--version", NULL };
+    NSString *out = runCapture(forkdHome(), version, NULL, NULL);
+    int major = 0, minor = 0;
+    if (out && sscanf(out.UTF8String, "git version %d.%d", &major, &minor) == 2 && (major > 2 || (major == 2 && minor >= 38))) return YES;
+    fprintf(stderr, "forkd: merge needs git 2.38 or later (for merge-tree --write-tree); found %s\n", out.length ? out.UTF8String : "no git");
+    return NO;
+}
+
+// A three-way merge of a sandbox into its target (its parent sandbox, or the repo it was created from), with the
+// snapshot it started from as the base, by git merge-tree over the three trees. Only the diff from the target's files as
+// they are to the merged tree is applied, so the target's other edits and its ignored files stay as they were.
 static int cmdMerge(int argc, char *argv[]) {
     const char *name = NULL;
-    BOOL dryRun = NO;
+    BOOL dryRun = NO, markers = NO;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--dry-run") == 0) {
             dryRun = YES;
+        } else if (strcmp(argv[i], "--markers") == 0) {
+            markers = YES;
         } else if (!name && argv[i][0] != '-') {
             name = argv[i];
         } else {
@@ -1063,55 +1081,126 @@ static int cmdMerge(int argc, char *argv[]) {
         fprintf(stderr, "forkd: '%s' has nowhere to merge into ('%s' no longer exists)\n", name, targetLabel.UTF8String);
         return 2;
     }
-    if (lockAndPause(name, "merge") < 0 || (parent && lockAndPause(parent.UTF8String, "merge") < 0)) return 1;
-
-    NSString *tmpDir = [forkdHome() stringByAppendingPathComponent:@"tmp"];
-    [NSFileManager.defaultManager createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *patch = [tmpDir stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%d.patch", getpid()]];
-    FILE *patchFile = fopen(patch.UTF8String, "w");
-    if (!patchFile) {
-        fprintf(stderr, "forkd: %s: %s\n", patch.UTF8String, strerror(errno));
+    if (markers && !parent) {
+        fprintf(stderr, "forkd: --markers only merges into a sandbox, never into your repo (%s)\n", target.UTF8String);
         return 2;
     }
-    int files = writeDiff(original, workspace, patchFile, YES, NO);
-    fclose(patchFile);
-    if (files <= 0) {
-        unlink(patch.UTF8String);
-        if (files == 0) printf("%s has no changes to merge\n", name);
-        return files == 0 ? 0 : 2;
-    }
+    if (!gitCanMerge()) return 2;
+    if (lockAndPause(name, "merge") < 0 || (parent && lockAndPause(parent.UTF8String, "merge") < 0)) return 1;
 
-    NSDictionary *vars = @{ @"GIT_CEILING_DIRECTORIES" : target.stringByDeletingLastPathComponent };
+    NSString *tmp = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/merge-%d", getpid()]];
+    [NSFileManager.defaultManager createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *gitDir = [tmp stringByAppendingPathComponent:@"repo.git"];
+    // the labels conflict markers and messages show: the two sandbox names, or "repo" for the user's repo
+    NSString *ours = parent ?: [@(name) isEqualToString:@"repo"] ? @"repo-target" : @"repo";
+    NSDictionary *vars = @{ @"GIT_DIR" : gitDir, @"GIT_AUTHOR_NAME" : @"forkd", @"GIT_AUTHOR_EMAIL" : @"forkd@localhost",
+                            @"GIT_COMMITTER_NAME" : @"forkd", @"GIT_COMMITTER_EMAIL" : @"forkd@localhost",
+                            @"GIT_AUTHOR_DATE" : @"2000-01-01T00:00:00Z", @"GIT_COMMITTER_DATE" : @"2000-01-01T00:00:00Z" };
     char **envp = envWith(vars);
-
-    char *patchPath = (char *)patch.UTF8String;
-    char *check[] = { "git", "apply", "--check", "--whitespace=nowarn", patchPath, NULL };
-    char *reverseCheck[] = { "git", "apply", "--check", "--reverse", "--whitespace=nowarn", patchPath, NULL };
-    char *apply[] = { "git", "apply", "--whitespace=nowarn", patchPath, NULL };
-
-    int result;
-    if (runIn(target, check, envp, YES) != 0) {
-        if (runIn(target, reverseCheck, envp, YES) == 0) {
+    NSString *(^git)(NSArray<NSString *> *, int *) = ^NSString *(NSArray<NSString *> *args, int *status) {
+        char **gargv = calloc(args.count + 2, sizeof(char *));
+        gargv[0] = "git";
+        for (NSUInteger i = 0; i < args.count; i++) gargv[i + 1] = (char *)args[i].UTF8String;
+        NSString *out = runCapture(tmp, gargv, envp, status);
+        free(gargv);
+        return out;
+    };
+    int result = 2;
+    NSString *baseTree, *oursTree, *theirsTree, *b, *o, *t, *merged;
+    int status = -1;
+    if (!git(@[ @"init", @"-q", @"--bare", gitDir ], NULL) ||
+        !(baseTree = gitTree(gitDir, original, [tmp stringByAppendingPathComponent:@"base.index"])) ||
+        !(oursTree = gitTree(gitDir, target, [tmp stringByAppendingPathComponent:@"ours.index"])) ||
+        !(theirsTree = gitTree(gitDir, workspace, [tmp stringByAppendingPathComponent:@"theirs.index"]))) {
+        goto done;
+    }
+    if ([theirsTree isEqualToString:baseTree]) {
+        printf("%s has no changes to merge\n", name);
+        result = 0;
+        goto done;
+    }
+    if (!(b = git(@[ @"commit-tree", baseTree, @"-m", @"base" ], NULL)) ||
+        !(o = git(@[ @"commit-tree", oursTree, @"-p", b, @"-m", ours ], NULL)) ||
+        !(t = git(@[ @"commit-tree", theirsTree, @"-p", b, @"-m", @(name) ], NULL)) ||
+        !git(@[ @"update-ref", [@"refs/heads/" stringByAppendingString:ours], o ], NULL) ||
+        !git(@[ @"update-ref", [@"refs/heads/" stringByAppendingString:@(name)], t ], NULL)) {
+        fprintf(stderr, "forkd: git couldn't record the three sides of the merge\n");
+        goto done;
+    }
+    merged = git(@[ @"-c", @"core.quotepath=off", @"merge-tree", @"--write-tree", @"--name-only", ours, @(name) ], &status);
+    if (!merged || (status != 0 && status != 1)) {
+        fprintf(stderr, "forkd: git merge-tree failed (exit %d)\n", status);
+        goto done;
+    }
+    {
+        NSArray<NSString *> *lines = [merged componentsSeparatedByString:@"\n"];
+        NSString *mergedTree = lines.firstObject;
+        NSMutableArray<NSString *> *conflicts = [NSMutableArray array];
+        for (NSString *line in lines) {
+            if ([line hasPrefix:@"CONFLICT ("]) [conflicts addObject:line];
+        }
+        if (status == 0 && [mergedTree isEqualToString:oursTree]) {
             printf("%s is already merged into %s\n", name, targetLabel.UTF8String);
             result = 0;
-        } else {
-            runIn(target, check, envp, NO);
-            fprintf(stderr, "forkd: can't merge %s into %s: the files above were also changed in %s. Nothing was changed.\n",
-                    name, targetLabel.UTF8String, targetLabel.UTF8String);
-            result = 1;
+            goto done;
         }
-    } else if (dryRun) {
-        printf("%s merges cleanly into %s (%d file%s)\n", name, targetLabel.UTF8String, files, files == 1 ? "" : "s");
-        result = 0;
-    } else if (runIn(target, apply, envp, NO) == 0) {
-        printf("merged %s into %s (%d file%s)\n", name, targetLabel.UTF8String, files, files == 1 ? "" : "s");
-        result = 0;
-    } else {
-        fprintf(stderr, "forkd: applying %s to %s failed\n", name, targetLabel.UTF8String);
-        result = 1;
+        if (conflicts.count && (!markers || dryRun)) {
+            fprintf(stderr, "forkd: can't merge %s into %s without conflicts:\n", name, targetLabel.UTF8String);
+            for (NSString *c in conflicts) fprintf(stderr, "  %s\n", c.UTF8String);
+            fprintf(stderr, "Nothing was changed.%s\n", parent && !dryRun ? " (--markers writes the conflicts into the files for resolving)" : "");
+            result = 1;
+            goto done;
+        }
+        NSString *changes = git(@[ @"diff", @"--name-only", oursTree, mergedTree ], NULL);
+        NSUInteger files = changes.length ? [changes componentsSeparatedByString:@"\n"].count : 0;
+        if (dryRun) {
+            printf("%s merges cleanly into %s (%lu file%s)\n", name, targetLabel.UTF8String, (unsigned long)files, files == 1 ? "" : "s");
+            result = 0;
+            goto done;
+        }
+        NSString *patches = [forkdHome() stringByAppendingPathComponent:@"merges"];
+        [NSFileManager.defaultManager createDirectoryAtPath:patches withIntermediateDirectories:YES attributes:nil error:nil];
+        char stamp[32];
+        time_t now = time(NULL);
+        strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
+        NSString *patch = [patches stringByAppendingPathComponent:[NSString stringWithFormat:@"%s-%s.patch", stamp, name]];
+        if (!git(@[ @"diff", @"--binary", @"--full-index", [@"--output=" stringByAppendingString:patch], oursTree, mergedTree ], NULL)) {
+            fprintf(stderr, "forkd: couldn't save the merge to %s\n", patch.UTF8String);
+            goto done;
+        }
+        // the target's files were read before the merge was worked out; if they changed since, the patch is stale
+#ifdef FORKD_TESTING
+        if (getenv("FORKD_TEST_MERGE_HOOK")) system(getenv("FORKD_TEST_MERGE_HOOK"));
+#endif
+        NSString *again = gitTree(gitDir, target, [tmp stringByAppendingPathComponent:@"ours.index"]);
+        if (![again isEqualToString:oursTree]) {
+            fprintf(stderr, "forkd: %s changed while merging %s into it; nothing was changed. Run merge again.\n", targetLabel.UTF8String, name);
+            unlink(patch.UTF8String);
+            result = 1;
+            goto done;
+        }
+        NSDictionary *applyVars = @{ @"GIT_CEILING_DIRECTORIES" : target.stringByDeletingLastPathComponent };
+        char **applyEnv = envWith(applyVars);
+        char *apply[] = { "git", "apply", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
+        int applied = runIn(target, apply, applyEnv, NO);
+        freeEnv(applyEnv, applyVars.count);
+        if (applied != 0) {
+            fprintf(stderr, "forkd: applying %s to %s failed\n", name, targetLabel.UTF8String);
+            unlink(patch.UTF8String);
+            result = 1;
+            goto done;
+        }
+        printf("merged %s into %s (%lu file%s)\n", name, targetLabel.UTF8String, (unsigned long)files, files == 1 ? "" : "s");
+        if (conflicts.count) {
+            printf("with conflicts, marked in the files:\n");
+            for (NSString *c in conflicts) printf("  %s\n", c.UTF8String);
+        }
+        printf("to undo it: git -C '%s' apply -R '%s'\n", target.UTF8String, patch.UTF8String);
+        result = conflicts.count ? 1 : 0;
     }
+done:
     freeEnv(envp, vars.count);
-    unlink(patch.UTF8String);
+    removeTree(tmp);
     return result;
 }
 
