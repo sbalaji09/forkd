@@ -138,7 +138,7 @@ PY
 cat > "$FORKD_HOME/sandboxes/keeper/workspace/curlloop.sh" <<'SH'
 while true; do
     start=$(date +%s.%N)
-    code=$(curl -s -m 5 -o /dev/null -w "%{http_code}" https://www.cloudflare.com/)
+    code=$(curl -s -m 3 -o /dev/null -w "%{http_code}" https://www.cloudflare.com/)
     rc=$?
     echo "$start $(date +%s.%N) $rc $code" >> /tmp/curl.log
     sleep 0.5
@@ -149,15 +149,20 @@ daemon=$!
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
 wide='nohup sh curlloop.sh >/dev/null 2>&1 &
 nohup python3 tunnel.py >/dev/null 2>&1 &
-sleep 4; grep -q " 200$" /tmp/curl.log && grep -q "^open HTTP/1.1 200" /tmp/tunnel.log'
-narrow='echo "narrow run started $(date +%s.%N)"; : > /tmp/curl.log; sleep 4; why=
-grep -q . /tmp/curl.log || why="$why, no curl attempt finished"
-! grep -q " 200$" /tmp/curl.log || why="$why, a curl got 200"
+for _ in $(seq 1 150); do grep -qs " 0 200$" /tmp/curl.log && grep -qs "^open HTTP/1.1 200" /tmp/tunnel.log && exit; sleep 0.1; done
+echo "curl.log (start end exit code):"; cat /tmp/curl.log; cat /tmp/tunnel.log; exit 1'
+narrow='start=$(date +%s.%N); echo "narrow run started $start"; sleep 4
+late() { awk -v t="$start" "\$1 > t" /tmp/curl.log; }
+for _ in $(seq 1 60); do late | grep -q . && grep -q closed /tmp/tunnel.log && break; sleep 0.1; done
+why=
+late | grep -q . || why="$why, no curl attempt started after the narrowing finished"
+! late | grep -q " 0 200$" || why="$why, a curl started after the narrowing got 200"
 grep -q closed /tmp/tunnel.log || why="$why, the tunnel stayed open"
 [ -z "$why" ] && exit
 echo "failed: ${why#, }"; echo "curl.log (start end exit code):"; cat /tmp/curl.log; cat /tmp/tunnel.log; exit 1'
-if ! "$FORKD" run keeper --allow-host www.cloudflare.com -- sh -c "$wide" >/dev/null 2>&1; then
+if ! "$FORKD" run keeper --allow-host www.cloudflare.com -- sh -c "$wide" > "$WORK/wide.out" 2>&1; then
     echo "FAIL  background process loses access after a narrower run   (setup: wide run couldn't reach www.cloudflare.com)"
+    sed 's/^/      /' "$WORK/wide.out"
     failed=$((failed + 1))
 elif "$FORKD" run keeper -- sh -c "$narrow" > "$WORK/narrow.out" 2>&1; then
     echo "ok    background process loses access after a narrower run"
@@ -181,6 +186,7 @@ out = subprocess.run([sys.argv[1], "mcp"], input="".join(json.dumps(l) + "\n" fo
 texts = {r["id"]: r["result"]["content"][0]["text"] for r in map(json.loads, out.splitlines()) if r["id"]}
 if not texts.get(1, "").startswith("exit code: 0"):
     print("setup: wide run couldn't reach www.cloudflare.com")
+    print(texts.get(1, "no reply to the wide run"))
     sys.exit(1)
 if not texts.get(2, "").startswith("exit code: 0"):
     print(texts.get(2, "no reply to the narrow run"))
