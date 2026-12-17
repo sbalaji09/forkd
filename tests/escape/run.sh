@@ -128,33 +128,48 @@ SANDBOX=victim
 echo "kept VM (daemon)"
 "$FORKD" create "$WORK/repo" --name keeper >/dev/null 2>&1
 cat > "$FORKD_HOME/sandboxes/keeper/workspace/tunnel.py" <<'PY'
-import socket
+import socket, time
 s = socket.create_connection(("127.0.0.1", 3128))
 s.sendall(b"CONNECT www.cloudflare.com:443 HTTP/1.1\r\nHost: www.cloudflare.com:443\r\n\r\n")
 open("/tmp/tunnel.log", "w").write("open " + s.recv(1024).split(b"\r\n")[0].decode() + "\n")
 s.recv(1024)
-open("/tmp/tunnel.log", "a").write("closed\n")
+open("/tmp/tunnel.log", "a").write("closed %.3f\n" % time.time())
 PY
+cat > "$FORKD_HOME/sandboxes/keeper/workspace/curlloop.sh" <<'SH'
+while true; do
+    start=$(date +%s.%N)
+    code=$(curl -s -m 5 -o /dev/null -w "%{http_code}" https://www.cloudflare.com/)
+    rc=$?
+    echo "$start $(date +%s.%N) $rc $code" >> /tmp/curl.log
+    sleep 0.5
+done
+SH
 "$FORKD" daemon --pool 1 > "$WORK/daemon.log" 2>&1 &
 daemon=$!
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
-wide='nohup sh -c "while true; do curl -s -m 5 -o /dev/null -w \"%{http_code}\n\" https://www.cloudflare.com/ >> /tmp/curl.log; sleep 0.5; done" >/dev/null 2>&1 &
+wide='nohup sh curlloop.sh >/dev/null 2>&1 &
 nohup python3 tunnel.py >/dev/null 2>&1 &
-sleep 4; grep -q 200 /tmp/curl.log && grep -q "^open HTTP/1.1 200" /tmp/tunnel.log'
-narrow=': > /tmp/curl.log; sleep 4; grep -q . /tmp/curl.log && ! grep -q 200 /tmp/curl.log && grep -q closed /tmp/tunnel.log'
+sleep 4; grep -q " 200$" /tmp/curl.log && grep -q "^open HTTP/1.1 200" /tmp/tunnel.log'
+narrow='echo "narrow run started $(date +%s.%N)"; : > /tmp/curl.log; sleep 4; why=
+grep -q . /tmp/curl.log || why="$why, no curl attempt finished"
+! grep -q " 200$" /tmp/curl.log || why="$why, a curl got 200"
+grep -q closed /tmp/tunnel.log || why="$why, the tunnel stayed open"
+[ -z "$why" ] && exit
+echo "failed: ${why#, }"; echo "curl.log (start end exit code):"; cat /tmp/curl.log; cat /tmp/tunnel.log; exit 1'
 if ! "$FORKD" run keeper --allow-host www.cloudflare.com -- sh -c "$wide" >/dev/null 2>&1; then
     echo "FAIL  background process loses access after a narrower run   (setup: wide run couldn't reach www.cloudflare.com)"
     failed=$((failed + 1))
-elif "$FORKD" run keeper -- sh -c "$narrow" >/dev/null 2>&1; then
+elif "$FORKD" run keeper -- sh -c "$narrow" > "$WORK/narrow.out" 2>&1; then
     echo "ok    background process loses access after a narrower run"
     passed=$((passed + 1))
 else
-    echo "FAIL  background process loses access after a narrower run   (it kept access)"
+    echo "FAIL  background process loses access after a narrower run   ($(grep '^failed: ' "$WORK/narrow.out" | cut -c9-))"
+    sed 's/^/      /' "$WORK/narrow.out"
     failed=$((failed + 1))
 fi
 "$FORKD" create "$WORK/repo" --name keeper-mcp >/dev/null 2>&1
-cp "$FORKD_HOME/sandboxes/keeper/workspace/tunnel.py" "$FORKD_HOME/sandboxes/keeper-mcp/workspace/"
-if WIDE=$wide NARROW=$narrow python3 - "$FORKD" <<'PY'
+cp "$FORKD_HOME/sandboxes/keeper/workspace/tunnel.py" "$FORKD_HOME/sandboxes/keeper/workspace/curlloop.sh" "$FORKD_HOME/sandboxes/keeper-mcp/workspace/"
+if WIDE=$wide NARROW=$narrow python3 - "$FORKD" > "$WORK/mcp.out" <<'PY'
 import json, os, subprocess, sys
 calls = [{"sandbox": "keeper-mcp", "command": os.environ["WIDE"], "allow_hosts": ["www.cloudflare.com"]},
          {"sandbox": "keeper-mcp", "command": os.environ["NARROW"]}]
@@ -164,13 +179,19 @@ lines += [{"jsonrpc": "2.0", "id": i + 1, "method": "tools/call", "params": {"na
 out = subprocess.run([sys.argv[1], "mcp"], input="".join(json.dumps(l) + "\n" for l in lines),
                      capture_output=True, text=True, timeout=120).stdout
 texts = {r["id"]: r["result"]["content"][0]["text"] for r in map(json.loads, out.splitlines()) if r["id"]}
-sys.exit(0 if texts.get(1, "").startswith("exit code: 0") and texts.get(2, "").startswith("exit code: 0") else 1)
+if not texts.get(1, "").startswith("exit code: 0"):
+    print("setup: wide run couldn't reach www.cloudflare.com")
+    sys.exit(1)
+if not texts.get(2, "").startswith("exit code: 0"):
+    print(texts.get(2, "no reply to the narrow run"))
+    sys.exit(1)
 PY
 then
     echo "ok    background process loses access after a narrower run (through forkd mcp)"
     passed=$((passed + 1))
 else
-    echo "FAIL  background process loses access after a narrower run (through forkd mcp)"
+    echo "FAIL  background process loses access after a narrower run (through forkd mcp)   ($(grep -E '^(failed: |setup: )' "$WORK/mcp.out" | sed 's/^failed: //'))"
+    sed 's/^/      /' "$WORK/mcp.out"
     failed=$((failed + 1))
 fi
 kill "$daemon"
