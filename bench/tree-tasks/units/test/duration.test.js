@@ -1,0 +1,66 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const m = require('../src/duration');
+
+const cases = [
+  ["parseDuration",["100"],100],
+  ["parseDuration",["2 days"],172800000],
+  ["parseDuration",["1d"],86400000],
+  ["parseDuration",["10h"],36000000],
+  ["parseDuration",["2.5 hrs"],9000000],
+  ["parseDuration",["2h"],7200000],
+  ["parseDuration",["1m"],60000],
+  ["parseDuration",["5s"],5000],
+  ["parseDuration",["1y"],31557600000],
+  ["parseDuration",["100ms"],100],
+  ["parseDuration",["-3 days"],-259200000],
+  ["parseDuration",["-1h"],-3600000],
+  ["parseDuration",["-200"],-200],
+  ["parseDuration",[".5ms"],0.5],
+  ["parseDuration",["1 week"],604800000],
+  ["parseDuration",["3 weeks"],1814400000],
+  ["parseDuration",["1.5H"],5400000],
+  ["parseDuration",["53 milliseconds"],53],
+  ["parseDuration",["17 msecs"],17],
+  ["parseDuration",["1 sec"],1000],
+  ["parseDuration",["1 min"],60000],
+  ["parseDuration",["1 hr"],3600000],
+  ["parseDuration",["2 yrs"],63115200000],
+  ["parseDuration",["☃"],null],
+  ["parseDuration",["10-.5"],null],
+  ["parseDuration",["ms"],null],
+  ["parseDuration",["1 lightyear"],null],
+  ["parseDuration",[" 1 h"],null],
+  ["formatDuration",[500],"500ms"],
+  ["formatDuration",[500,{"long":true}],"500 ms"],
+  ["formatDuration",[1000],"1s"],
+  ["formatDuration",[1000,{"long":true}],"1 second"],
+  ["formatDuration",[10000],"10s"],
+  ["formatDuration",[10000,{"long":true}],"10 seconds"],
+  ["formatDuration",[60000],"1m"],
+  ["formatDuration",[60000,{"long":true}],"1 minute"],
+  ["formatDuration",[3600000],"1h"],
+  ["formatDuration",[3600000,{"long":true}],"1 hour"],
+  ["formatDuration",[86400000],"1d"],
+  ["formatDuration",[86400000,{"long":true}],"1 day"],
+  ["formatDuration",[604800000],"7d"],
+  ["formatDuration",[604800000,{"long":true}],"7 days"],
+  ["formatDuration",[31557600000],"365d"],
+  ["formatDuration",[31557600000,{"long":true}],"365 days"],
+  ["formatDuration",[-1000],"-1s"],
+  ["formatDuration",[-1000,{"long":true}],"-1 second"],
+  ["formatDuration",[1500],"2s"],
+  ["formatDuration",[1500,{"long":true}],"2 seconds"],
+  ["formatDuration",[89999],"1m"],
+  ["formatDuration",[89999,{"long":true}],"1 minute"],
+  ["formatDuration",[90000],"2m"],
+  ["formatDuration",[90000,{"long":true}],"2 minutes"],
+  ["formatDuration",[234234234],"3d"],
+  ["formatDuration",[234234234,{"long":true}],"3 days"],
+];
+
+for (const [fn, args, expected] of cases) {
+  test(`${fn}(${args.map((a) => JSON.stringify(a)).join(", ")})`, () => {
+    assert.deepStrictEqual(m[fn](...args), expected);
+  });
+}
