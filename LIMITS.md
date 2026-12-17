@@ -222,6 +222,16 @@ These block real use or are already broken:
 - [ ] **No MCP tool.** A race runs for minutes and MCP calls are synchronous; agents can drive sandboxes with the existing tools.
 - [ ] **Up to 64 racers**, `--jobs` (default 8) at once. A race whose names are taken is refused (`--name` to pick others).
 
+## `forkd tree` (M13)
+
+- [ ] **One test command for every level.** A group's test usually fails until subtasks elsewhere are merged in, so a failing group only stops the tree when all its children passed their own tests; a regression introduced at a level whose child was already failing is only caught higher up.
+- [ ] **The whole tree is forked before any agent starts**, so subtasks can't build on a sibling's result; order work by putting it in different levels of separate runs.
+- [ ] **`--resolve` gets one attempt per group**, and it's the only conflict handling; a resolver can still game the test the ways `race`'s limits describe (`--protect` covers only the paths given).
+- [ ] **Conflicts are found one merge at a time, in file order.** Without `--resolve`, the group stops at the first conflicting child, so later children's conflicts aren't listed.
+- [ ] **No beam search.** `race` can't start from a sandbox, and pass/fail ranking can't choose among passing results.
+- [ ] **Spend is every leaf plus every resolver**, bounded only by the agent command's own flags, as in race.
+- [ ] **At most 64 tasks and 8 levels.** The split is fixed before the run: agents can't split their own subtask further.
+
 ## Guest root (Debian, 2026-12-12)
 
 - [ ] **The root disk is 462 MB on disk** (Debian 12 slim, the official Node 24.24.0, git, python, procps and a few other tools), against 144 MB for the Alpine root. One copy, shared read-only by every VM; idle VM memory and boot time didn't change (134 vs 140 MB, 0.35 vs 0.39 s).

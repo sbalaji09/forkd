@@ -35,7 +35,7 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | **Fork** | Filesystem fork into N children. *Full fork of a running VM's memory: planned, M12* |
 | **Dev environment per fork** | *Planned, M10.* Each fork runs its own services, ports and database copy |
 | **`forkd race`** | Give one task to N agents, test every result in a fresh VM, rank them, merge the winner |
-| **Work trees** | *Planned, M13.* Split a big task across a tree of sandboxes, then merge results back up level by level |
+| **Work trees** | Split a big task across a tree of sandboxes, merge results back up level by level with a three-way merge and the tests after every merge |
 | **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in sandboxes |
 | **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
 | **`forkd.gym`** | *Planned, M11.* RL and eval environment API: `reset()` hands back a fresh sandbox |
@@ -63,7 +63,7 @@ forkd checkpoint feature-auth --name before-refactor
 forkd fork before-refactor -n 4            # filesystem fork (fast)
 forkd fork before-refactor -n 4 --full     # planned (M12): also clones running memory
 
-# Review, merge, clean up
+# Review, merge (three-way; prints how to undo it), clean up
 forkd diff feature-auth-2
 forkd merge feature-auth-2
 forkd gc
@@ -172,15 +172,29 @@ The rule is simple: **an agent can't reach anything that was never attached to i
 
 Every sandbox records its **parent** and the **snapshot it was forked from**, so forks of forks form a tree. APFS clones point straight at shared data blocks, so a sandbox ten levels deep is as fast and as cheap as one level deep: there are no layer chains to walk or flatten.
 
-### Work trees (planned, M13)
+### Work trees (M13)
 
-Not built yet. The fork tree doubles as a way to organize work:
+The fork tree doubles as a way to organize work. forkd doesn't decide how to split a task: you write the split, or an agent does and forkd reads its output.
 
-- **Split down.** A large task is broken into subtasks (for example "auth module", "API routes", "tests"), each given to a child sandbox. Children can split further.
-- **Merge up.** Each child's result is merged into its parent with a three-way merge. The base is the snapshot the parent forked the child from, which the tree already records. Tests run after every merge, so a conflict or regression is caught at the level where it appeared, not at the very top.
-- **Search instead of split.** The same tree can run one task N different ways, keep the best few by test results, and fork those again: `forkd race` applied repeatedly, as a beam search over agent attempts.
+```bash
+cat > tasks.txt <<'TASKS'
+text helpers
+  slugify: implement src/slug.js so test/slug.test.js passes
+  words: implement src/words.js so test/words.test.js passes
+money: implement src/money.js so test/money.test.js passes
+TASKS
+forkd tree my-app --tasks tasks.txt \
+  --agent 'claude -p "$FORKD_TASK" ...' --test "npm test" --protect test \
+  --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com
+forkd merge tree        # the whole result into my-app, when the root passed
+```
 
-Splits work best along module boundaries; subtasks that edit the same files will conflict when merged, so an agent can be given the job of resolving conflicts at each level.
+- **Split down.** One task per line; two spaces of indentation make a line a child of the line above. A line with children is a group; a line without is a leaf, given to an agent in its own sandbox (`tree-1-2` is the second child of the first). The agent gets its task only in `FORKD_TASK`: task text, which may come from an agent, is never put into a command. `--tasks -` reads the split from standard input, e.g. from a planner agent's `forkd run`.
+- **Merge up.** When a group's children are done, each is merged into it with a three-way merge (git's `merge-tree`, the base being the snapshot the child was forked from), then the test runs in the group in a fresh VM. A conflict stops that group, and so does a failing test when every child had passed its own: the merge broke something, and it's caught at the level where it appeared. A group whose child was already failing goes on up, since sibling subtasks elsewhere may complete it; the root's test decides. Other branches of the tree keep going when one stops.
+- **`--resolve "<command>"`** gives a stopped group one agent attempt: the conflicts are merged with markers, the command runs in the group with `FORKD_RESOLVE=conflict` or `test`, `--protect` paths are put back, and the test runs again. The group passes only if the test passes and no conflict markers remain. Without it, forkd stops and reports, since a conflict usually means the split put two subtasks in the same file.
+- **Search instead of split** (beam search: `race` repeated from the best few) is not built; it needs a ranking finer than pass or fail (M13-WORKTREES.md).
+
+Splits work best along module boundaries. Design and limits: [M13-WORKTREES.md](M13-WORKTREES.md), [LIMITS.md](LIMITS.md).
 
 ---
 
@@ -419,7 +433,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [ ] **M10: Dev environment per fork + dashboard**
 - [ ] **M11: `forkd.gym`.** Python environment API, throughput benchmark vs. Docker
 - [ ] **M12: Full fork.** Save and restore running VMs into N children
-- [ ] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge; beam-search `race`
+- [x] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge (see M13-WORKTREES.md); beam-search `race` not built
 - [ ] *Later:* Linux backend (Firecracker / Cloud Hypervisor)
 
 ---
