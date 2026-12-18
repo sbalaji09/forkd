@@ -1,0 +1,12 @@
+{"turn":0,"api":{"ms":569,"status":401},"tools":[{"tool":"Bash","ms":12,"exit":0}]}
+{"turn":1,"api":{"ms":264,"status":401},"tools":[{"tool":"Read","ms":1,"exit":0},{"tool":"Read","ms":1,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":1,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":2,"exit":0},{"tool":"Read","ms":1,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":2,"exit":0},{"tool":"Read","ms":0,"exit":0}]}
+{"turn":2,"api":{"ms":284,"status":401},"tools":[{"tool":"Bash","ms":324,"exit":0}]}
+{"turn":3,"api":{"ms":329,"status":401},"tools":[{"tool":"Write","ms":3,"exit":0},{"tool":"Bash","ms":118,"exit":0}]}
+{"turn":4,"api":{"ms":252,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Bash","ms":98,"exit":0}]}
+{"turn":5,"api":{"ms":250,"status":401},"tools":[{"tool":"Write","ms":2,"exit":0},{"tool":"Bash","ms":96,"exit":0}]}
+{"turn":6,"api":{"ms":293,"status":401},"tools":[{"tool":"Write","ms":2,"exit":0},{"tool":"Bash","ms":97,"exit":0}]}
+{"turn":7,"api":{"ms":246,"status":401},"tools":[{"tool":"Write","ms":2,"exit":0},{"tool":"Bash","ms":99,"exit":0}]}
+{"turn":8,"api":{"ms":265,"status":401},"tools":[{"tool":"Edit","ms":1,"exit":0},{"tool":"Bash","ms":295,"exit":0}]}
+{"turn":9,"api":{"ms":264,"status":401},"tools":[{"tool":"Bash","ms":543,"exit":1}]}
+{"done":true,"seconds":202.273,"api_failures":0}
+forkd trace: spawn=1 main=3601864520794000 ready=3601864524644000 fd=3601864884484000 sent=3601864884487000 exit=3602067263090000 done=3602067263445000  vm=6 received=3601864532065000 parsed=3601864532085000 handover=3601864884266000 share=3601864884458000 proxy=3601864884468000 connected=3601864884471000 guest=163875,4574958,6422291,6456333,202377928013,202377937763

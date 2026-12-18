@@ -223,6 +223,9 @@ These block real use or are already broken:
 - [ ] **Agents' output isn't shown while they run**, only one line per agent when it ends; it's in `race/agent.log`.
 - [ ] **No MCP tool.** A race runs for minutes and MCP calls are synchronous; agents can drive sandboxes with the existing tools.
 - [ ] **Up to 64 racers**; `--jobs` agents (default: physical memory less 8 GB, in 1 GB VMs; 24 on 32 GB) and `--test-jobs` tests (default: cores / 2) at once. A race whose names are taken is refused (`--name` to pick others).
+- [ ] **The agent default assumes every agent VM grows to its full 1 GB.** An agent that holds 300 MB used about 620 MB of VM (PERF.md, "Many agents at once"), so on a 32 GB Mac 32 at once ran cleanly while the default runs 24 and queues the rest: 64 took 623 s in waves against 254 s all at once. Pass `--jobs` when you know your agent's footprint.
+- [ ] **Memory is the limit with many agents, and nothing gives it back during a race.** Agent VMs are running a command while their agent waits on the model, so the daemon's memory-pressure stops never pick them; past ~40 agents of 300 MB on 32 GB, all at once, the Mac swaps (12 GB at 64). Measured with a synthetic replay, not a real Claude Code run (the trial key was rejected); a real agent's memory moves every number.
+- [ ] **A burst boots one pool VM per waiting client, and their console logs share names.** Pool logs are `pool/vm-<k>.log` with k counting modulo 4 × `--pool`, so with more VMs booting at once than that, two live VMs write the same file.
 
 ## `forkd tree` (M13)
 

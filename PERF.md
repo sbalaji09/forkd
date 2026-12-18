@@ -426,6 +426,73 @@ Under Harbor, forkd started out slower per trial than Docker even though its sta
 
 Tried and no measurable effect: disk caching modes, `nobarrier`, sync mode `none` beyond `fsync`, `TCP_NODELAY` on the host side. A daemon bug found at 16 concurrent (closing a handed-over guest connection cut short commands' replies) was fixed in `7dc442f`. Result: 19–29% more trials per hour than Docker with `init: true` at 1–16 concurrent (README Benchmarks).
 
+### Many agents at once: race at 8 to 64 (measured 2026-12-17/18, M4 with 10 cores and 32 GB, mostly on battery)
+
+`bench/scale.py sweep` runs one race per N, `--setup true` then N racers, and samples every 2–3 s: the forkd VMs' `phys_footprint` (from `proc_pid_rusage`), swap, the memory pressure level, host CPU, the daemon's CPU, and each `forkd run`'s wait for a VM (`FORKD_TRACE`, request sent to VM connection received). The agent is `bench/scale-replay.js`: it holds the agent's memory (random bytes, so the Mac can't compress it; a worst case), and for each turn makes one request to api.anthropic.com through forkd's proxy with secret substitution (a placeholder key, so a 401 and no cost), waits out the rest of the turn's model time, then repeats its tool calls. The test is `tsc` on the bench repo's app plus lib5's `node --test` (it fails on purpose, since the replayed code is stubs; every run checks that node's summary line was printed, so a test that didn't run to the end shows as a failure).
+
+**The trajectory is synthetic.** The plan was to record one real Claude Code run (`scale.py record`) and replay it, but the trial key was rejected (HTTP 401 from the Mac too). The stand-in (`bench/results/scale-2026-12-17/synthetic-trajectory.json`) has the shape of the 2026-12-18 lib5 Haiku runs, which took 160–340 s for 6–11 turns: 10 turns, 200 s of model time, reading every file, writing each module, `node --test` after each, and 300 MB of agent memory, which is a guess. A real Claude Code started and failed in 126 MB in the same run, so a working one likely holds more. Re-run with `scale.py record` once a key works; the per-agent numbers below scale with that one input.
+
+One race per N in each sweep. Other apps were mostly closed; swap started 3.4–7.9 GB used from before the runs and macOS doesn't shrink it, so read swap as growth from the start column.
+
+**Before** (forkd at e7b1e9a, every agent at once with `--jobs N`):
+
+| N | wall | agents/min | peak VM footprint | swap (start) | pressure | VM wait, agent p50/max | VM wait, test max | failures |
+|---:|---:|---:|---:|---:|---|---:|---:|---|
+| 8 | 208 s | 2.3 | 5.7 GB | 3.4 (3.4) GB | normal | 0.3 / 0.7 s | 0.3 s | none |
+| 16 | 213 s | 4.5 | 10.7 GB | 3.4 (3.4) | normal | 0.7 / 1.4 s | 0.4 s | none |
+| 32 | 216 s | 8.9 | 17.8 GB | 3.4 (3.4) | normal | 0.8 / 3.2 s | 3.2 s | **14 agents, 1 test** refused by the daemon |
+| 48 | 231 s | 12.5 | 27.8 GB | 9.1 (3.4) | critical | 1.6 / 7.8 s | 7.6 s | **10 agents** refused |
+| 64 | 245 s | 15.7 | 35.7 GB | 17.0 (7.9) | critical | 2.4 / 12.7 s | 5.6 s | **12 agents** refused |
+
+**After** the three changes below, every agent at once (`--jobs N`, tests at the new default of 5):
+
+| N | wall | agents/min | peak VM footprint | swap (start) | pressure | VM wait, agent p50/max | VM wait, test max | failures |
+|---:|---:|---:|---:|---:|---|---:|---:|---|
+| 8 | 209 s | 2.3 | 5.8 GB | 5.6 (5.6) GB | normal | 0.5 / 0.6 s | 0.001 s | none |
+| 16 | 215 s | 4.5 | 10.9 GB | 5.4 (5.4) | normal | 0.8 / 1.0 s | 0.002 s | none |
+| 32 | 226 s | 8.5 | 20.8 GB | 5.3 (5.3) | normal | 1.7 / 2.4 s | 0.003 s | none |
+| 40 | 233 s | 10.3 | 25.6 GB | 5.8 (5.4) | warning | 2.3 / 2.8 s | 0.003 s | none |
+| 48 | 240 s | 12.0 | 30.7 GB | 10.3 (5.3) | critical | 2.8 / 3.2 s | 0.003 s | none |
+| 64 | 254 s | 15.1 | 40.6 GB | 18.8 (6.3) | critical | 3.4 / 4.5 s | 0.5 s | none |
+
+**After, with race's new defaults** (no `--jobs`: 24 agents and 5 tests at once on this Mac):
+
+| N | wall | agents/min | peak VM footprint | swap (start) | pressure | failures |
+|---:|---:|---:|---:|---:|---|---|
+| 8 | 209 s | 2.3 | 5.8 GB | 6.8 (6.8) GB | normal | none |
+| 16 | 215 s | 4.5 | 10.9 GB | 6.6 (6.6) | normal | none |
+| 32 | 412 s | 4.7 | 17.5 GB | 6.5 (6.5) | normal | none |
+| 48 | 424 s | 6.8 | 17.9 GB | 5.9 (5.9) | normal | none |
+| 64 | 623 s | 6.2 | 17.2 GB | 5.7 (5.7) | normal | none |
+
+Largest N that runs cleanly (no failures, no swap growth, pressure normal): **before 16** (32 lost 14 agents); **after 32** with every agent at once, and **every N up to race's cap of 64** with the defaults, which run in waves of 24.
+
+What didn't limit anything: the daemon used 6.6 s of CPU in a 254 s race of 64 (at most 0.24 CPU-seconds in any 2–3 s sample, a tenth of a core), and the proxy's request time stayed at 0.29–0.35 s p50 at every N, about what the Mac gets going direct (0.18–0.29 s); its p99 rose from 0.4–0.5 s to 1–2.8 s only at 48 and 64, while the Mac was swapping. The CPU was busy 20–40% on average; it was saturated only during the test burst at the end, for about 45 s at N=64.
+
+The three changes, one at a time, each re-measured with a full sweep (results under `bench/results/scale-2026-12-17/`):
+
+1. **The daemon's listen backlog was 16** (2965764). A race starts every `forkd run` client at once; the daemon accepts one connection at a time and reads its request before the next, so connections past the 16th were refused, and a run whose sandbox has secrets then fails with "need the daemon". Now `SOMAXCONN` (128). Failures went from 14 of 32 (and 10–12 at 48 and 64) to none.
+2. **The warm pool refilled `--pool` VMs at a time** (dc2b000). It now also boots one VM per client already waiting. Longest wait at 64: agents 10.9 → 4.8 s, tests 15.3 → 2.6 s. The median wait rose (2.8 → 3.5 s at 64) because more VMs boot together, and wall time didn't change.
+3. **One `--jobs` for both phases** (68cb4a9). `--jobs` now limits agents and `--test-jobs` tests. Defaults: agents by memory, every agent VM at its full 1 GB with 8 GB left (24 on this Mac); tests by cores, one 2-vCPU VM per two cores (5). With every agent at once, the test limit cost no wall time at 64 (254 s, same as before) and cut the longest test VM wait to 0.5 s. The agent default trades time for safety: 64 agents take 623 s in waves against 254 s all at once, with no swap.
+
+Measured and not changed:
+
+- **Smaller agent VMs save little memory.** The same replay in one sandbox: footprint 636–640 MB at 768 MB, 638–639 MB at 640 MB, 554 MB at 512 MB (2 runs each). The VM holds what the guest touched, the agent's own memory plus node and page cache, not its size. A smaller agent VM only helps by capping that, and whether Claude Code is reliable at 512 MB wasn't testable without a key. So there is no `--agent-vm` flag.
+- **Pressure stops don't help a race.** Under critical pressure the daemon stopped only the idle setup sandbox's VM; agent VMs are running a command while their agent waits on the model, so they never count as idle.
+
+**What limits it now: memory, about 620 MB per agent of this kind.** Peak VM footprint fits 0.62 GB × N + 0.9 GB (the warm pool and setup VM) in all three after-sweeps (620–626 MB per agent), and the N=40 run, predicted at 25.7 GB, measured 25.6 GB and was the first to reach "warning". Of the 620 MB, 300 MB is the agent's own memory, about 135 MB an idle VM, and the rest node and page cache. CPU comes much later: an agent used about 14 CPU-seconds over its 210 s (the extra CPU from 32 to 64 agents), so 10 cores would keep up with roughly 10 × 210 / 14 ≈ 150 such agents.
+
+Approximate largest clean N for other Macs, for this agent (per agent = the agent's memory + ~0.32 GB, ~8 GB left for macOS and other apps; a guess from one Mac):
+
+| RAM | agent holds 300 MB (as measured) | agent holds 600 MB |
+|---:|---:|---:|
+| 16 GB | ~11 | ~7 |
+| 32 GB | ~37 (measured: 32 clean, 40 warning) | ~25 |
+| 64 GB | ~88 | ~60 |
+| 128 GB | ~190 (past the CPU limit of ~150 on 10 cores) | ~130 |
+
+`race -n` is capped at 64, so past that it takes more than one race (or a tree).
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.
