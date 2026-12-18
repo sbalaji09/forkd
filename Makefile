@@ -43,7 +43,10 @@ keep-test: forkd forkd-core
 mcp-test: forkd forkd-core
 	tests/mcp/compare.py
 
-.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test
+handoff-test: forkd forkd-core
+	tests/handoff/run.sh
+
+.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test handoff-test
 
 bench: forkd forkd-core
 	bench/run.py

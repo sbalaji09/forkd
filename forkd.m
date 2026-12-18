@@ -3552,7 +3552,13 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         w = readyVMs.firstObject;
         [readyVMs removeObjectAtIndex:0];
         VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
+#ifdef LATE_SHARE_MS
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, LATE_SHARE_MS * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            fs.share = workspaceShare(workspace);
+        });
+#else
         fs.share = workspaceShare(workspace);
+#endif
         depsDevice(w.vm).share = depsShare(workspace);
         shared = now();
         w.workspace = workspace;
