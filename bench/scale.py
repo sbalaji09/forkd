@@ -13,6 +13,9 @@ usage: bench/scale.py record OUT_DIR KEYFILE   one real Claude Code run (Haiku, 
                                                "--jobs default" leaves race's own default
                                                Writes OUT_DIR/N.json (with a sample per second), each racer's
                                                logs, and prints a table.
+       bench/scale.py mcp-sweep OUT_DIR TRAJECTORY N...
+                                               the same, with each agent on the Mac and its tool calls going to its
+                                               sandbox through its own forkd mcp; tests 5 at a time (cores / 2)
        bench/scale.py report OUT_DIR N...      the table again, from what sweep saved
 Needs ./forkd built, guest/, and run.py's bench repo (bench/run.py sets it up). Keeps the Mac awake with caffeinate.
 """
@@ -22,6 +25,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
@@ -156,6 +160,17 @@ class Sampler(threading.Thread):
         super().__init__(daemon=True)
         self.daemon_proc = psutil.Process(daemon_pid)
         self.stop, self.rows, self.vm_pids, self.others = threading.Event(), [], {}, set()
+        self.host_roots = []  # pids whose process trees are the agents' side on the Mac (race and its clients, or MCP agents)
+
+    def host_mb(self):
+        pids = set()
+        for root in list(self.host_roots):
+            try:
+                proc = psutil.Process(root)
+                pids |= {proc.pid, *(c.pid for c in proc.children(recursive=True))}
+            except psutil.NoSuchProcess:
+                pass
+        return round(sum(phys_footprint(p) for p in pids) / 2**20)
 
     def vms(self):
         found = []
@@ -183,6 +198,7 @@ class Sampler(threading.Thread):
                 "t": round(time.time() - t0, 1),
                 "vms": len(vms),
                 "vm_footprint_mb": round(sum(phys_footprint(p) for p in vms) / 2**20),
+                "host_agents_mb": self.host_mb(),
                 "mac_used_mb": round((vm.total - vm.available) / 2**20),
                 "swap_mb": swap_used_mb(),
                 "pressure": int(sysctl("kern.memorystatus_vm_pressure_level") or 0),
@@ -217,10 +233,13 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
     sampler.start()
     start = time.time()
     jobs_args = [] if jobs == "default" else ["--jobs", str(jobs)]
-    proc = subprocess.run([run.FORKD, "race", BASE, "-n", str(n), "--name", name, *jobs_args, "--setup", "true",
-                           "--agent", "node .replay/scale-replay.js .replay/trajectory.json", "--test", TEST,
-                           "--secret", "ANTHROPIC_API_KEY", "--allow-host", "api.anthropic.com", *race_args],
-                          env=ENV, capture_output=True, text=True)
+    proc = subprocess.Popen([run.FORKD, "race", BASE, "-n", str(n), "--name", name, *jobs_args, "--setup", "true",
+                             "--agent", "node .replay/scale-replay.js .replay/trajectory.json", "--test", TEST,
+                             "--secret", "ANTHROPIC_API_KEY", "--allow-host", "api.anthropic.com", *race_args],
+                            env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    sampler.host_roots.append(proc.pid)
+    stdout, stderr = proc.communicate()
+    proc.stdout, proc.stderr = stdout, stderr
     wall = time.time() - start
     sampler.stop.set()
     sampler.join()
@@ -234,8 +253,77 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
         if os.path.isdir(logs):
             shutil.copytree(logs, os.path.join(out_dir, f"logs-{n}", sandbox))
     forkd("rm", "--force", *names, check=False)
-    raw = {"n": n, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1), "swap_start_mb": swap0,
+    raw = {"n": n, "name": name, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1), "swap_start_mb": swap0,
            "race_args": race_args, "samples": sampler.rows}
+    with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
+        json.dump(raw, f, indent=1)
+    return summarize(out_dir, n)
+
+
+def stop_vm(sandbox):
+    """Asks the daemon to stop a sandbox's VM, as race does between the agent and the test."""
+    sock = socket.socket(socket.AF_UNIX)
+    sock.connect(os.path.join(HOME, "daemon.sock"))
+    sock.sendall(f"stop {HOME}/sandboxes/{sandbox}/workspace\n".encode())
+    sock.recv(16)
+    sock.close()
+
+
+def one_mcp(n, out_dir, trajectory, daemon, daemon_log, test_jobs):
+    """The same work as one_race, with each agent on the Mac sending its tool calls through its own forkd mcp: the
+    sandboxes are forks of one created sandbox (race's --setup path), every agent starts at once, and each test runs in
+    a fresh VM after its agent, test_jobs at a time."""
+    name = f"m{n}"
+    log_offset = os.path.getsize(daemon_log)
+    swap0 = swap_used_mb()
+    sampler = Sampler(daemon.pid)
+    sampler.start()
+    start = time.time()
+    forkd("create", BASE, "--name", name)
+    forkd("fork", name, "-n", str(n))
+    events, lock, tests = [], threading.Lock(), threading.Semaphore(test_jobs)
+
+    def say(line):
+        with lock:
+            events.append(line)
+
+    def agent(k):
+        sandbox = f"{name}-{k}"
+        logs = os.path.join(HOME, "sandboxes", sandbox, "race")
+        os.makedirs(logs, exist_ok=True)
+        t = time.time()
+        with open(os.path.join(logs, "agent.log"), "w") as log:
+            proc = subprocess.Popen(["node", os.path.join(ROOT, "bench/scale-replay.js"), "mcp", run.FORKD, sandbox, trajectory],
+                                    env=ENV, stdout=log, stderr=subprocess.STDOUT)
+            sampler.host_roots.append(proc.pid)
+            rc = proc.wait()
+        say(f"{sandbox}: agent done in {time.time() - t:.0f} s (exit {rc})")
+        stop_vm(sandbox)
+        with tests:
+            t = time.time()
+            with open(os.path.join(logs, "test.log"), "w") as log:
+                rc = subprocess.run([run.FORKD, "run", sandbox, "--", "sh", "-c", TEST], env=ENV, stdout=log, stderr=subprocess.STDOUT).returncode
+            say(f"{sandbox}: test {'passed' if rc == 0 else 'failed'} in {time.time() - t:.0f} s")
+            stop_vm(sandbox)
+
+    threads = [threading.Thread(target=agent, args=(k,)) for k in range(1, n + 1)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    wall = time.time() - start
+    sampler.stop.set()
+    sampler.join()
+    with open(os.path.join(out_dir, f"{n}.race.out"), "w") as f:
+        f.write("\n".join(events) + "\n")
+    with open(os.path.join(out_dir, f"{n}.daemon.log"), "w") as f:
+        f.write(open(daemon_log, errors="replace").read()[log_offset:])
+    names = [f"{name}-{k}" for k in range(1, n + 1)] + [name]
+    for sandbox in names[:-1]:
+        shutil.copytree(os.path.join(HOME, "sandboxes", sandbox, "race"), os.path.join(out_dir, f"logs-{n}", sandbox))
+    forkd("rm", "--force", *names, check=False)
+    raw = {"n": n, "name": name, "jobs": f"mcp, tests {test_jobs}", "race_exit": None, "wall_s": round(wall, 1),
+           "swap_start_mb": swap0, "samples": sampler.rows}
     with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
         json.dump(raw, f, indent=1)
     return summarize(out_dir, n)
@@ -247,7 +335,7 @@ def summarize(out_dir, n):
     race_out = open(os.path.join(out_dir, f"{n}.race.out"), errors="replace").read()
     daemon_path = os.path.join(out_dir, f"{n}.daemon.log")
     daemon_new = open(daemon_path, errors="replace").read() if os.path.exists(daemon_path) else ""
-    name, rows = f"s{n}", raw["samples"]
+    name, rows = raw.get("name", f"s{n}"), raw["samples"]
     agent_wait, test_wait, api_ms, api_fail, agent_fail, tool_fail, tests_completed = [], [], [], 0, 0, 0, 0
     for k in range(1, n + 1):
         logs = os.path.join(out_dir, f"logs-{n}", f"{name}-{k}")
@@ -277,6 +365,8 @@ def summarize(out_dir, n):
         "n": n, "jobs": raw["jobs"], "race_exit": raw["race_exit"], "wall_s": raw["wall_s"],
         "agents_per_min": round(n / raw["wall_s"] * 60, 2),
         "peak_vm_footprint_mb": peak("vm_footprint_mb"), "peak_mac_used_mb": peak("mac_used_mb"),
+        "peak_host_agents_mb": max((r.get("host_agents_mb", 0) for r in rows), default=0),
+        "peak_total_mb": max((r["vm_footprint_mb"] + r.get("host_agents_mb", 0) for r in rows), default=0),
         "swap_start_mb": raw["swap_start_mb"], "peak_swap_mb": peak("swap_mb"), "max_pressure": peak("pressure"),
         "pressure_stops": daemon_new.count("memory pressure"), "peak_vms": peak("vms"),
         "cpu_busy_mean": round(statistics.mean(r["cpu_busy"] for r in rows), 3) if rows else None,
@@ -301,19 +391,20 @@ def settle(sampler_home_vms_target=POOL, timeout=180):
 
 
 def table(results):
-    print("| N | jobs | wall s | agents/min | peak VM footprint MB | peak swap MB (start) | max pressure | pressure stops | "
+    print("| N | jobs | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | "
           "CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |")
-    print("|" + "---|" * 14)
+    print("|" + "---|" * 16)
     for r in results:
         f = {k: v for k, v in r["failures"].items() if v}
         print(f"| {r['n']} | {r['jobs']} | {r['wall_s']} | {r['agents_per_min']} | {r['peak_vm_footprint_mb']} | "
+              f"{r['peak_host_agents_mb']} | {r['peak_total_mb']} | "
               f"{r['peak_swap_mb']:.0f} ({r['swap_start_mb']:.0f}) | {r['max_pressure']} | {r['pressure_stops']} | "
               f"{r['cpu_busy_mean']}/{r['cpu_busy_p90']} | {r['daemon_cpu_s']} | "
               f"{r['agent_vm_wait_ms']['p50']}/{r['agent_vm_wait_ms']['max']} | {r['test_vm_wait_ms']['p50']}/{r['test_vm_wait_ms']['max']} | "
               f"{r['api_ms']['p50']}/{r['api_ms']['p99']} | {f or 'none'} |")
 
 
-def sweep(out_dir, trajectory, ns, jobs, race_args):
+def sweep(out_dir, trajectory, ns, jobs, race_args, mode="race"):
     os.makedirs(out_dir, exist_ok=True)
     prepare_base()
     shutil.rmtree(HOME, ignore_errors=True)
@@ -325,7 +416,10 @@ def sweep(out_dir, trajectory, ns, jobs, race_args):
     results = []
     for n in ns:
         settle()
-        r = one_race(n, jobs or n, out_dir, trajectory, daemon, daemon_log, race_args)
+        if mode == "mcp":
+            r = one_mcp(n, out_dir, os.path.abspath(trajectory), daemon, daemon_log, (os.cpu_count() or 2) // 2)
+        else:
+            r = one_race(n, jobs or n, out_dir, trajectory, daemon, daemon_log, race_args)
         results.append(r)
         print(json.dumps(r), flush=True)
     table(results)
@@ -339,6 +433,8 @@ if __name__ == "__main__":
         table([summarize(args[1], int(n)) for n in args[2:]])
     elif len(args) == 3 and args[0] == "record":
         record(args[1], args[2])
+    elif len(args) >= 4 and args[0] == "mcp-sweep":
+        sweep(args[1], args[2], [int(n) for n in args[3:]], None, [], mode="mcp")
     elif len(args) >= 4 and args[0] == "sweep":
         jobs, race_args = None, []
         if "--jobs" in args:

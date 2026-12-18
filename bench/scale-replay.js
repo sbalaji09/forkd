@@ -3,6 +3,7 @@
 // agent's API call did), waits out the rest of the turn's recorded model time, then does the turn's tool calls: Bash
 // commands run, Read/Write/Edit act on the files. Prints one JSON line per turn and a summary.
 // usage: node scale-replay.js trajectory.json
+//        node scale-replay.js mcp FORKD SANDBOX trajectory.json   (on the Mac, through FORKD's MCP server)
 //        node scale-replay.js record OUT.jsonl COMMAND...   (runs a real agent with --output-format stream-json: each
 //        output line to OUT with its arrival time in ms, then a line with the peak resident memory of the agent's
 //        processes and of the whole guest)
@@ -50,7 +51,10 @@ if (process.argv[2] === "record") {
     return;
 }
 
-const trajectory = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+// In MCP mode the agent runs on the Mac: its tool calls go to a sandbox through its own `forkd mcp` (forkd_run,
+// forkd_read_file, forkd_write_file) instead of running where the agent is.
+const mcp = process.argv[2] === "mcp";
+const trajectory = JSON.parse(fs.readFileSync(process.argv[mcp ? 5 : 2], "utf8"));
 const started = Date.now();
 
 // The agent's resident memory, filled with random bytes so the Mac's memory compressor can't shrink it: a worst case.
@@ -74,37 +78,88 @@ async function apiCall() {
     }
 }
 
-function tool(call) {
+function localTool(call) {
+    if (call.tool === "Bash") {
+        const r = spawnSync("bash", ["-c", call.command], { stdio: "ignore", timeout: 120000 });
+        return r.status ?? -1;
+    } else if (call.tool === "Read") {
+        fs.readFileSync(call.file_path);
+    } else if (call.tool === "Write") {
+        fs.writeFileSync(call.file_path, call.content);
+    } else if (call.tool === "Edit") {
+        const text = fs.readFileSync(call.file_path, "utf8");
+        fs.writeFileSync(call.file_path, call.replace_all ? text.split(call.old_string).join(call.new_string) : text.replace(call.old_string, call.new_string));
+    }
+    return 0;
+}
+
+let server, nextId = 0, replies = [], waiting = null, partial = "";
+function mcpRequest(method, params) {
+    server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: ++nextId, method, params }) + "\n");
+    return new Promise((resolve) => {
+        waiting = resolve;
+        if (replies.length) waiting(replies.shift());
+    });
+}
+async function mcpCall(name, args) {
+    const reply = await mcpRequest("tools/call", { name, arguments: { sandbox: process.argv[4], ...args } });
+    if (!reply.result || reply.result.isError) throw new Error(JSON.stringify(reply).slice(0, 300));
+    return reply.result.content.map((c) => c.text).join("");
+}
+async function mcpTool(call) {
+    const rel = (path) => path.replace(/^\/workspace\//, "");
+    if (call.tool === "Bash") {
+        const out = await mcpCall("forkd_run", { command: call.command, timeout_seconds: 120 });
+        const m = out.match(/exit code:? (-?\d+)/i);
+        return m ? Number(m[1]) : 0;
+    } else if (call.tool === "Read") {
+        await mcpCall("forkd_read_file", { path: rel(call.file_path) });
+    } else if (call.tool === "Write") {
+        await mcpCall("forkd_write_file", { path: rel(call.file_path), content: call.content });
+    } else if (call.tool === "Edit") {
+        const text = await mcpCall("forkd_read_file", { path: rel(call.file_path) });
+        const edited = call.replace_all ? text.split(call.old_string).join(call.new_string) : text.replace(call.old_string, call.new_string);
+        await mcpCall("forkd_write_file", { path: rel(call.file_path), content: edited });
+    }
+    return 0;
+}
+
+async function tool(call) {
     const t = Date.now();
-    let exit = 0;
+    let exit;
     try {
-        if (call.tool === "Bash") {
-            const r = spawnSync("bash", ["-c", call.command], { stdio: "ignore", timeout: 120000 });
-            exit = r.status ?? -1;
-        } else if (call.tool === "Read") {
-            fs.readFileSync(call.file_path);
-        } else if (call.tool === "Write") {
-            fs.writeFileSync(call.file_path, call.content);
-        } else if (call.tool === "Edit") {
-            const text = fs.readFileSync(call.file_path, "utf8");
-            fs.writeFileSync(call.file_path, call.replace_all ? text.split(call.old_string).join(call.new_string) : text.replace(call.old_string, call.new_string));
-        }
+        exit = await (mcp ? mcpTool(call) : localTool(call));
     } catch (e) {
         exit = -1;
+        if (mcp) console.log(JSON.stringify({ tool_error: String(e).slice(0, 300) }));
     }
     return { tool: call.tool, ms: Date.now() - t, exit };
 }
 
 (async () => {
+    if (mcp) {
+        server = spawn(process.argv[3], ["mcp"], { stdio: ["pipe", "pipe", "inherit"] });
+        server.stdout.on("data", (chunk) => {
+            const lines = (partial + chunk).split("\n");
+            partial = lines.pop();
+            for (const line of lines.filter(Boolean)) {
+                const reply = JSON.parse(line);
+                if (waiting) { const w = waiting; waiting = null; w(reply); } else replies.push(reply);
+            }
+        });
+        await mcpRequest("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "scale-replay", version: "1" } });
+    }
     let apiFailures = 0;
     for (const [i, turn] of trajectory.turns.entries()) {
         const api = await apiCall();
         if (api.status === 0) apiFailures++;
         await sleep(Math.max(0, turn.model_ms - api.ms));
-        const tools = turn.tools.map(tool);
+        const tools = [];
+        for (const call of turn.tools) tools.push(await tool(call));
         console.log(JSON.stringify({ turn: i, api, tools }));
     }
     held[0] = 1; // touched at the end so the buffer stays live for the whole run
     console.log(JSON.stringify({ done: true, seconds: (Date.now() - started) / 1000, api_failures: apiFailures }));
+    if (server) server.stdin.end();
     process.exit(apiFailures ? 3 : 0);
 })();
