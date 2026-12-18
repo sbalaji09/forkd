@@ -70,9 +70,19 @@ sed -i 's/a - b/a + b/' src.js
 echo "end $(date +%s.%N)" >> /workspace/times
 AGENT
 "$F" race "$B" -n 4 --name jobs --jobs 2 --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1
-cat "$FORKD_HOME"/sandboxes/jobs-*/workspace/times | sort -k2 -n > "$WORK/times"
-check "no more than 2 agents run at once with --jobs 2" \
-    "$(awk '$1 == "start" { n++ } $1 == "end" { n-- } n > max { max = n } END { print max }' "$WORK/times")" 2
+# most RACE FILE: the most agents (or tests) of RACE running at once, from the start and end times each wrote to FILE.
+# Each VM has its own clock, tens of ms apart, so an end counts 0.5 s early; a real overlap here lasts about 2 s.
+most() {
+    cat "$FORKD_HOME"/sandboxes/"$1"-*/workspace/"$2" | awk '{ printf "%s %.3f\n", $1, ($1 == "end" ? $2 - 0.5 : $2) }' | sort -k2 -n |
+        awk '$1 == "start" { n++ } $1 == "end" { n-- } n > max { max = n } END { print max }'
+}
+check "no more than 2 agents run at once with --jobs 2" "$(most jobs times)" 2
+
+echo "--jobs and --test-jobs are separate limits"
+"$F" race "$B" -n 4 --name phases --jobs 4 --test-jobs 1 --agent "sh agent.sh" \
+    --test 'echo "start $(date +%s.%N)" >> /workspace/test-times; sleep 2; echo "end $(date +%s.%N)" >> /workspace/test-times' > "$WORK/out" 2>&1
+check "all 4 agents run at once with --jobs 4" "$(most phases times)" 4
+check "...while their tests run one at a time with --test-jobs 1" "$(most phases test-times)" 1
 
 echo "--setup, --secret, --allow-host"
 export RACE_KEY=sk-race-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')

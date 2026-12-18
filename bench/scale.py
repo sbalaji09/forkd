@@ -9,7 +9,8 @@ bench/tree-tasks/lib5 copied in.
 usage: bench/scale.py record OUT_DIR KEYFILE   one real Claude Code run (Haiku, at most 10 turns and $0.40), saved
                                                as OUT_DIR/recording.jsonl and OUT_DIR/trajectory.json
        bench/scale.py sweep OUT_DIR TRAJECTORY N... [--jobs J] [--race-args "..."]
-                                               one race per N, in order; --jobs defaults to N (every agent at once).
+                                               one race per N, in order; --jobs defaults to N (every agent at once),
+                                               "--jobs default" leaves race's own default
                                                Writes OUT_DIR/N.json (with a sample per second), each racer's
                                                logs, and prints a table.
        bench/scale.py report OUT_DIR N...      the table again, from what sweep saved
@@ -215,7 +216,8 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
     sampler = Sampler(daemon.pid)
     sampler.start()
     start = time.time()
-    proc = subprocess.run([run.FORKD, "race", BASE, "-n", str(n), "--name", name, "--jobs", str(jobs), "--setup", "true",
+    jobs_args = [] if jobs == "default" else ["--jobs", str(jobs)]
+    proc = subprocess.run([run.FORKD, "race", BASE, "-n", str(n), "--name", name, *jobs_args, "--setup", "true",
                            "--agent", "node .replay/scale-replay.js .replay/trajectory.json", "--test", TEST,
                            "--secret", "ANTHROPIC_API_KEY", "--allow-host", "api.anthropic.com", *race_args],
                           env=ENV, capture_output=True, text=True)
@@ -341,7 +343,7 @@ if __name__ == "__main__":
         jobs, race_args = None, []
         if "--jobs" in args:
             i = args.index("--jobs")
-            jobs = int(args[i + 1])
+            jobs = args[i + 1] if args[i + 1] == "default" else int(args[i + 1])
             del args[i:i + 2]
         if "--race-args" in args:
             i = args.index("--race-args")

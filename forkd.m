@@ -1266,7 +1266,8 @@ static int forkdRun(NSArray<NSString *> *args, NSString *log, int timeout) {
 // the VM is stopped, the --protect paths go back to how the sandbox started, and the test runs in a fresh VM, so
 // nothing the agent left running can touch it. Logs go to <sandbox>/race/<role>.log and <testRole>.log.
 static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSString *> *env, int agentTimeout,
-                          NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect) {
+                          NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect,
+                          dispatch_semaphore_t agentSlots, dispatch_semaphore_t testSlots) {
     NSString *dir = sandboxDir(r.name), *logs = [dir stringByAppendingPathComponent:@"race"];
     [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
     struct timespec t;
@@ -1276,6 +1277,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:@"run", r.name, nil];
         for (NSString *e in env) [args addObjectsFromArray:@[ @"--env", e ]];
         [args addObjectsFromArray:@[ @"--", @"sh", @"-c", agent ]];
+        dispatch_semaphore_wait(agentSlots, DISPATCH_TIME_FOREVER);
         clock_gettime(CLOCK_MONOTONIC, &t);
         rc = forkdRun(args, [logs stringByAppendingPathComponent:[role stringByAppendingString:@".log"]], agentTimeout);
         r.agentSeconds = msSince(t) / 1000;
@@ -1285,11 +1287,13 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
                                 : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
         sock = askDaemon("stop", r.name.UTF8String, reply);
         if (sock >= 0) close(sock);
+        dispatch_semaphore_signal(agentSlots);
     }
     NSString *original = originalOf(dir), *workspace = [dir stringByAppendingPathComponent:@"workspace"];
     for (NSString *path in protect) {
         if (!original || restoreProtected(original, workspace, path) != 0) raceSay([NSString stringWithFormat:@"%@: couldn't restore %@", r.name, path]);
     }
+    dispatch_semaphore_wait(testSlots, DISPATCH_TIME_FOREVER);
     clock_gettime(CLOCK_MONOTONIC, &t);
     rc = forkdRun(@[ @"run", r.name, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout);
     r.testSeconds = msSince(t) / 1000;
@@ -1299,6 +1303,19 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
                            : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, rc == 0 ? @"passed" : @"failed", r.testSeconds]);
     sock = askDaemon("stop", r.name.UTF8String, reply);
     if (sock >= 0) close(sock);
+    dispatch_semaphore_signal(testSlots);
+}
+
+// Agents and tests have separate limits. An agent mostly waits on a model, so how many fit is a matter of memory: the
+// default lets every agent VM grow to its full size with 8 GB left for the Mac. Tests and builds keep the CPUs busy, so
+// the default runs as many as the Mac has cores for a 2-vCPU VM each.
+static int defaultAgentJobs(void) {
+    long long spare = (long long)(NSProcessInfo.processInfo.physicalMemory >> 20) - 8192;
+    return spare / defaultMemoryMB > 1 ? (int)(spare / defaultMemoryMB) : 1;
+}
+
+static int defaultTestJobs(void) {
+    return NSProcessInfo.processInfo.activeProcessorCount / defaultCPUs > 1 ? (int)(NSProcessInfo.processInfo.activeProcessorCount / defaultCPUs) : 1;
 }
 
 // writes the sandbox's diff to race/diff.patch and counts its lines added and removed and its files
@@ -1324,7 +1341,7 @@ static void diffStats(Racer *r) {
 
 static int cmdRace(int argc, char *argv[]) {
     const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
-    int count = 0, jobs = 8, agentTimeout = 1800, testTimeout = 600;
+    int count = 0, jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600;
     NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -1335,6 +1352,7 @@ static int cmdRace(int argc, char *argv[]) {
         else if (strcmp(a, "--setup") == 0) setup = argv[++i];
         else if (strcmp(a, "--name") == 0) name = argv[++i];
         else if (strcmp(a, "--jobs") == 0) jobs = atoi(argv[++i]);
+        else if (strcmp(a, "--test-jobs") == 0) testJobs = atoi(argv[++i]);
         else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
@@ -1343,7 +1361,7 @@ static int cmdRace(int argc, char *argv[]) {
         else if (a[0] != '-' && !base) base = a;
         else return usage();
     }
-    if (!base || !agent || !test || count < 1 || count > 64 || jobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
+    if (!base || !agent || !test || count < 1 || count > 64 || jobs < 1 || testJobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
     for (NSString *path in protect) {
         if (!validProtectPath(path.UTF8String)) {
             fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
@@ -1410,17 +1428,15 @@ static int cmdRace(int argc, char *argv[]) {
                       [@[ @"create", @(base), @"--name", r.name ] arrayByAddingObjectsFromArray:createArgs], 900)) return 1;
         }
     }
-    raceSay([NSString stringWithFormat:@"%d sandboxes ready in %.1f s; running the agent in up to %d at a time", count, msSince(start) / 1000, jobs]);
+    raceSay([NSString stringWithFormat:@"%d sandboxes ready in %.1f s; up to %d agents and %d tests at a time", count, msSince(start) / 1000, jobs, testJobs]);
 
-    dispatch_semaphore_t slots = dispatch_semaphore_create(jobs);
+    dispatch_semaphore_t agentSlots = dispatch_semaphore_create(jobs), testSlots = dispatch_semaphore_create(testJobs);
     dispatch_group_t group = dispatch_group_create();
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     for (Racer *r in racers) {
         dispatch_group_async(group, queue, ^{
-            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
             agentThenTest(r, @"agent", @(agent), @[ [NSString stringWithFormat:@"FORKD_RACE_INDEX=%d", r.index] ], agentTimeout,
-                          @"test", @(test), testTimeout, protect);
-            dispatch_semaphore_signal(slots);
+                          @"test", @(test), testTimeout, protect, agentSlots, testSlots);
         });
     }
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
@@ -1588,7 +1604,7 @@ static NSString *taskForDisplay(NSString *text) {
 @property NSString *agent, *test, *resolve;
 @property NSArray<NSString *> *protect;
 @property int agentTimeout, testTimeout;
-@property dispatch_semaphore_t slots;
+@property dispatch_semaphore_t agentSlots, testSlots;
 @end
 @implementation TreeRun
 @end
@@ -1660,7 +1676,7 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     BOOL childrenOK = YES;
     for (TreeNode *c in g.children) childrenOK = childrenOK && nodeOK(c);
     if (!conflict) {
-        agentThenTest(g.run, nil, nil, nil, 0, @"test", test, t.testTimeout, t.protect);
+        agentThenTest(g.run, nil, nil, nil, 0, @"test", test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
         if (g.run.testExit == 0) {
             g.passed = YES;
             g.outcome = @"merged, test passed";
@@ -1682,7 +1698,7 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     }
     agentThenTest(g.run, @"resolve", t.resolve, @[ [@"FORKD_RESOLVE=" stringByAppendingString:why], [@"FORKD_TASK=" stringByAppendingString:g.text],
                                                    [@"FORKD_TASK_PATH=" stringByAppendingString:g.path] ],
-                  t.agentTimeout, @"test-after-resolve", test, t.testTimeout, t.protect);
+                  t.agentTimeout, @"test-after-resolve", test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
     NSString *workspace = [sandboxDir(name) stringByAppendingPathComponent:@"workspace"];
     NSMutableArray<NSString *> *marked = [NSMutableArray array];
     for (NSString *file in conflicted) {
@@ -1709,9 +1725,7 @@ static void treeFinished(TreeNode *n, TreeRun *t) {
         last = --g.pending == 0;
     }
     if (!last) return;
-    dispatch_semaphore_wait(t.slots, DISPATCH_TIME_FOREVER);
     runGroup(g, t);
-    dispatch_semaphore_signal(t.slots);
     treeFinished(g, t);
 }
 
@@ -1733,7 +1747,7 @@ static void printTree(TreeNode *n) {
 
 static int cmdTree(int argc, char *argv[]) {
     const char *base = NULL, *tasks = NULL, *agent = NULL, *test = NULL, *resolve = NULL, *setup = NULL, *name = "tree";
-    int jobs = 8, agentTimeout = 1800, testTimeout = 600;
+    int jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600;
     NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -1745,6 +1759,7 @@ static int cmdTree(int argc, char *argv[]) {
         else if (strcmp(a, "--setup") == 0) setup = argv[++i];
         else if (strcmp(a, "--name") == 0) name = argv[++i];
         else if (strcmp(a, "--jobs") == 0) jobs = atoi(argv[++i]);
+        else if (strcmp(a, "--test-jobs") == 0) testJobs = atoi(argv[++i]);
         else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
@@ -1753,7 +1768,7 @@ static int cmdTree(int argc, char *argv[]) {
         else if (a[0] != '-' && !base) base = a;
         else return usage();
     }
-    if (!base || !tasks || !agent || !test || jobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
+    if (!base || !tasks || !agent || !test || jobs < 1 || testJobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
     for (NSString *path in protect) {
         if (!validProtectPath(path.UTF8String)) {
             fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
@@ -1816,8 +1831,8 @@ static int cmdTree(int argc, char *argv[]) {
         g.pending = (int)g.children.count;
     }
     NSArray<TreeNode *> *leaves = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"children.@count == 0"]];
-    raceSay([NSString stringWithFormat:@"%lu sandboxes ready in %.1f s; %lu tasks, up to %d at a time", (unsigned long)all.count, msSince(start) / 1000,
-                                       (unsigned long)leaves.count, jobs]);
+    raceSay([NSString stringWithFormat:@"%lu sandboxes ready in %.1f s; %lu tasks, up to %d agents and %d tests at a time", (unsigned long)all.count,
+                                       msSince(start) / 1000, (unsigned long)leaves.count, jobs, testJobs]);
 
     TreeRun *t = [[TreeRun alloc] init];
     t.agent = @(agent);
@@ -1826,14 +1841,13 @@ static int cmdTree(int argc, char *argv[]) {
     t.protect = protect;
     t.agentTimeout = agentTimeout;
     t.testTimeout = testTimeout;
-    t.slots = dispatch_semaphore_create(jobs);
+    t.agentSlots = dispatch_semaphore_create(jobs);
+    t.testSlots = dispatch_semaphore_create(testJobs);
     dispatch_group_t group = dispatch_group_create();
     for (TreeNode *leaf in leaves) {
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            dispatch_semaphore_wait(t.slots, DISPATCH_TIME_FOREVER);
             agentThenTest(leaf.run, @"agent", t.agent, @[ [@"FORKD_TASK=" stringByAppendingString:leaf.text], [@"FORKD_TASK_PATH=" stringByAppendingString:leaf.path] ],
-                          t.agentTimeout, @"test", leaf.test ?: t.test, t.testTimeout, t.protect);
-            dispatch_semaphore_signal(t.slots);
+                          t.agentTimeout, @"test", leaf.test ?: t.test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
             treeFinished(leaf, t);
         });
     }

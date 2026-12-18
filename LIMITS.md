@@ -222,7 +222,7 @@ These block real use or are already broken:
 - [ ] **A timed-out agent's test still runs** on whatever it left; a timed-out test counts as failed.
 - [ ] **Agents' output isn't shown while they run**, only one line per agent when it ends; it's in `race/agent.log`.
 - [ ] **No MCP tool.** A race runs for minutes and MCP calls are synchronous; agents can drive sandboxes with the existing tools.
-- [ ] **Up to 64 racers**, `--jobs` (default 8) at once. A race whose names are taken is refused (`--name` to pick others).
+- [ ] **Up to 64 racers**; `--jobs` agents (default: physical memory less 8 GB, in 1 GB VMs; 24 on 32 GB) and `--test-jobs` tests (default: cores / 2) at once. A race whose names are taken is refused (`--name` to pick others).
 
 ## `forkd tree` (M13)
 
