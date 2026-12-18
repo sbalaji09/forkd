@@ -44,7 +44,7 @@ HOME = os.path.join(SCALE, "home")
 ENV = dict(os.environ, FORKD_HOME=HOME, FORKD_TRACE="1", ANTHROPIC_API_KEY="sk-ant-scale-bench-placeholder-not-a-real-key-0000")
 POOL = 4
 TEST = ("./node_modules/.bin/tsc --noEmit --jsx preserve --module esnext --moduleResolution bundler --target es2022 "
-        "--strict --allowUmdGlobalAccess app/page.tsx app/layout.tsx && node --test test/")
+        "--strict --allowUmdGlobalAccess app/page.tsx app/layout.tsx && node --test test/*.test.js")
 PROMPT = "Implement the five modules in src/ as README.md describes, so that node --test passes. Do not change test/."
 CC = "@anthropic-ai/claude-code@2.1.346"
 
