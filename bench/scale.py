@@ -10,7 +10,9 @@ usage: bench/scale.py record OUT_DIR KEYFILE   one real Claude Code run (Haiku, 
                                                as OUT_DIR/recording.jsonl and OUT_DIR/trajectory.json
        bench/scale.py sweep OUT_DIR TRAJECTORY N... [--jobs J] [--race-args "..."]
                                                one race per N, in order; --jobs defaults to N (every agent at once).
-                                               Writes OUT_DIR/N.json (with a sample per second) and prints a table.
+                                               Writes OUT_DIR/N.json (with a sample per second), each racer's
+                                               logs, and prints a table.
+       bench/scale.py report OUT_DIR N...      the table again, from what sweep saved
 Needs ./forkd built, guest/, and run.py's bench repo (bench/run.py sets it up). Keeps the Mac awake with caffeinate.
 """
 import ctypes
@@ -192,7 +194,8 @@ class Sampler(threading.Thread):
 # ---------- one race ----------
 
 def pct(values, q):
-    return round(run.pct(values, q), 1) if values else None
+    values = [v for v in values if v is not None]
+    return round(run.pct(values, q / 100), 1) if values else None
 
 
 def vm_wait_ms(log):
@@ -221,10 +224,31 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
     sampler.join()
     with open(os.path.join(out_dir, f"{n}.race.out"), "w") as f:
         f.write(proc.stdout + proc.stderr)
+    with open(os.path.join(out_dir, f"{n}.daemon.log"), "w") as f:
+        f.write(open(daemon_log, errors="replace").read()[log_offset:])
+    names = [f"{name}-{k}" for k in range(1, n + 1)] + [name]
+    for sandbox in names:
+        logs = os.path.join(HOME, "sandboxes", sandbox, "race")
+        if os.path.isdir(logs):
+            shutil.copytree(logs, os.path.join(out_dir, f"logs-{n}", sandbox))
+    forkd("rm", "--force", *names, check=False)
+    raw = {"n": n, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1), "swap_start_mb": swap0,
+           "race_args": race_args, "samples": sampler.rows}
+    with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
+        json.dump(raw, f, indent=1)
+    return summarize(out_dir, n)
 
-    agent_wait, test_wait, api_ms, api_fail, agent_fail, test_fail, tool_fail = [], [], [], 0, 0, 0, 0
+
+def summarize(out_dir, n):
+    """The numbers for one race, from what one_race saved in out_dir."""
+    raw = json.load(open(os.path.join(out_dir, f"{n}.json")))
+    race_out = open(os.path.join(out_dir, f"{n}.race.out"), errors="replace").read()
+    daemon_path = os.path.join(out_dir, f"{n}.daemon.log")
+    daemon_new = open(daemon_path, errors="replace").read() if os.path.exists(daemon_path) else ""
+    name, rows = f"s{n}", raw["samples"]
+    agent_wait, test_wait, api_ms, api_fail, agent_fail, tool_fail, tests_completed = [], [], [], 0, 0, 0, 0
     for k in range(1, n + 1):
-        logs = os.path.join(HOME, "sandboxes", f"{name}-{k}", "race")
+        logs = os.path.join(out_dir, f"logs-{n}", f"{name}-{k}")
         agent_log, test_log = os.path.join(logs, "agent.log"), os.path.join(logs, "test.log")
         if not os.path.exists(agent_log):
             agent_fail += 1
@@ -232,6 +256,8 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
         agent_wait.append(vm_wait_ms(agent_log))
         if os.path.exists(test_log):
             test_wait.append(vm_wait_ms(test_log))
+            # node --test's summary line: the test ran to the end, whatever its verdict
+            tests_completed += "\nℹ tests " in open(test_log, errors="replace").read()
         done = False
         for line in open(agent_log, errors="replace"):
             if not line.startswith("{"):
@@ -243,39 +269,24 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
                 tool_fail += sum(t["exit"] == -1 for t in entry["tools"])
             done = done or entry.get("done", False)
         agent_fail += not done
-    test_fail = len(re.findall(rf"^{name}-\d+: test (failed|timed out)", proc.stdout, re.M))
-    agent_timeouts = len(re.findall(rf"^{name}-\d+: agent timed out", proc.stdout, re.M))
-    daemon_new = open(daemon_log, errors="replace").read()[log_offset:]
-    rows = sampler.rows
-    result = {
-        "n": n, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1),
-        "agents_per_min": round(n / wall * 60, 2),
-        "peak_vm_footprint_mb": max((r["vm_footprint_mb"] for r in rows), default=0),
-        "peak_mac_used_mb": max((r["mac_used_mb"] for r in rows), default=0),
-        "swap_start_mb": swap0, "peak_swap_mb": max((r["swap_mb"] for r in rows), default=0),
-        "max_pressure": max((r["pressure"] for r in rows), default=0),
-        "pressure_stops": daemon_new.count("memory pressure"),
-        "peak_vms": max((r["vms"] for r in rows), default=0),
+    tests = re.findall(rf"^{name}-\d+: test (passed|failed|timed out)", race_out, re.M)
+    peak = lambda key: max((r[key] for r in rows), default=0)  # noqa: E731
+    return {
+        "n": n, "jobs": raw["jobs"], "race_exit": raw["race_exit"], "wall_s": raw["wall_s"],
+        "agents_per_min": round(n / raw["wall_s"] * 60, 2),
+        "peak_vm_footprint_mb": peak("vm_footprint_mb"), "peak_mac_used_mb": peak("mac_used_mb"),
+        "swap_start_mb": raw["swap_start_mb"], "peak_swap_mb": peak("swap_mb"), "max_pressure": peak("pressure"),
+        "pressure_stops": daemon_new.count("memory pressure"), "peak_vms": peak("vms"),
         "cpu_busy_mean": round(statistics.mean(r["cpu_busy"] for r in rows), 3) if rows else None,
         "cpu_busy_p90": pct([r["cpu_busy"] for r in rows], 90),
-        "daemon_cpu_s": round(sum(r["daemon_cpu"] for r in rows), 1),
-        "daemon_cpu_peak": max((r["daemon_cpu"] for r in rows), default=0),
-        "agent_vm_wait_ms": {"p50": pct([w for w in agent_wait if w is not None], 50), "max": max(filter(None, agent_wait), default=None)},
-        "test_vm_wait_ms": {"p50": pct([w for w in test_wait if w is not None], 50), "max": max(filter(None, test_wait), default=None)},
-        "api_ms": {"p50": pct(api_ms, 50), "p99": pct(api_ms, 99), "max": max(api_ms, default=None)},
-        "failures": {"agent": agent_fail, "agent_timeouts": agent_timeouts, "test_failed": test_fail, "api": api_fail,
-                     "tool": tool_fail, "daemon_errors": len(re.findall(r"didn't start|never answered|refused|failed|lost connection", daemon_new))},
-        "samples": rows,
+        "daemon_cpu_s": round(sum(r["daemon_cpu"] for r in rows), 1), "daemon_cpu_peak": peak("daemon_cpu"),
+        "agent_vm_wait_ms": {"p50": pct(agent_wait, 50), "max": pct(agent_wait, 100)},
+        "test_vm_wait_ms": {"p50": pct(test_wait, 50), "max": pct(test_wait, 100)},
+        "api_ms": {"p50": pct(api_ms, 50), "p99": pct(api_ms, 99), "max": pct(api_ms, 100), "count": len(api_ms)},
+        "failures": {"agent": agent_fail, "agent_timeouts": len(re.findall(rf"^{name}-\d+: agent timed out", race_out, re.M)),
+                     "tests_run": len(tests), "tests_incomplete": len(tests) - tests_completed, "test_failed": sum(t != "passed" for t in tests), "api": api_fail, "tool": tool_fail,
+                     "daemon_errors": len(re.findall(r"didn't start|never answered|refused|failed|lost connection", daemon_new))},
     }
-    with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
-        json.dump(result, f, indent=1)
-    names = [f"{name}-{k}" for k in range(1, n + 1)] + [name]
-    for sandbox in names:
-        logs = os.path.join(HOME, "sandboxes", sandbox, "race")
-        if os.path.isdir(logs):
-            shutil.copytree(logs, os.path.join(out_dir, f"logs-{n}", sandbox))
-    forkd("rm", "--force", *names, check=False)
-    return result
 
 
 def settle(sampler_home_vms_target=POOL, timeout=180):
@@ -314,7 +325,7 @@ def sweep(out_dir, trajectory, ns, jobs, race_args):
         settle()
         r = one_race(n, jobs or n, out_dir, trajectory, daemon, daemon_log, race_args)
         results.append(r)
-        print(json.dumps({k: v for k, v in r.items() if k != "samples"}), flush=True)
+        print(json.dumps(r), flush=True)
     table(results)
 
 
@@ -322,7 +333,9 @@ if __name__ == "__main__":
     if os.environ.get("SCALE_CAFFEINATED") != "1":
         os.execvp("caffeinate", ["caffeinate", "-dimsu", "env", "SCALE_CAFFEINATED=1", sys.executable, *sys.argv])
     args = sys.argv[1:]
-    if len(args) == 3 and args[0] == "record":
+    if len(args) >= 3 and args[0] == "report":
+        table([summarize(args[1], int(n)) for n in args[2:]])
+    elif len(args) == 3 and args[0] == "record":
         record(args[1], args[2])
     elif len(args) >= 4 and args[0] == "sweep":
         jobs, race_args = None, []

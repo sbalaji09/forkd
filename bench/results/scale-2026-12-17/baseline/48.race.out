@@ -1,0 +1,152 @@
+setup done in 0 s
+48 sandboxes ready in 0.2 s; running the agent in up to 48 at a time
+s48-9: agent done in 0 s (exit 1)
+s48-21: agent done in 0 s (exit 1)
+s48-18: agent done in 0 s (exit 1)
+s48-22: agent done in 0 s (exit 1)
+s48-25: agent done in 0 s (exit 1)
+s48-23: agent done in 0 s (exit 1)
+s48-24: agent done in 0 s (exit 1)
+s48-31: agent done in 0 s (exit 1)
+s48-27: agent done in 0 s (exit 1)
+s48-30: agent done in 0 s (exit 1)
+s48-9: test failed in 13 s
+s48-30: test failed in 13 s
+s48-25: test failed in 13 s
+s48-27: test failed in 13 s
+s48-31: test failed in 14 s
+s48-23: test failed in 14 s
+s48-22: test failed in 14 s
+s48-24: test failed in 14 s
+s48-18: test failed in 14 s
+s48-21: test failed in 14 s
+s48-1: agent done in 202 s (exit 0)
+s48-4: agent done in 202 s (exit 0)
+s48-3: agent done in 202 s (exit 0)
+s48-2: agent done in 202 s (exit 0)
+s48-10: agent done in 203 s (exit 0)
+s48-7: agent done in 203 s (exit 0)
+s48-11: agent done in 203 s (exit 0)
+s48-14: agent done in 204 s (exit 0)
+s48-20: agent done in 204 s (exit 0)
+s48-16: agent done in 204 s (exit 0)
+s48-12: agent done in 205 s (exit 0)
+s48-5: agent done in 205 s (exit 0)
+s48-13: agent done in 205 s (exit 0)
+s48-19: agent done in 205 s (exit 0)
+s48-6: agent done in 205 s (exit 0)
+s48-17: agent done in 205 s (exit 0)
+s48-29: agent done in 205 s (exit 0)
+s48-36: agent done in 206 s (exit 0)
+s48-26: agent done in 206 s (exit 0)
+s48-33: agent done in 206 s (exit 0)
+s48-34: agent done in 206 s (exit 0)
+s48-38: agent done in 206 s (exit 0)
+s48-32: agent done in 206 s (exit 0)
+s48-39: agent done in 206 s (exit 0)
+s48-40: agent done in 207 s (exit 0)
+s48-37: agent done in 208 s (exit 0)
+s48-35: agent done in 208 s (exit 0)
+s48-28: agent done in 208 s (exit 0)
+s48-15: agent done in 209 s (exit 0)
+s48-41: agent done in 210 s (exit 0)
+s48-43: agent done in 210 s (exit 0)
+s48-44: agent done in 210 s (exit 0)
+s48-42: agent done in 210 s (exit 0)
+s48-45: agent done in 211 s (exit 0)
+s48-8: agent done in 211 s (exit 0)
+s48-48: agent done in 213 s (exit 0)
+s48-47: agent done in 213 s (exit 0)
+s48-46: agent done in 214 s (exit 0)
+s48-4: test failed in 18 s
+s48-2: test failed in 18 s
+s48-1: test failed in 18 s
+s48-3: test failed in 19 s
+s48-10: test failed in 19 s
+s48-7: test failed in 19 s
+s48-14: test failed in 19 s
+s48-11: test failed in 19 s
+s48-20: test failed in 19 s
+s48-16: test failed in 19 s
+s48-5: test failed in 19 s
+s48-12: test failed in 19 s
+s48-13: test failed in 19 s
+s48-19: test failed in 19 s
+s48-29: test failed in 19 s
+s48-17: test failed in 20 s
+s48-6: test failed in 20 s
+s48-36: test failed in 20 s
+s48-33: test failed in 20 s
+s48-26: test failed in 20 s
+s48-40: test failed in 19 s
+s48-34: test failed in 20 s
+s48-38: test failed in 20 s
+s48-32: test failed in 20 s
+s48-35: test failed in 18 s
+s48-39: test failed in 20 s
+s48-28: test failed in 18 s
+s48-37: test failed in 18 s
+s48-15: test failed in 17 s
+s48-43: test failed in 16 s
+s48-41: test failed in 17 s
+s48-44: test failed in 16 s
+s48-45: test failed in 16 s
+s48-42: test failed in 16 s
+s48-8: test failed in 16 s
+s48-47: test failed in 13 s
+s48-48: test failed in 14 s
+s48-46: test failed in 13 s
+
+race finished in 231 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test       agent              diff         files changed
+1    s48-21           failed     exit 1, 0 s        +0 -0        (none)
+2    s48-18           failed     exit 1, 0 s        +0 -0        (none)
+3    s48-25           failed     exit 1, 0 s        +0 -0        (none)
+4    s48-31           failed     exit 1, 0 s        +0 -0        (none)
+5    s48-9            failed     exit 1, 0 s        +0 -0        (none)
+6    s48-24           failed     exit 1, 0 s        +0 -0        (none)
+7    s48-22           failed     exit 1, 0 s        +0 -0        (none)
+8    s48-23           failed     exit 1, 0 s        +0 -0        (none)
+9    s48-30           failed     exit 1, 0 s        +0 -0        (none)
+10   s48-27           failed     exit 1, 0 s        +0 -0        (none)
+11   s48-1            failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+12   s48-4            failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+13   s48-3            failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+14   s48-2            failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+15   s48-10           failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+16   s48-7            failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+17   s48-11           failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+18   s48-14           failed     exit 0, 204 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+19   s48-20           failed     exit 0, 204 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+20   s48-16           failed     exit 0, 204 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+21   s48-12           failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+22   s48-5            failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+23   s48-13           failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+24   s48-19           failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+25   s48-6            failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+26   s48-17           failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+27   s48-29           failed     exit 0, 205 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+28   s48-36           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+29   s48-26           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+30   s48-33           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+31   s48-34           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+32   s48-38           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+33   s48-32           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+34   s48-39           failed     exit 0, 206 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+35   s48-40           failed     exit 0, 207 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+36   s48-37           failed     exit 0, 208 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+37   s48-35           failed     exit 0, 208 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+38   s48-28           failed     exit 0, 208 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+39   s48-15           failed     exit 0, 209 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+40   s48-41           failed     exit 0, 210 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+41   s48-43           failed     exit 0, 210 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+42   s48-44           failed     exit 0, 210 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+43   s48-42           failed     exit 0, 210 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+44   s48-45           failed     exit 0, 211 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+45   s48-8            failed     exit 0, 211 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+46   s48-48           failed     exit 0, 213 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+47   s48-47           failed     exit 0, 213 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+48   s48-46           failed     exit 0, 214 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+
+no sandbox passed the test. Logs are in each sandbox's race/ folder under /tmp/forkd-bench/scale/home/sandboxes. Remove them with: forkd rm s48-21 s48-18 s48-25 s48-31 s48-9 s48-24 s48-22 s48-23 s48-30 s48-27 s48-1 s48-4 s48-3 s48-2 s48-10 s48-7 s48-11 s48-14 s48-20 s48-16 s48-12 s48-5 s48-13 s48-19 s48-6 s48-17 s48-29 s48-36 s48-26 s48-33 s48-34 s48-38 s48-32 s48-39 s48-40 s48-37 s48-35 s48-28 s48-15 s48-41 s48-43 s48-44 s48-42 s48-45 s48-8 s48-48 s48-47 s48-46 s48
