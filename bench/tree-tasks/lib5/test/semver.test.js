@@ -1,0 +1,72 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const m = require('../src/semver');
+const plain = (v) => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
+
+const cases = [
+  ["valid",["1.2.3"],"1.2.3"],
+  ["valid",["v1.2.3"],"1.2.3"],
+  ["valid",[" =1.2.3 "],null],
+  ["valid",["1.2"],null],
+  ["valid",["1.2.3-alpha.1"],"1.2.3-alpha.1"],
+  ["valid",["1.2.3+build.5"],"1.2.3"],
+  ["valid",["1.2.3-rc.1+b"],"1.2.3-rc.1"],
+  ["valid",["01.2.3"],null],
+  ["valid",["1.2.3.4"],null],
+  ["valid",["a.b.c"],null],
+  ["valid",[""],null],
+  ["compare",["1.2.3","1.2.4"],-1],
+  ["compare",["2.0.0","1.9.9"],1],
+  ["compare",["1.2.3","1.2.3"],0],
+  ["compare",["1.2.3-alpha","1.2.3"],-1],
+  ["compare",["1.2.3-alpha","1.2.3-beta"],-1],
+  ["compare",["1.2.3-alpha.1","1.2.3-alpha.beta"],-1],
+  ["compare",["1.2.3-alpha.10","1.2.3-alpha.2"],1],
+  ["compare",["1.2.3-1","1.2.3-alpha"],-1],
+  ["compare",["1.2.3+a","1.2.3+b"],0],
+  ["compare",["1.10.0","1.9.0"],1],
+  ["satisfies",["1.2.3","^1.2.0"],true],
+  ["satisfies",["2.0.0","^1.2.0"],false],
+  ["satisfies",["0.2.5","^0.2.3"],true],
+  ["satisfies",["0.3.0","^0.2.3"],false],
+  ["satisfies",["0.0.3","^0.0.3"],true],
+  ["satisfies",["0.0.4","^0.0.3"],false],
+  ["satisfies",["1.2.9","~1.2.3"],true],
+  ["satisfies",["1.3.0","~1.2.3"],false],
+  ["satisfies",["1.4.0","~1"],true],
+  ["satisfies",["1.2.3","1.x"],true],
+  ["satisfies",["2.0.0","1.x || >=2.5.0"],false],
+  ["satisfies",["2.6.0","1.x || >=2.5.0"],true],
+  ["satisfies",["1.5.0","1.2.3 - 2.3.4"],true],
+  ["satisfies",["2.3.5","1.2.3 - 2.3.4"],false],
+  ["satisfies",["2.3.9","1.2 - 2.3"],true],
+  ["satisfies",["1.2.4-beta",">1.2.3"],false],
+  ["satisfies",["1.2.4-beta",">1.2.3-alpha"],false],
+  ["satisfies",["1.2.3-beta.2",">=1.2.3-beta.1 <1.3.0"],true],
+  ["satisfies",["3.0.0","*"],true],
+  ["satisfies",["1.0.0",""],true],
+  ["satisfies",["1.2.3",">=1.2.3 <1.2.4"],true],
+  ["satisfies",["1.2.3","=1.2.3"],true],
+  ["satisfies",["1.2.3","!1.2.3"],false],
+  ["satisfies",["1.2.3","x.x.x"],true],
+  ["satisfies",["0.1.0","<0.1.0 || >0.1.0"],false],
+  ["inc",["1.2.3","major",null],"2.0.0"],
+  ["inc",["1.2.3","minor",null],"1.3.0"],
+  ["inc",["1.2.3","patch",null],"1.2.4"],
+  ["inc",["1.2.3-alpha.1","patch",null],"1.2.3"],
+  ["inc",["1.2.3","prerelease",null],"1.2.4-0"],
+  ["inc",["1.2.3-alpha.1","prerelease",null],"1.2.3-alpha.2"],
+  ["inc",["1.2.3","premajor",null],"2.0.0-0"],
+  ["inc",["1.2.3","preminor","beta"],"1.3.0-beta.0"],
+  ["inc",["1.2.3","prepatch","rc"],"1.2.4-rc.0"],
+  ["inc",["1.2.3-beta.1","prerelease","beta"],"1.2.3-beta.2"],
+  ["inc",["1.2.3-alpha.1","prerelease","beta"],"1.2.3-beta.0"],
+  ["inc",["1.0.0-0","major",null],"1.0.0"],
+  ["inc",["bad","major",null],null],
+];
+
+for (const [fn, args, expected] of cases) {
+  test(`${fn}(${args.map((a) => JSON.stringify(a)).join(", ")})`, () => {
+    assert.deepStrictEqual(plain(m[fn](...args)), expected);
+  });
+}
