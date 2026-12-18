@@ -177,19 +177,35 @@ static void mount_deps(void) {
     printf("init: mounted node_modules from the dependency image\n");
 }
 
-static void ensure_workspace(void) {
+// The host gives a warm VM its share just before the first command, and the share can arrive after this mount. Then
+// mount succeeds but the host refuses the FUSE handshake, and every access fails with ECONNREFUSED until a new mount.
+// chdir is the first access, so it tells: on failure, detach and mount again until the share is there or 5 s pass.
+// Returns 0, or the errno of the last attempt.
+static int ensure_workspace(void) {
     static int mounted = 0;
     if (mounted) {
         mark(G_MOUNTED);
-        return;
+        return 0;
     }
-    int ok = mount("workspace", "/workspace", "virtiofs", 0, NULL) == 0 && chdir("/workspace") == 0;
+    int error = 0;
+    for (int attempt = 1; attempt <= 500; attempt++) {
+        if (mount("workspace", "/workspace", "virtiofs", 0, NULL) != 0) {
+            error = errno;
+        } else if (chdir("/workspace") != 0) {
+            error = errno;
+            umount2("/workspace", MNT_DETACH);
+        } else {
+            mark(G_MOUNTED);
+            mounted = 1;
+            printf("init: mounted /workspace%s\n", attempt > 1 ? " (after the share arrived late)" : "");
+            mount_deps();
+            return 0;
+        }
+        usleep(10000);
+    }
     mark(G_MOUNTED);
-    if (ok) {
-        mounted = 1;
-        printf("init: mounted /workspace\n");
-        mount_deps();
-    }
+    printf("init: couldn't mount /workspace: %s\n", strerror(error));
+    return error;
 }
 
 static void bring_up_loopback(void) {
@@ -657,13 +673,23 @@ int main(void) {
                 continue;
             }
             if (type == MSG_TRACE) tracing[i] = 1;
+            int workspace_error = 0;
             if (type == MSG_EXEC || type == MSG_EXEC_PTY) {
                 trace_begin();
-                ensure_workspace();
+                workspace_error = ensure_workspace();
                 mark(G_MOUNT_LOGGED);
             }
-            if (type == MSG_EXEC) run_command(conn, payload, length);
-            if (type == MSG_EXEC_PTY) run_pty(conn, payload, length);
+            if (workspace_error) {
+                char text[160];
+                int n = snprintf(text, sizeof text, "forkd: the sandbox's workspace couldn't be mounted in its VM (%s); "
+                                                    "the command didn't run\n", strerror(workspace_error));
+                send_frame(conn, type == MSG_EXEC ? MSG_STDERR : MSG_STDOUT, text, (uint32_t)n);
+                send_exit(conn, 127);
+            } else if (type == MSG_EXEC) {
+                run_command(conn, payload, length);
+            } else if (type == MSG_EXEC_PTY) {
+                run_pty(conn, payload, length);
+            }
             if (tracing[i] && type == MSG_EXEC) {
                 send_frame(conn, MSG_TRACE, trace_marks, sizeof trace_marks);
                 tracing[i] = 0;
