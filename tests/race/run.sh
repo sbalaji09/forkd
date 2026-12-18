@@ -106,6 +106,12 @@ check "...and none of the setup's changes" "$(ls "$B/setup-was-here.txt" "$B/nod
 check "...only the agent's files changed in the base" "$(cd "$B" && git status --porcelain | awk '{ print $2 }' | sort | tr '\n' ' ')" \
     "allowed.txt other.txt placeholder.txt seen-setup.txt src.js "
 
+echo "32 racers at once"
+# with a secret, a run that can't reach the daemon fails instead of booting a VM of its own, so a refused connection shows
+"$F" race "$B" -n 32 --name burst --jobs 32 --secret RACE_KEY=api.anthropic.com --agent true --test true > "$WORK/out" 2>&1
+check "every agent reaches the daemon" "$(grep -c '^burst-[0-9]*: agent done in [0-9]* s (exit 0)$' "$WORK/out")" 32
+check "every test reaches the daemon" "$(grep -c '^burst-[0-9]*: test passed' "$WORK/out")" 32
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

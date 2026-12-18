@@ -3890,7 +3890,7 @@ static int cmdDaemon(int argc, char *argv[]) {
     mode_t oldMask = umask(077);
     int bound = bind(listener, (struct sockaddr *)&addr, sizeof addr);
     umask(oldMask);
-    if (bound != 0 || listen(listener, 16) != 0) {
+    if (bound != 0 || listen(listener, SOMAXCONN) != 0) {
         fprintf(stderr, "forkd: %s: %s\n", addr.sun_path, strerror(errno));
         return 1;
     }
