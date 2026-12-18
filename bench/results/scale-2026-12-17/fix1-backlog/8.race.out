@@ -1,0 +1,32 @@
+setup done in 0 s
+8 sandboxes ready in 0.3 s; running the agent in up to 8 at a time
+s8-1: agent done in 202 s (exit 0)
+s8-4: agent done in 202 s (exit 0)
+s8-7: agent done in 202 s (exit 0)
+s8-5: agent done in 203 s (exit 0)
+s8-8: agent done in 203 s (exit 0)
+s8-6: agent done in 203 s (exit 0)
+s8-2: agent done in 203 s (exit 0)
+s8-3: agent done in 203 s (exit 0)
+s8-1: test failed in 4 s
+s8-4: test failed in 4 s
+s8-7: test failed in 4 s
+s8-6: test failed in 4 s
+s8-5: test failed in 4 s
+s8-8: test failed in 4 s
+s8-2: test failed in 4 s
+s8-3: test failed in 4 s
+
+race finished in 208 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test       agent              diff         files changed
+1    s8-1             failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+2    s8-4             failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+3    s8-7             failed     exit 0, 202 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+4    s8-5             failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+5    s8-8             failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+6    s8-6             failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+7    s8-2             failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+8    s8-3             failed     exit 0, 203 s      +310 -50     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+
+no sandbox passed the test. Logs are in each sandbox's race/ folder under /tmp/forkd-bench/scale/home/sandboxes. Remove them with: forkd rm s8-1 s8-4 s8-7 s8-5 s8-8 s8-6 s8-2 s8-3 s8

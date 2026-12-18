@@ -1,0 +1,2320 @@
+{
+ "n": 64,
+ "jobs": 64,
+ "race_exit": 1,
+ "wall_s": 253.7,
+ "swap_start_mb": 7116.44,
+ "race_args": [],
+ "samples": [
+  {
+   "t": 2.1,
+   "vms": 16,
+   "vm_footprint_mb": 8737,
+   "mac_used_mb": 14711,
+   "swap_mb": 7116.44,
+   "pressure": 1,
+   "cpu_busy": 0.734,
+   "daemon_cpu": 0.202
+  },
+  {
+   "t": 5.0,
+   "vms": 37,
+   "vm_footprint_mb": 20760,
+   "mac_used_mb": 22453,
+   "swap_mb": 7116.44,
+   "pressure": 1,
+   "cpu_busy": 0.675,
+   "daemon_cpu": 0.211
+  },
+  {
+   "t": 8.5,
+   "vms": 53,
+   "vm_footprint_mb": 29566,
+   "mac_used_mb": 28940,
+   "swap_mb": 9299.44,
+   "pressure": 4,
+   "cpu_busy": 0.755,
+   "daemon_cpu": 0.23
+  },
+  {
+   "t": 9.9,
+   "vms": 61,
+   "vm_footprint_mb": 32806,
+   "mac_used_mb": 29330,
+   "swap_mb": 10976.31,
+   "pressure": 4,
+   "cpu_busy": 0.781,
+   "daemon_cpu": 0.084
+  },
+  {
+   "t": 11.4,
+   "vms": 65,
+   "vm_footprint_mb": 35377,
+   "mac_used_mb": 30339,
+   "swap_mb": 12465.44,
+   "pressure": 4,
+   "cpu_busy": 0.73,
+   "daemon_cpu": 0.081
+  },
+  {
+   "t": 12.6,
+   "vms": 68,
+   "vm_footprint_mb": 37237,
+   "mac_used_mb": 29701,
+   "swap_mb": 14336.0,
+   "pressure": 4,
+   "cpu_busy": 0.596,
+   "daemon_cpu": 0.052
+  },
+  {
+   "t": 13.6,
+   "vms": 68,
+   "vm_footprint_mb": 37244,
+   "mac_used_mb": 27925,
+   "swap_mb": 16067.69,
+   "pressure": 4,
+   "cpu_busy": 0.241,
+   "daemon_cpu": 0.067
+  },
+  {
+   "t": 14.6,
+   "vms": 68,
+   "vm_footprint_mb": 37253,
+   "mac_used_mb": 26189,
+   "swap_mb": 17756.38,
+   "pressure": 4,
+   "cpu_busy": 0.222,
+   "daemon_cpu": 0.066
+  },
+  {
+   "t": 15.7,
+   "vms": 68,
+   "vm_footprint_mb": 37263,
+   "mac_used_mb": 25495,
+   "swap_mb": 18357.69,
+   "pressure": 4,
+   "cpu_busy": 0.177,
+   "daemon_cpu": 0.031
+  },
+  {
+   "t": 16.7,
+   "vms": 68,
+   "vm_footprint_mb": 37271,
+   "mac_used_mb": 25384,
+   "swap_mb": 18585.25,
+   "pressure": 4,
+   "cpu_busy": 0.147,
+   "daemon_cpu": 0.05
+  },
+  {
+   "t": 17.7,
+   "vms": 68,
+   "vm_footprint_mb": 37277,
+   "mac_used_mb": 25375,
+   "swap_mb": 18601.62,
+   "pressure": 4,
+   "cpu_busy": 0.167,
+   "daemon_cpu": 0.009
+  },
+  {
+   "t": 18.7,
+   "vms": 68,
+   "vm_footprint_mb": 37282,
+   "mac_used_mb": 25077,
+   "swap_mb": 18852.69,
+   "pressure": 2,
+   "cpu_busy": 0.152,
+   "daemon_cpu": 0.024
+  },
+  {
+   "t": 19.8,
+   "vms": 68,
+   "vm_footprint_mb": 37287,
+   "mac_used_mb": 25231,
+   "swap_mb": 18740.69,
+   "pressure": 2,
+   "cpu_busy": 0.171,
+   "daemon_cpu": 0.031
+  },
+  {
+   "t": 20.8,
+   "vms": 68,
+   "vm_footprint_mb": 37293,
+   "mac_used_mb": 25307,
+   "swap_mb": 18644.62,
+   "pressure": 2,
+   "cpu_busy": 0.184,
+   "daemon_cpu": 0.046
+  },
+  {
+   "t": 21.8,
+   "vms": 68,
+   "vm_footprint_mb": 37300,
+   "mac_used_mb": 25280,
+   "swap_mb": 18636.62,
+   "pressure": 2,
+   "cpu_busy": 0.135,
+   "daemon_cpu": 0.056
+  },
+  {
+   "t": 22.9,
+   "vms": 68,
+   "vm_footprint_mb": 37304,
+   "mac_used_mb": 25293,
+   "swap_mb": 18620.62,
+   "pressure": 2,
+   "cpu_busy": 0.145,
+   "daemon_cpu": 0.12
+  },
+  {
+   "t": 23.9,
+   "vms": 68,
+   "vm_footprint_mb": 37307,
+   "mac_used_mb": 25313,
+   "swap_mb": 18588.62,
+   "pressure": 2,
+   "cpu_busy": 0.129,
+   "daemon_cpu": 0.087
+  },
+  {
+   "t": 24.9,
+   "vms": 68,
+   "vm_footprint_mb": 37310,
+   "mac_used_mb": 25339,
+   "swap_mb": 18564.62,
+   "pressure": 2,
+   "cpu_busy": 0.14,
+   "daemon_cpu": 0.084
+  },
+  {
+   "t": 26.0,
+   "vms": 68,
+   "vm_footprint_mb": 37311,
+   "mac_used_mb": 25351,
+   "swap_mb": 18556.62,
+   "pressure": 2,
+   "cpu_busy": 0.131,
+   "daemon_cpu": 0.069
+  },
+  {
+   "t": 27.0,
+   "vms": 68,
+   "vm_footprint_mb": 37311,
+   "mac_used_mb": 25436,
+   "swap_mb": 18556.62,
+   "pressure": 2,
+   "cpu_busy": 0.136,
+   "daemon_cpu": 0.036
+  },
+  {
+   "t": 28.0,
+   "vms": 68,
+   "vm_footprint_mb": 37312,
+   "mac_used_mb": 25415,
+   "swap_mb": 18532.62,
+   "pressure": 2,
+   "cpu_busy": 0.142,
+   "daemon_cpu": 0.067
+  },
+  {
+   "t": 29.1,
+   "vms": 68,
+   "vm_footprint_mb": 37313,
+   "mac_used_mb": 25384,
+   "swap_mb": 18524.62,
+   "pressure": 2,
+   "cpu_busy": 0.147,
+   "daemon_cpu": 0.067
+  },
+  {
+   "t": 30.1,
+   "vms": 68,
+   "vm_footprint_mb": 37686,
+   "mac_used_mb": 25596,
+   "swap_mb": 18524.62,
+   "pressure": 2,
+   "cpu_busy": 0.454,
+   "daemon_cpu": 0.087
+  },
+  {
+   "t": 31.1,
+   "vms": 68,
+   "vm_footprint_mb": 38254,
+   "mac_used_mb": 25864,
+   "swap_mb": 18468.62,
+   "pressure": 2,
+   "cpu_busy": 0.625,
+   "daemon_cpu": 0.114
+  },
+  {
+   "t": 32.2,
+   "vms": 68,
+   "vm_footprint_mb": 38748,
+   "mac_used_mb": 26186,
+   "swap_mb": 18404.62,
+   "pressure": 2,
+   "cpu_busy": 0.55,
+   "daemon_cpu": 0.162
+  },
+  {
+   "t": 33.2,
+   "vms": 68,
+   "vm_footprint_mb": 39120,
+   "mac_used_mb": 26559,
+   "swap_mb": 18348.62,
+   "pressure": 2,
+   "cpu_busy": 0.46,
+   "daemon_cpu": 0.088
+  },
+  {
+   "t": 34.3,
+   "vms": 68,
+   "vm_footprint_mb": 39367,
+   "mac_used_mb": 26692,
+   "swap_mb": 18324.62,
+   "pressure": 2,
+   "cpu_busy": 0.442,
+   "daemon_cpu": 0.105
+  },
+  {
+   "t": 35.3,
+   "vms": 68,
+   "vm_footprint_mb": 39457,
+   "mac_used_mb": 26717,
+   "swap_mb": 18308.62,
+   "pressure": 2,
+   "cpu_busy": 0.17,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 36.3,
+   "vms": 68,
+   "vm_footprint_mb": 39726,
+   "mac_used_mb": 26991,
+   "swap_mb": 18293.75,
+   "pressure": 2,
+   "cpu_busy": 0.341,
+   "daemon_cpu": 0.04
+  },
+  {
+   "t": 37.4,
+   "vms": 68,
+   "vm_footprint_mb": 40026,
+   "mac_used_mb": 26974,
+   "swap_mb": 18449.75,
+   "pressure": 2,
+   "cpu_busy": 0.46,
+   "daemon_cpu": 0.056
+  },
+  {
+   "t": 38.4,
+   "vms": 68,
+   "vm_footprint_mb": 40314,
+   "mac_used_mb": 26962,
+   "swap_mb": 18603.56,
+   "pressure": 2,
+   "cpu_busy": 0.371,
+   "daemon_cpu": 0.052
+  },
+  {
+   "t": 39.4,
+   "vms": 68,
+   "vm_footprint_mb": 40479,
+   "mac_used_mb": 26962,
+   "swap_mb": 18698.06,
+   "pressure": 2,
+   "cpu_busy": 0.347,
+   "daemon_cpu": 0.03
+  },
+  {
+   "t": 40.5,
+   "vms": 68,
+   "vm_footprint_mb": 40716,
+   "mac_used_mb": 26969,
+   "swap_mb": 18882.0,
+   "pressure": 2,
+   "cpu_busy": 0.466,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 41.5,
+   "vms": 68,
+   "vm_footprint_mb": 40959,
+   "mac_used_mb": 26977,
+   "swap_mb": 19361.75,
+   "pressure": 2,
+   "cpu_busy": 0.567,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 42.5,
+   "vms": 68,
+   "vm_footprint_mb": 40959,
+   "mac_used_mb": 27117,
+   "swap_mb": 20225.75,
+   "pressure": 2,
+   "cpu_busy": 0.298,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 43.6,
+   "vms": 68,
+   "vm_footprint_mb": 40959,
+   "mac_used_mb": 27106,
+   "swap_mb": 20473.44,
+   "pressure": 2,
+   "cpu_busy": 0.302,
+   "daemon_cpu": 0.013
+  },
+  {
+   "t": 44.6,
+   "vms": 68,
+   "vm_footprint_mb": 40818,
+   "mac_used_mb": 27131,
+   "swap_mb": 20450.12,
+   "pressure": 2,
+   "cpu_busy": 0.26,
+   "daemon_cpu": 0.007
+  },
+  {
+   "t": 45.7,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 27209,
+   "swap_mb": 20654.62,
+   "pressure": 2,
+   "cpu_busy": 0.371,
+   "daemon_cpu": 0.012
+  },
+  {
+   "t": 46.7,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 27270,
+   "swap_mb": 21082.0,
+   "pressure": 2,
+   "cpu_busy": 0.369,
+   "daemon_cpu": 0.005
+  },
+  {
+   "t": 47.7,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 27288,
+   "swap_mb": 21254.12,
+   "pressure": 2,
+   "cpu_busy": 0.277,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 48.8,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 27257,
+   "swap_mb": 21254.12,
+   "pressure": 2,
+   "cpu_busy": 0.326,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 49.8,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 27281,
+   "swap_mb": 21238.12,
+   "pressure": 2,
+   "cpu_busy": 0.236,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 50.8,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 27285,
+   "swap_mb": 21266.75,
+   "pressure": 2,
+   "cpu_busy": 0.28,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 51.9,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 27289,
+   "swap_mb": 21290.81,
+   "pressure": 2,
+   "cpu_busy": 0.258,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 52.9,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 27280,
+   "swap_mb": 21294.5,
+   "pressure": 2,
+   "cpu_busy": 0.168,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 53.9,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 27293,
+   "swap_mb": 21256.62,
+   "pressure": 2,
+   "cpu_busy": 0.209,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 55.0,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26835,
+   "swap_mb": 21300.81,
+   "pressure": 2,
+   "cpu_busy": 0.287,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 56.0,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26813,
+   "swap_mb": 21300.81,
+   "pressure": 2,
+   "cpu_busy": 0.123,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 57.0,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26890,
+   "swap_mb": 21300.81,
+   "pressure": 2,
+   "cpu_busy": 0.114,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 58.1,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26880,
+   "swap_mb": 21300.81,
+   "pressure": 2,
+   "cpu_busy": 0.112,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 59.1,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26868,
+   "swap_mb": 21300.81,
+   "pressure": 2,
+   "cpu_busy": 0.121,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 60.1,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26826,
+   "swap_mb": 21284.81,
+   "pressure": 2,
+   "cpu_busy": 0.127,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 61.2,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26827,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.124,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 62.2,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 26825,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.103,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 63.2,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 26819,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.115,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 64.3,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 26831,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.105,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 65.3,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 26783,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.114,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 66.4,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 26517,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.12,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 67.4,
+   "vms": 68,
+   "vm_footprint_mb": 40817,
+   "mac_used_mb": 26473,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.112,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 68.4,
+   "vms": 68,
+   "vm_footprint_mb": 40821,
+   "mac_used_mb": 26326,
+   "swap_mb": 21276.81,
+   "pressure": 2,
+   "cpu_busy": 0.213,
+   "daemon_cpu": 0.021
+  },
+  {
+   "t": 69.5,
+   "vms": 68,
+   "vm_footprint_mb": 40800,
+   "mac_used_mb": 26005,
+   "swap_mb": 21260.81,
+   "pressure": 2,
+   "cpu_busy": 0.268,
+   "daemon_cpu": 0.06
+  },
+  {
+   "t": 70.5,
+   "vms": 68,
+   "vm_footprint_mb": 40804,
+   "mac_used_mb": 26328,
+   "swap_mb": 21260.81,
+   "pressure": 2,
+   "cpu_busy": 0.428,
+   "daemon_cpu": 0.042
+  },
+  {
+   "t": 71.5,
+   "vms": 68,
+   "vm_footprint_mb": 40808,
+   "mac_used_mb": 27056,
+   "swap_mb": 21244.81,
+   "pressure": 2,
+   "cpu_busy": 0.479,
+   "daemon_cpu": 0.024
+  },
+  {
+   "t": 72.6,
+   "vms": 68,
+   "vm_footprint_mb": 40815,
+   "mac_used_mb": 27020,
+   "swap_mb": 21244.81,
+   "pressure": 2,
+   "cpu_busy": 0.43,
+   "daemon_cpu": 0.057
+  },
+  {
+   "t": 73.6,
+   "vms": 68,
+   "vm_footprint_mb": 40816,
+   "mac_used_mb": 27031,
+   "swap_mb": 21236.81,
+   "pressure": 2,
+   "cpu_busy": 0.183,
+   "daemon_cpu": 0.027
+  },
+  {
+   "t": 74.6,
+   "vms": 68,
+   "vm_footprint_mb": 40822,
+   "mac_used_mb": 27025,
+   "swap_mb": 21236.81,
+   "pressure": 2,
+   "cpu_busy": 0.188,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 75.7,
+   "vms": 68,
+   "vm_footprint_mb": 40833,
+   "mac_used_mb": 26915,
+   "swap_mb": 21220.81,
+   "pressure": 2,
+   "cpu_busy": 0.347,
+   "daemon_cpu": 0.047
+  },
+  {
+   "t": 76.7,
+   "vms": 68,
+   "vm_footprint_mb": 40835,
+   "mac_used_mb": 26961,
+   "swap_mb": 21220.81,
+   "pressure": 2,
+   "cpu_busy": 0.212,
+   "daemon_cpu": 0.031
+  },
+  {
+   "t": 77.8,
+   "vms": 68,
+   "vm_footprint_mb": 40841,
+   "mac_used_mb": 26838,
+   "swap_mb": 21212.81,
+   "pressure": 2,
+   "cpu_busy": 0.307,
+   "daemon_cpu": 0.024
+  },
+  {
+   "t": 78.8,
+   "vms": 68,
+   "vm_footprint_mb": 39767,
+   "mac_used_mb": 26007,
+   "swap_mb": 21212.81,
+   "pressure": 2,
+   "cpu_busy": 0.29,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 79.8,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 26006,
+   "swap_mb": 21204.81,
+   "pressure": 2,
+   "cpu_busy": 0.21,
+   "daemon_cpu": 0.034
+  },
+  {
+   "t": 80.9,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 25993,
+   "swap_mb": 21196.81,
+   "pressure": 2,
+   "cpu_busy": 0.124,
+   "daemon_cpu": 0.019
+  },
+  {
+   "t": 81.9,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 25971,
+   "swap_mb": 21196.81,
+   "pressure": 2,
+   "cpu_busy": 0.146,
+   "daemon_cpu": 0.014
+  },
+  {
+   "t": 83.0,
+   "vms": 68,
+   "vm_footprint_mb": 39769,
+   "mac_used_mb": 25971,
+   "swap_mb": 21188.81,
+   "pressure": 2,
+   "cpu_busy": 0.125,
+   "daemon_cpu": 0.011
+  },
+  {
+   "t": 84.0,
+   "vms": 68,
+   "vm_footprint_mb": 39769,
+   "mac_used_mb": 25943,
+   "swap_mb": 21188.81,
+   "pressure": 2,
+   "cpu_busy": 0.123,
+   "daemon_cpu": 0.012
+  },
+  {
+   "t": 85.1,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 25960,
+   "swap_mb": 21188.81,
+   "pressure": 2,
+   "cpu_busy": 0.119,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 86.1,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 26020,
+   "swap_mb": 21180.81,
+   "pressure": 2,
+   "cpu_busy": 0.152,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 87.2,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 25989,
+   "swap_mb": 21180.81,
+   "pressure": 2,
+   "cpu_busy": 0.121,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 88.2,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 25988,
+   "swap_mb": 21180.81,
+   "pressure": 2,
+   "cpu_busy": 0.124,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 89.3,
+   "vms": 68,
+   "vm_footprint_mb": 39768,
+   "mac_used_mb": 25540,
+   "swap_mb": 21180.81,
+   "pressure": 2,
+   "cpu_busy": 0.132,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 90.3,
+   "vms": 68,
+   "vm_footprint_mb": 38656,
+   "mac_used_mb": 25202,
+   "swap_mb": 21180.81,
+   "pressure": 2,
+   "cpu_busy": 0.13,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 91.4,
+   "vms": 68,
+   "vm_footprint_mb": 38656,
+   "mac_used_mb": 25198,
+   "swap_mb": 21164.81,
+   "pressure": 2,
+   "cpu_busy": 0.118,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 92.4,
+   "vms": 68,
+   "vm_footprint_mb": 38656,
+   "mac_used_mb": 25197,
+   "swap_mb": 21164.81,
+   "pressure": 2,
+   "cpu_busy": 0.113,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 93.4,
+   "vms": 68,
+   "vm_footprint_mb": 38656,
+   "mac_used_mb": 25238,
+   "swap_mb": 21156.81,
+   "pressure": 2,
+   "cpu_busy": 0.116,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 94.4,
+   "vms": 68,
+   "vm_footprint_mb": 38657,
+   "mac_used_mb": 25261,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.165,
+   "daemon_cpu": 0.018
+  },
+  {
+   "t": 95.5,
+   "vms": 68,
+   "vm_footprint_mb": 38660,
+   "mac_used_mb": 25246,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.281,
+   "daemon_cpu": 0.047
+  },
+  {
+   "t": 96.5,
+   "vms": 68,
+   "vm_footprint_mb": 38662,
+   "mac_used_mb": 25353,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.254,
+   "daemon_cpu": 0.05
+  },
+  {
+   "t": 97.5,
+   "vms": 68,
+   "vm_footprint_mb": 38663,
+   "mac_used_mb": 25335,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.171,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 98.6,
+   "vms": 68,
+   "vm_footprint_mb": 38668,
+   "mac_used_mb": 25321,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.223,
+   "daemon_cpu": 0.043
+  },
+  {
+   "t": 99.6,
+   "vms": 68,
+   "vm_footprint_mb": 38669,
+   "mac_used_mb": 25281,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.147,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 100.6,
+   "vms": 68,
+   "vm_footprint_mb": 38670,
+   "mac_used_mb": 25281,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.148,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 101.7,
+   "vms": 68,
+   "vm_footprint_mb": 38671,
+   "mac_used_mb": 25281,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.182,
+   "daemon_cpu": 0.033
+  },
+  {
+   "t": 102.7,
+   "vms": 68,
+   "vm_footprint_mb": 38677,
+   "mac_used_mb": 25081,
+   "swap_mb": 21140.81,
+   "pressure": 2,
+   "cpu_busy": 0.171,
+   "daemon_cpu": 0.042
+  },
+  {
+   "t": 103.7,
+   "vms": 68,
+   "vm_footprint_mb": 38680,
+   "mac_used_mb": 25086,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.142,
+   "daemon_cpu": 0.022
+  },
+  {
+   "t": 104.8,
+   "vms": 68,
+   "vm_footprint_mb": 38681,
+   "mac_used_mb": 25100,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.154,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 105.8,
+   "vms": 68,
+   "vm_footprint_mb": 38681,
+   "mac_used_mb": 25094,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.14,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 106.8,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25179,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.111,
+   "daemon_cpu": 0.018
+  },
+  {
+   "t": 107.9,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25154,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.11,
+   "daemon_cpu": 0.008
+  },
+  {
+   "t": 108.9,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25104,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.121,
+   "daemon_cpu": 0.011
+  },
+  {
+   "t": 110.0,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25110,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.147,
+   "daemon_cpu": 0.01
+  },
+  {
+   "t": 111.0,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25113,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.116,
+   "daemon_cpu": 0.004
+  },
+  {
+   "t": 112.1,
+   "vms": 68,
+   "vm_footprint_mb": 38681,
+   "mac_used_mb": 25108,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.107,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 113.1,
+   "vms": 68,
+   "vm_footprint_mb": 38681,
+   "mac_used_mb": 25105,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.105,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 114.1,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25103,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.107,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 115.2,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25113,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.109,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 116.2,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25177,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.123,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 117.3,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25163,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.106,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 118.3,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25152,
+   "swap_mb": 21132.81,
+   "pressure": 2,
+   "cpu_busy": 0.108,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 119.3,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25122,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.13,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 120.4,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25120,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.099,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 121.4,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25121,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.105,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 122.5,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25121,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.102,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 123.5,
+   "vms": 68,
+   "vm_footprint_mb": 38682,
+   "mac_used_mb": 25125,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.103,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 124.5,
+   "vms": 68,
+   "vm_footprint_mb": 38685,
+   "mac_used_mb": 25124,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.162,
+   "daemon_cpu": 0.014
+  },
+  {
+   "t": 125.6,
+   "vms": 68,
+   "vm_footprint_mb": 38687,
+   "mac_used_mb": 25125,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.21,
+   "daemon_cpu": 0.043
+  },
+  {
+   "t": 126.6,
+   "vms": 68,
+   "vm_footprint_mb": 38689,
+   "mac_used_mb": 25191,
+   "swap_mb": 21044.81,
+   "pressure": 2,
+   "cpu_busy": 0.21,
+   "daemon_cpu": 0.06
+  },
+  {
+   "t": 127.6,
+   "vms": 68,
+   "vm_footprint_mb": 38689,
+   "mac_used_mb": 25170,
+   "swap_mb": 21020.81,
+   "pressure": 2,
+   "cpu_busy": 0.145,
+   "daemon_cpu": 0.024
+  },
+  {
+   "t": 128.7,
+   "vms": 68,
+   "vm_footprint_mb": 38691,
+   "mac_used_mb": 25143,
+   "swap_mb": 21012.81,
+   "pressure": 2,
+   "cpu_busy": 0.186,
+   "daemon_cpu": 0.045
+  },
+  {
+   "t": 129.7,
+   "vms": 68,
+   "vm_footprint_mb": 38692,
+   "mac_used_mb": 25127,
+   "swap_mb": 21012.81,
+   "pressure": 2,
+   "cpu_busy": 0.117,
+   "daemon_cpu": 0.025
+  },
+  {
+   "t": 130.7,
+   "vms": 68,
+   "vm_footprint_mb": 38692,
+   "mac_used_mb": 25125,
+   "swap_mb": 21012.81,
+   "pressure": 2,
+   "cpu_busy": 0.128,
+   "daemon_cpu": 0.031
+  },
+  {
+   "t": 131.8,
+   "vms": 68,
+   "vm_footprint_mb": 38693,
+   "mac_used_mb": 25128,
+   "swap_mb": 21012.81,
+   "pressure": 2,
+   "cpu_busy": 0.177,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 132.8,
+   "vms": 68,
+   "vm_footprint_mb": 38694,
+   "mac_used_mb": 25124,
+   "swap_mb": 21004.81,
+   "pressure": 2,
+   "cpu_busy": 0.172,
+   "daemon_cpu": 0.041
+  },
+  {
+   "t": 133.9,
+   "vms": 68,
+   "vm_footprint_mb": 38695,
+   "mac_used_mb": 25119,
+   "swap_mb": 20996.81,
+   "pressure": 2,
+   "cpu_busy": 0.146,
+   "daemon_cpu": 0.019
+  },
+  {
+   "t": 134.9,
+   "vms": 68,
+   "vm_footprint_mb": 38697,
+   "mac_used_mb": 25125,
+   "swap_mb": 20996.81,
+   "pressure": 2,
+   "cpu_busy": 0.142,
+   "daemon_cpu": 0.027
+  },
+  {
+   "t": 135.9,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25129,
+   "swap_mb": 20996.81,
+   "pressure": 2,
+   "cpu_busy": 0.147,
+   "daemon_cpu": 0.031
+  },
+  {
+   "t": 137.0,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25251,
+   "swap_mb": 20988.81,
+   "pressure": 2,
+   "cpu_busy": 0.126,
+   "daemon_cpu": 0.017
+  },
+  {
+   "t": 138.0,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25196,
+   "swap_mb": 20988.81,
+   "pressure": 2,
+   "cpu_busy": 0.111,
+   "daemon_cpu": 0.011
+  },
+  {
+   "t": 139.1,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25158,
+   "swap_mb": 20988.81,
+   "pressure": 2,
+   "cpu_busy": 0.124,
+   "daemon_cpu": 0.013
+  },
+  {
+   "t": 140.1,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25140,
+   "swap_mb": 20980.81,
+   "pressure": 2,
+   "cpu_busy": 0.132,
+   "daemon_cpu": 0.014
+  },
+  {
+   "t": 141.2,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25138,
+   "swap_mb": 20980.81,
+   "pressure": 2,
+   "cpu_busy": 0.12,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 142.2,
+   "vms": 68,
+   "vm_footprint_mb": 38700,
+   "mac_used_mb": 25141,
+   "swap_mb": 20980.81,
+   "pressure": 2,
+   "cpu_busy": 0.104,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 143.2,
+   "vms": 68,
+   "vm_footprint_mb": 38703,
+   "mac_used_mb": 25140,
+   "swap_mb": 20964.81,
+   "pressure": 2,
+   "cpu_busy": 0.229,
+   "daemon_cpu": 0.055
+  },
+  {
+   "t": 144.3,
+   "vms": 68,
+   "vm_footprint_mb": 38704,
+   "mac_used_mb": 25150,
+   "swap_mb": 20956.81,
+   "pressure": 2,
+   "cpu_busy": 0.213,
+   "daemon_cpu": 0.052
+  },
+  {
+   "t": 145.3,
+   "vms": 68,
+   "vm_footprint_mb": 38704,
+   "mac_used_mb": 25153,
+   "swap_mb": 20956.81,
+   "pressure": 2,
+   "cpu_busy": 0.203,
+   "daemon_cpu": 0.046
+  },
+  {
+   "t": 146.3,
+   "vms": 68,
+   "vm_footprint_mb": 38710,
+   "mac_used_mb": 25275,
+   "swap_mb": 20956.81,
+   "pressure": 2,
+   "cpu_busy": 0.24,
+   "daemon_cpu": 0.037
+  },
+  {
+   "t": 147.3,
+   "vms": 68,
+   "vm_footprint_mb": 38710,
+   "mac_used_mb": 25248,
+   "swap_mb": 20956.81,
+   "pressure": 2,
+   "cpu_busy": 0.117,
+   "daemon_cpu": 0.033
+  },
+  {
+   "t": 148.4,
+   "vms": 68,
+   "vm_footprint_mb": 38711,
+   "mac_used_mb": 25188,
+   "swap_mb": 20956.81,
+   "pressure": 2,
+   "cpu_busy": 0.135,
+   "daemon_cpu": 0.028
+  },
+  {
+   "t": 149.4,
+   "vms": 68,
+   "vm_footprint_mb": 38712,
+   "mac_used_mb": 25246,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.214,
+   "daemon_cpu": 0.035
+  },
+  {
+   "t": 150.4,
+   "vms": 68,
+   "vm_footprint_mb": 38713,
+   "mac_used_mb": 25231,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.171,
+   "daemon_cpu": 0.03
+  },
+  {
+   "t": 151.4,
+   "vms": 68,
+   "vm_footprint_mb": 38719,
+   "mac_used_mb": 25224,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.164,
+   "daemon_cpu": 0.044
+  },
+  {
+   "t": 152.5,
+   "vms": 68,
+   "vm_footprint_mb": 38719,
+   "mac_used_mb": 25219,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.108,
+   "daemon_cpu": 0.008
+  },
+  {
+   "t": 153.5,
+   "vms": 68,
+   "vm_footprint_mb": 38719,
+   "mac_used_mb": 25219,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.151,
+   "daemon_cpu": 0.028
+  },
+  {
+   "t": 154.5,
+   "vms": 68,
+   "vm_footprint_mb": 38720,
+   "mac_used_mb": 25217,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.138,
+   "daemon_cpu": 0.028
+  },
+  {
+   "t": 155.6,
+   "vms": 68,
+   "vm_footprint_mb": 38720,
+   "mac_used_mb": 25223,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.112,
+   "daemon_cpu": 0.009
+  },
+  {
+   "t": 156.6,
+   "vms": 68,
+   "vm_footprint_mb": 38722,
+   "mac_used_mb": 25276,
+   "swap_mb": 20932.81,
+   "pressure": 2,
+   "cpu_busy": 0.151,
+   "daemon_cpu": 0.004
+  },
+  {
+   "t": 157.6,
+   "vms": 68,
+   "vm_footprint_mb": 38724,
+   "mac_used_mb": 25255,
+   "swap_mb": 20924.81,
+   "pressure": 2,
+   "cpu_busy": 0.224,
+   "daemon_cpu": 0.069
+  },
+  {
+   "t": 158.6,
+   "vms": 68,
+   "vm_footprint_mb": 38727,
+   "mac_used_mb": 25209,
+   "swap_mb": 20924.81,
+   "pressure": 2,
+   "cpu_busy": 0.249,
+   "daemon_cpu": 0.054
+  },
+  {
+   "t": 159.7,
+   "vms": 68,
+   "vm_footprint_mb": 38728,
+   "mac_used_mb": 25176,
+   "swap_mb": 20916.81,
+   "pressure": 2,
+   "cpu_busy": 0.204,
+   "daemon_cpu": 0.05
+  },
+  {
+   "t": 160.7,
+   "vms": 68,
+   "vm_footprint_mb": 38731,
+   "mac_used_mb": 25215,
+   "swap_mb": 20908.81,
+   "pressure": 2,
+   "cpu_busy": 0.204,
+   "daemon_cpu": 0.058
+  },
+  {
+   "t": 161.7,
+   "vms": 68,
+   "vm_footprint_mb": 38731,
+   "mac_used_mb": 25218,
+   "swap_mb": 20908.81,
+   "pressure": 2,
+   "cpu_busy": 0.113,
+   "daemon_cpu": 0.026
+  },
+  {
+   "t": 162.8,
+   "vms": 68,
+   "vm_footprint_mb": 38733,
+   "mac_used_mb": 25199,
+   "swap_mb": 20908.81,
+   "pressure": 2,
+   "cpu_busy": 0.139,
+   "daemon_cpu": 0.035
+  },
+  {
+   "t": 163.8,
+   "vms": 68,
+   "vm_footprint_mb": 38736,
+   "mac_used_mb": 25234,
+   "swap_mb": 20908.81,
+   "pressure": 2,
+   "cpu_busy": 0.179,
+   "daemon_cpu": 0.039
+  },
+  {
+   "t": 164.8,
+   "vms": 68,
+   "vm_footprint_mb": 38739,
+   "mac_used_mb": 25276,
+   "swap_mb": 20900.81,
+   "pressure": 2,
+   "cpu_busy": 0.198,
+   "daemon_cpu": 0.045
+  },
+  {
+   "t": 165.9,
+   "vms": 68,
+   "vm_footprint_mb": 38740,
+   "mac_used_mb": 25269,
+   "swap_mb": 20892.81,
+   "pressure": 2,
+   "cpu_busy": 0.159,
+   "daemon_cpu": 0.026
+  },
+  {
+   "t": 166.9,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25344,
+   "swap_mb": 20892.81,
+   "pressure": 2,
+   "cpu_busy": 0.162,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 167.9,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25331,
+   "swap_mb": 20892.81,
+   "pressure": 2,
+   "cpu_busy": 0.152,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 168.9,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25296,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.129,
+   "daemon_cpu": 0.035
+  },
+  {
+   "t": 170.0,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25293,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.144,
+   "daemon_cpu": 0.012
+  },
+  {
+   "t": 171.0,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25296,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.123,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 172.1,
+   "vms": 68,
+   "vm_footprint_mb": 38743,
+   "mac_used_mb": 25292,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.108,
+   "daemon_cpu": 0.006
+  },
+  {
+   "t": 173.1,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25293,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.114,
+   "daemon_cpu": 0.008
+  },
+  {
+   "t": 174.2,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25292,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.12,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 175.2,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25281,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.108,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 176.2,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25392,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.124,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 177.3,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25371,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.105,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 178.3,
+   "vms": 68,
+   "vm_footprint_mb": 38742,
+   "mac_used_mb": 25352,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.115,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 179.3,
+   "vms": 68,
+   "vm_footprint_mb": 38768,
+   "mac_used_mb": 25291,
+   "swap_mb": 20884.81,
+   "pressure": 2,
+   "cpu_busy": 0.499,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 180.4,
+   "vms": 68,
+   "vm_footprint_mb": 38807,
+   "mac_used_mb": 25308,
+   "swap_mb": 20876.81,
+   "pressure": 2,
+   "cpu_busy": 0.582,
+   "daemon_cpu": 0.076
+  },
+  {
+   "t": 181.4,
+   "vms": 68,
+   "vm_footprint_mb": 38845,
+   "mac_used_mb": 25311,
+   "swap_mb": 20876.81,
+   "pressure": 2,
+   "cpu_busy": 0.471,
+   "daemon_cpu": 0.052
+  },
+  {
+   "t": 182.4,
+   "vms": 68,
+   "vm_footprint_mb": 38885,
+   "mac_used_mb": 25345,
+   "swap_mb": 20876.81,
+   "pressure": 2,
+   "cpu_busy": 0.358,
+   "daemon_cpu": 0.026
+  },
+  {
+   "t": 183.5,
+   "vms": 68,
+   "vm_footprint_mb": 38916,
+   "mac_used_mb": 25355,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.426,
+   "daemon_cpu": 0.071
+  },
+  {
+   "t": 184.5,
+   "vms": 68,
+   "vm_footprint_mb": 38918,
+   "mac_used_mb": 25358,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.169,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 185.5,
+   "vms": 68,
+   "vm_footprint_mb": 38946,
+   "mac_used_mb": 25401,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.267,
+   "daemon_cpu": 0.021
+  },
+  {
+   "t": 186.6,
+   "vms": 68,
+   "vm_footprint_mb": 38973,
+   "mac_used_mb": 25509,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.408,
+   "daemon_cpu": 0.045
+  },
+  {
+   "t": 187.6,
+   "vms": 68,
+   "vm_footprint_mb": 38989,
+   "mac_used_mb": 25484,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.34,
+   "daemon_cpu": 0.032
+  },
+  {
+   "t": 188.6,
+   "vms": 68,
+   "vm_footprint_mb": 39003,
+   "mac_used_mb": 25425,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.232,
+   "daemon_cpu": 0.026
+  },
+  {
+   "t": 189.7,
+   "vms": 68,
+   "vm_footprint_mb": 39027,
+   "mac_used_mb": 25378,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.319,
+   "daemon_cpu": 0.028
+  },
+  {
+   "t": 190.7,
+   "vms": 68,
+   "vm_footprint_mb": 39039,
+   "mac_used_mb": 25277,
+   "swap_mb": 20868.81,
+   "pressure": 2,
+   "cpu_busy": 0.303,
+   "daemon_cpu": 0.03
+  },
+  {
+   "t": 191.7,
+   "vms": 68,
+   "vm_footprint_mb": 39040,
+   "mac_used_mb": 25276,
+   "swap_mb": 20844.75,
+   "pressure": 2,
+   "cpu_busy": 0.111,
+   "daemon_cpu": 0.015
+  },
+  {
+   "t": 192.8,
+   "vms": 68,
+   "vm_footprint_mb": 39039,
+   "mac_used_mb": 25280,
+   "swap_mb": 20844.75,
+   "pressure": 2,
+   "cpu_busy": 0.111,
+   "daemon_cpu": 0.009
+  },
+  {
+   "t": 193.8,
+   "vms": 68,
+   "vm_footprint_mb": 39040,
+   "mac_used_mb": 25263,
+   "swap_mb": 20844.75,
+   "pressure": 2,
+   "cpu_busy": 0.104,
+   "daemon_cpu": 0.007
+  },
+  {
+   "t": 194.9,
+   "vms": 68,
+   "vm_footprint_mb": 39040,
+   "mac_used_mb": 25278,
+   "swap_mb": 20844.75,
+   "pressure": 2,
+   "cpu_busy": 0.114,
+   "daemon_cpu": 0.011
+  },
+  {
+   "t": 195.9,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25277,
+   "swap_mb": 20844.75,
+   "pressure": 2,
+   "cpu_busy": 0.126,
+   "daemon_cpu": 0.005
+  },
+  {
+   "t": 197.0,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25359,
+   "swap_mb": 20844.75,
+   "pressure": 2,
+   "cpu_busy": 0.128,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 198.0,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25347,
+   "swap_mb": 20828.75,
+   "pressure": 2,
+   "cpu_busy": 0.143,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 199.1,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25335,
+   "swap_mb": 20828.75,
+   "pressure": 2,
+   "cpu_busy": 0.134,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 200.1,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25397,
+   "swap_mb": 20828.75,
+   "pressure": 2,
+   "cpu_busy": 0.18,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 201.2,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25388,
+   "swap_mb": 20828.75,
+   "pressure": 2,
+   "cpu_busy": 0.112,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 202.2,
+   "vms": 68,
+   "vm_footprint_mb": 39047,
+   "mac_used_mb": 25429,
+   "swap_mb": 20820.75,
+   "pressure": 2,
+   "cpu_busy": 0.12,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 203.5,
+   "vms": 68,
+   "vm_footprint_mb": 37718,
+   "mac_used_mb": 25458,
+   "swap_mb": 20812.75,
+   "pressure": 2,
+   "cpu_busy": 0.93,
+   "daemon_cpu": 0.017
+  },
+  {
+   "t": 204.7,
+   "vms": 68,
+   "vm_footprint_mb": 36665,
+   "mac_used_mb": 25419,
+   "swap_mb": 20804.75,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.025
+  },
+  {
+   "t": 206.0,
+   "vms": 66,
+   "vm_footprint_mb": 33152,
+   "mac_used_mb": 25185,
+   "swap_mb": 19421.88,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.028
+  },
+  {
+   "t": 207.3,
+   "vms": 68,
+   "vm_footprint_mb": 33910,
+   "mac_used_mb": 26000,
+   "swap_mb": 14195.12,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 208.5,
+   "vms": 62,
+   "vm_footprint_mb": 30454,
+   "mac_used_mb": 25574,
+   "swap_mb": 11428.19,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.021
+  },
+  {
+   "t": 209.9,
+   "vms": 61,
+   "vm_footprint_mb": 28103,
+   "mac_used_mb": 25329,
+   "swap_mb": 9930.94,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.024
+  },
+  {
+   "t": 211.1,
+   "vms": 57,
+   "vm_footprint_mb": 26234,
+   "mac_used_mb": 25091,
+   "swap_mb": 7581.94,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.017
+  },
+  {
+   "t": 212.5,
+   "vms": 57,
+   "vm_footprint_mb": 26135,
+   "mac_used_mb": 25419,
+   "swap_mb": 6953.25,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.018
+  },
+  {
+   "t": 214.1,
+   "vms": 58,
+   "vm_footprint_mb": 26205,
+   "mac_used_mb": 25864,
+   "swap_mb": 6953.06,
+   "pressure": 2,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.029
+  },
+  {
+   "t": 215.3,
+   "vms": 53,
+   "vm_footprint_mb": 21227,
+   "mac_used_mb": 22254,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 216.6,
+   "vms": 49,
+   "vm_footprint_mb": 19593,
+   "mac_used_mb": 20310,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.028
+  },
+  {
+   "t": 217.7,
+   "vms": 44,
+   "vm_footprint_mb": 17131,
+   "mac_used_mb": 18009,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.02
+  },
+  {
+   "t": 218.9,
+   "vms": 44,
+   "vm_footprint_mb": 16764,
+   "mac_used_mb": 17306,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.022
+  },
+  {
+   "t": 220.2,
+   "vms": 48,
+   "vm_footprint_mb": 18515,
+   "mac_used_mb": 18175,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.025
+  },
+  {
+   "t": 221.4,
+   "vms": 51,
+   "vm_footprint_mb": 19945,
+   "mac_used_mb": 18926,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.021
+  },
+  {
+   "t": 222.6,
+   "vms": 53,
+   "vm_footprint_mb": 21201,
+   "mac_used_mb": 19548,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.019
+  },
+  {
+   "t": 223.9,
+   "vms": 56,
+   "vm_footprint_mb": 22708,
+   "mac_used_mb": 20275,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 225.0,
+   "vms": 57,
+   "vm_footprint_mb": 23713,
+   "mac_used_mb": 20736,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.011
+  },
+  {
+   "t": 226.4,
+   "vms": 59,
+   "vm_footprint_mb": 24770,
+   "mac_used_mb": 21602,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.019
+  },
+  {
+   "t": 228.4,
+   "vms": 61,
+   "vm_footprint_mb": 26033,
+   "mac_used_mb": 22945,
+   "swap_mb": 6945.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.033
+  },
+  {
+   "t": 230.2,
+   "vms": 63,
+   "vm_footprint_mb": 27288,
+   "mac_used_mb": 24235,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.014
+  },
+  {
+   "t": 231.8,
+   "vms": 63,
+   "vm_footprint_mb": 26643,
+   "mac_used_mb": 23979,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.023
+  },
+  {
+   "t": 233.4,
+   "vms": 64,
+   "vm_footprint_mb": 27498,
+   "mac_used_mb": 24412,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.022
+  },
+  {
+   "t": 234.6,
+   "vms": 63,
+   "vm_footprint_mb": 27722,
+   "mac_used_mb": 24698,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.014
+  },
+  {
+   "t": 235.7,
+   "vms": 60,
+   "vm_footprint_mb": 26650,
+   "mac_used_mb": 23932,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.007
+  },
+  {
+   "t": 236.8,
+   "vms": 57,
+   "vm_footprint_mb": 25486,
+   "mac_used_mb": 23265,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 237.8,
+   "vms": 56,
+   "vm_footprint_mb": 25504,
+   "mac_used_mb": 23149,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 238.9,
+   "vms": 54,
+   "vm_footprint_mb": 24920,
+   "mac_used_mb": 22609,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 240.0,
+   "vms": 51,
+   "vm_footprint_mb": 23768,
+   "mac_used_mb": 21853,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 241.0,
+   "vms": 45,
+   "vm_footprint_mb": 20779,
+   "mac_used_mb": 19950,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.004
+  },
+  {
+   "t": 242.1,
+   "vms": 44,
+   "vm_footprint_mb": 20693,
+   "mac_used_mb": 19942,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 243.2,
+   "vms": 43,
+   "vm_footprint_mb": 20559,
+   "mac_used_mb": 19807,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.001
+  },
+  {
+   "t": 244.2,
+   "vms": 37,
+   "vm_footprint_mb": 17482,
+   "mac_used_mb": 17849,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.003
+  },
+  {
+   "t": 245.3,
+   "vms": 34,
+   "vm_footprint_mb": 16216,
+   "mac_used_mb": 17125,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 246.3,
+   "vms": 26,
+   "vm_footprint_mb": 12065,
+   "mac_used_mb": 14723,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.004
+  },
+  {
+   "t": 247.4,
+   "vms": 23,
+   "vm_footprint_mb": 10738,
+   "mac_used_mb": 14012,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.002
+  },
+  {
+   "t": 248.5,
+   "vms": 15,
+   "vm_footprint_mb": 6618,
+   "mac_used_mb": 11282,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 1.0,
+   "daemon_cpu": 0.004
+  },
+  {
+   "t": 249.5,
+   "vms": 4,
+   "vm_footprint_mb": 532,
+   "mac_used_mb": 7627,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 0.559,
+   "daemon_cpu": 0.005
+  },
+  {
+   "t": 250.5,
+   "vms": 4,
+   "vm_footprint_mb": 532,
+   "mac_used_mb": 7655,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 0.35,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 251.5,
+   "vms": 4,
+   "vm_footprint_mb": 532,
+   "mac_used_mb": 7709,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 0.415,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 252.6,
+   "vms": 4,
+   "vm_footprint_mb": 532,
+   "mac_used_mb": 7749,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 0.414,
+   "daemon_cpu": 0.0
+  },
+  {
+   "t": 253.6,
+   "vms": 4,
+   "vm_footprint_mb": 532,
+   "mac_used_mb": 7793,
+   "swap_mb": 6937.06,
+   "pressure": 1,
+   "cpu_busy": 0.428,
+   "daemon_cpu": 0.0
+  }
+ ]
+}

@@ -3568,6 +3568,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
     } else {
         if (readyVMs.count == 0) {
             [waitingClients addObject:@[ @(client), workspace, allow, trace ]];
+            refillPool();
             return;
         }
         w = readyVMs.firstObject;
@@ -3729,8 +3730,10 @@ static BOOL bootWarm(void) {
     return YES;
 }
 
+// Keeps poolSize VMs ready, plus one booting for each client already waiting, so a burst of N first runs boots its
+// VMs all at once instead of poolSize at a time.
 static void refillPool(void) {
-    while ((int)(readyVMs.count + bootingVMs.count) < poolSize) {
+    while ((int)(readyVMs.count + bootingVMs.count) < poolSize + (int)waitingClients.count) {
         if (!bootWarm()) break;
     }
 }
