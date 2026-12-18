@@ -1,0 +1,20 @@
+forkd trace: spawn=1 main=3638615750908000 ready=3638615751464000 fd=3638615762749000 sent=3638615762756000 exit=3638615810557000 done=3638615810574000  guest=490334,12590417,15335584,15473042,45012375,45014917
+{"turn":0,"api":{"ms":368,"status":401},"tools":[{"tool":"Bash","ms":61,"exit":0}]}
+{"turn":1,"api":{"ms":205,"status":401},"tools":[{"tool":"Read","ms":1,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":1,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":0,"exit":0},{"tool":"Read","ms":0,"exit":0}]}
+forkd trace: spawn=1 main=3638632817450000 ready=3638632817608000 fd=3638632817667000 sent=3638632817671000 exit=3638633266563000 done=3638633266580000  guest=42,42,104208,169583,448485750,448487917
+{"turn":2,"api":{"ms":260,"status":401},"tools":[{"tool":"Bash","ms":449,"exit":0}]}
+forkd trace: spawn=1 main=3638671267817000 ready=3638671268052000 fd=3638671268128000 sent=3638671268137000 exit=3638671392219000 done=3638671392230000  guest=83,125,205208,344250,123717792,123719167
+{"turn":3,"api":{"ms":255,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Bash","ms":125,"exit":0}]}
+forkd trace: spawn=1 main=3638697394327000 ready=3638697394540000 fd=3638697394618000 sent=3638697394627000 exit=3638697499800000 done=3638697499818000  guest=417,458,148708,307792,104904750,104906333
+{"turn":4,"api":{"ms":199,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Bash","ms":105,"exit":0}]}
+forkd trace: spawn=1 main=3638727500480000 ready=3638727500585000 fd=3638727500631000 sent=3638727500635000 exit=3638727588136000 done=3638727588161000  guest=125,125,138709,215750,87295667,87297375
+{"turn":5,"api":{"ms":164,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Bash","ms":88,"exit":0}]}
+forkd trace: spawn=1 main=3638745592456000 ready=3638745592639000 fd=3638745592737000 sent=3638745592744000 exit=3638745681558000 done=3638745681578000  guest=167,209,101250,206375,88463625,88465750
+{"turn":6,"api":{"ms":262,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Bash","ms":89,"exit":0}]}
+forkd trace: spawn=1 main=3638759685994000 ready=3638759686548000 fd=3638759686763000 sent=3638759686776000 exit=3638759799042000 done=3638759799088000  guest=250,334,9981000,10239542,111681834,111683917
+{"turn":7,"api":{"ms":236,"status":401},"tools":[{"tool":"Write","ms":2,"exit":0},{"tool":"Bash","ms":114,"exit":0}]}
+forkd trace: spawn=1 main=3638781803817000 ready=3638781804101000 fd=3638781804239000 sent=3638781804246000 exit=3638782161407000 done=3638782161426000  guest=167,208,151042,229542,356807250,356812875
+{"turn":8,"api":{"ms":247,"status":401},"tools":[{"tool":"Edit","ms":1,"exit":0},{"tool":"Bash","ms":358,"exit":0}]}
+forkd trace: spawn=1 main=3638805163221000 ready=3638805163832000 fd=3638805164074000 sent=3638805164086000 exit=3638805547659000 done=3638805547690000  guest=375,416,138458,321250,383077875,383080167
+{"turn":9,"api":{"ms":236,"status":401},"tools":[{"tool":"Bash","ms":385,"exit":1}]}
+{"done":true,"seconds":201.936,"api_failures":0}

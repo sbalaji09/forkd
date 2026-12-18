@@ -493,6 +493,25 @@ Approximate largest clean N for other Macs, for this agent (per agent = the agen
 
 `race -n` is capped at 64, so past that it takes more than one race (or a tree).
 
+### Many agents through `forkd mcp` instead of inside race (measured 2026-12-18, same Mac, on battery)
+
+`bench/scale.py mcp-sweep` runs the same replayed agents, but each is a process on the Mac (Homebrew Node 23.11) whose tool calls go to its sandbox through its own `forkd mcp`: Bash as `forkd_run`, Read/Write/Edit as `forkd_read_file`/`forkd_write_file`, and its API request goes straight from the Mac. Sandboxes are forks of one created sandbox (race's `--setup` path), every agent starts at once, and each test runs in a fresh VM after its agent, 5 at a time like race's default. Both sweeps also sample the agents' side on the Mac (race and its `forkd run` clients, or each agent with its MCP server), and were run back to back on 424ae70, race first. Same synthetic trajectory as above; one run per N.
+
+| N | race: wall | race: peak memory (VMs + Mac) | race: swap (start), pressure | mcp: wall | mcp: peak memory (VMs + Mac) | mcp: swap (start), pressure | failures |
+|---:|---:|---:|---|---:|---:|---|---|
+| 8 | 208 s | 5.8 GB (5.8 + 0.0) | 3.6 (3.6) GB, normal | 207 s | 5.7 GB (3.1 + 2.7) | 8.2 (8.2), normal | none |
+| 16 | 214 s | 10.8 (10.8 + 0.0) | 3.6 (3.6), normal | 213 s | 10.4 (5.1 + 5.5) | 8.0 (8.0), normal | none |
+| 32 | 225 s | 20.6 (20.6 + 0.0) | 6.0 (3.6), warning | 224 s | 20.8 (10.0 + 11.0) | 7.6 (7.6), normal | none |
+| 48 | 239 s | 30.8 (30.7 + 0.1) | 13.5 (5.7), critical | 234 s | 29.5 (13.2 + 16.3) | 11.5 (7.3), warning | none |
+| 64 | 252 s | 40.8 (40.7 + 0.1) | 21.0 (8.0), critical | 245 s | 40.8 (19.1 + 21.7) | 20.7 (7.8), critical | none |
+
+- **Memory per agent is the same.** Fitted over 8–32: race 618 MB per agent, all in the VM; MCP 633 MB, 288 MB in the VM and 342 MB on the Mac (the agent's 300 MB, Node, and its MCP server). Running the agent on the Mac moves its memory out of the guest; it doesn't shrink it. A real agent's heap may compress on the Mac where this one's random bytes can't, which this replay can't show.
+- **MCP gives memory back under pressure; race doesn't.** Between commands an MCP agent's VM is idle, so the daemon's pressure stops pick it: 19 agent VMs stopped at 48 and at 64, each agent's next command took a fresh VM (115 handovers at 48), and nothing failed. That's why 48 stayed at "warning" with 4.2 GB of swap growth against race's "critical" and 7.8 GB. What a stopped VM had outside `/workspace` (`/tmp`, background processes, installed packages) is gone, which a real agent may notice. At 64 both went critical.
+- **Largest clean N:** 32 for MCP; 16 for race in this run (at 32 it reached "warning" and swap grew 2.4 GB; the day before, 32 was clean, so 32 sits at the edge for both).
+- **Smaller costs:** the daemon used 0.9 s of CPU at 64 against race's 6.3 s, because API requests no longer go through its proxy; the agents' request time was 0.20–0.27 s p50 against 0.29–0.32 s. The median wait for a VM was higher at 48 and 64 (5.7 s at 64 against 3.7 s), from agents whose VM was stopped and re-handed.
+
+Not clearly better, so race stays the way to run many agents. What would make MCP the better path is real agents whose memory compresses on the Mac, which needs the recorded trajectory.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.

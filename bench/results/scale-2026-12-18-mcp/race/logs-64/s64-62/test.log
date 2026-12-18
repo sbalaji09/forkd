@@ -1,0 +1,34 @@
+node:internal/modules/cjs/loader:1580
+  throw err;
+  ^
+
+Error: Cannot find module '/workspace/test'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1576:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    at Module._load (node:internal/modules/cjs/loader:1343:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.24.0
+✖ test (50.398833ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 57.6875
+
+✖ failing tests:
+
+test at test:1:1
+✖ test (50.398833ms)
+  'test failed'
+forkd trace: spawn=1 main=3638330814953000 ready=3638330815488000 fd=3638330816157000 sent=3638330816172000 exit=3638333597896000 done=3638333598006000  vm=336 received=3638330815524000 parsed=3638330815555000 handover=3638330815562000 share=3638330815967000 proxy=3638330815985000 connected=3638330815990000 guest=324709,11843834,14547834,14647042,2779112627,2779115377
