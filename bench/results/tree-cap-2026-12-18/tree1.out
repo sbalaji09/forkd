@@ -1,0 +1,27 @@
+setup done in 35 s
+6 sandboxes ready in 35.8 s; 5 tasks, up to 8 at a time
+tree1-5: agent done in 19 s (exit 0)
+tree1-5: test passed in 0 s
+tree1-4: agent done in 38 s (exit 0)
+tree1-4: test passed in 0 s
+tree1-2: agent done in 96 s (exit 0)
+tree1-2: test passed in 0 s
+tree1-3: agent done in 102 s (exit 1)
+tree1-3: test failed in 0 s
+tree1-1: agent done in 117 s (exit 0)
+tree1-1: test passed in 0 s
+tree1: merged 5
+tree1: test failed in 0 s
+tree1: merged, test failed
+
+tree finished in 266 s:
+
+tree1                  merged, test failed
+  tree1-1              agent exit 0, 117 s, test passed, +278 -9   "semver: Implement src/semver.js as README.md describes, so t..." (test: "node --test test/semver.test.js")
+  tree1-2              agent exit 0, 96 s, test passed, +274 -5   "qs: Implement src/qs.js as README.md describes, so that test..." (test: "node --test test/qs.test.js")
+  tree1-3              agent exit 1, 102 s, test failed, +311 -3   "mustache: Implement src/mustache.js as README.md describes, ..." (test: "node --test test/mustache.test.js")
+  tree1-4              agent exit 0, 38 s, test passed, +153 -5   "ini: Implement src/ini.js as README.md describes, so that te..." (test: "node --test test/ini.test.js")
+  tree1-5              agent exit 0, 19 s, test passed, +24 -3   "dotenv: Implement src/dotenv.js as README.md describes, so t..." (test: "node --test test/dotenv.test.js")
+
+tree1 didn't pass. Logs are in each sandbox's race/ folder under /tmp/forkd-cap/trial/home/sandboxes
+remove them all with: forkd rm tree1-5 tree1-4 tree1-3 tree1-2 tree1-1 tree1 tree1-setup

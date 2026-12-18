@@ -1,0 +1,14 @@
+setup done in 58 s
+2 sandboxes ready in 58.7 s; running the agent in up to 8 at a time
+dry-1: agent done in 18 s (exit 1)
+dry-1: test failed in 0 s
+dry-2: agent done in 313 s (exit 1)
+dry-2: test failed in 0 s
+
+race finished in 392 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test       agent              diff         files changed
+1    dry-1            failed     exit 1, 18 s       +0 -0        (none)
+2    dry-2            failed     exit 1, 313 s      +331 -9      src/semver.js
+
+no sandbox passed the test. Logs are in each sandbox's race/ folder under /tmp/forkd-cap/dry5/home/sandboxes. Remove them with: forkd rm dry-1 dry-2 dry

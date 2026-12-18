@@ -226,7 +226,7 @@ These block real use or are already broken:
 
 ## `forkd tree` (M13)
 
-- [ ] **Not shown to beat one agent yet.** On the 2026-12-16 demo (three modules, a shared index) both passed; the tree cost 1.8x as much, had two conflicts to resolve, and wasn't meaningfully faster. A tree is for tasks larger than one agent finishes within its turns, and that hasn't been measured.
+- [ ] **Shown to beat one agent only when the turn cap binds, in 3 runs a side.** With every agent at 5 turns on a five-module task (2026-12-18, README), the tree passed 2 of 3 and one agent 0 of 3, for less money; at 10 turns one agent finishes that task alone, and on the 2026-12-16 demo (one agent could hold the task) the tree cost 1.8x as much and wasn't faster. The task's modules share no file, so conflicts weren't part of the measurement.
 - [x] **One test command for every level.** Fixed 2026-12-18: a task line can carry its own test (`| test: <command>`), and a group whose own test fails stops. A group without one still uses `--test` under the old rule: it stops only when all its children passed their own tests, so there a regression introduced at a level whose child was already failing is only caught higher up.
 - [ ] **The root has no line, so it always runs `--test`**, and `--test` is required even when every line has its own.
 - [ ] **The whole tree is forked before any agent starts**, so subtasks can't build on a sibling's result; order work by putting it in different levels of separate runs.

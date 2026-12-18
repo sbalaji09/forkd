@@ -1,0 +1,55 @@
+# dry runs (single agents, forkd race -n 2)
+## dry10
+dry: exit 0, 376 s
+
+sandbox      turns  cost      stopped                tests passing
+dry-1        11     $0.0902   error_max_turns        161/161
+dry-2        11     $0.0505   success                161/161
+scanned 415 files, 0 occurrences
+## dry5
+dry: exit 1, 392 s
+
+sandbox      turns  cost      stopped                tests passing
+dry-1        6      $0.0033   error_max_turns        1/161
+dry-2        6      $0.0956   error_max_turns        60/161
+scanned 415 files, 0 occurrences
+## semver5
+dry: exit 0, 261 s
+
+sandbox      turns  cost      stopped                tests passing
+dry-1        4      $0.0266   success                59/59
+dry-2        4      $0.0268   success                59/59
+scanned 415 files, 0 occurrences
+
+# trial at 5 turns
+tree1: exit 1, 265 s, conflicts: 0
+tree2: exit 0, 311 s, conflicts: 0
+tree3: exit 0, 300 s, conflicts: 0
+single1: exit 1, 375 s
+single2: exit 1, 353 s
+single3: exit 1, 244 s
+
+sandbox      turns  cost      stopped                tests passing
+single1-1    6      $0.1160   error_max_turns        96/161
+single2-1    6      $0.0923   error_max_turns        160/161
+single3-1    6      $0.0277   error_max_turns        60/161
+tree1-1      4      $0.0193   success                59/59
+tree1-2      4      $0.0169   success                36/36
+tree1-3      6      $0.0160   error_max_turns        20/22
+tree1-4      4      $0.0064   success                21/21
+tree1-5      4      $0.0032   success                22/22
+tree2-1      5      $0.0199   success                59/59
+tree2-2      4      $0.0082   success                36/36
+tree2-3      4      $0.0135   success                22/22
+tree2-4      5      $0.0092   success                21/21
+tree2-5      4      $0.0023   success                22/22
+tree3-1      5      $0.0264   success                59/59
+tree3-2      5      $0.0160   success                36/36
+tree3-3      4      $0.0096   success                22/22
+tree3-4      4      $0.0061   success                21/21
+tree3-5      4      $0.0026   success                22/22
+tree1                         (group)                159/161
+tree2                         (group)                161/161
+tree3                         (group)                161/161
+scanned 2381 files, 0 occurrences
+

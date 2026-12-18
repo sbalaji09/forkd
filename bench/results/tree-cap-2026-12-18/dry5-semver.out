@@ -1,0 +1,366 @@
+setup done in 83 s
+2 sandboxes ready in 83.6 s; running the agent in up to 8 at a time
+dry-2: agent done in 158 s (exit 0)
+dry-2: test passed in 0 s
+dry-1: agent done in 159 s (exit 0)
+dry-1: test passed in 0 s
+
+race finished in 261 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test       agent              diff         files changed
+1    dry-1            passed     exit 0, 159 s      +325 -9      src/semver.js
+2    dry-2            passed     exit 0, 158 s      +326 -9      src/semver.js
+
+winner: dry-1. Its diff:
+
+diff --git a/src/semver.js b/src/semver.js
+index d352b71..3cb3763 100644
+--- a/src/semver.js
++++ b/src/semver.js
+@@ -1,18 +1,334 @@
+-// Not implemented yet: see README.md.
+-function valid() {
+-  throw new Error('valid is not implemented');
++'use strict';
++
++// Reimplements the parts of semver 7.6.3 named in README.md, with its default options
++// (strict parsing, no includePrerelease, build metadata ignored).
++
++const NUMERIC = '0|[1-9]\\d*';
++const PART = `(?:${NUMERIC}|[xX*])`;
++const PRE_ID = `(?:${NUMERIC}|\\d*[a-zA-Z-][a-zA-Z0-9-]*)`;
++const PRE = `${PRE_ID}(?:\\.${PRE_ID})*`;
++const BUILD = '[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*';
++const MAX_SAFE = Number.MAX_SAFE_INTEGER;
++
++const FULL_RE = new RegExp(`^v?(${NUMERIC})\\.(${NUMERIC})\\.(${NUMERIC})(?:-(${PRE}))?(?:\\+(${BUILD}))?$`);
++const PARTIAL = `v?(${PART})(?:\\.(${PART})(?:\\.(${PART})(?:-(${PRE}))?(?:\\+(${BUILD}))?)?)?`;
++const PARTIAL_RE = new RegExp(`^${PARTIAL}$`);
++const COMP_RE = new RegExp(`^(<=|>=|<|>|=|~>|~|\\^)?${PARTIAL}$`);
++
++const ANY = Object.freeze({ op: '', ver: null });
++
++const isX = (s) => s === undefined || /^[xX*]$/.test(s);
++const isNum = (s) => /^\d+$/.test(s);
++
++// Parses a full version string (optional leading "v", build metadata dropped). Returns null if invalid.
++function parseVersion(str) {
++  if (typeof str !== 'string') return null;
++  const m = str.trim().match(FULL_RE);
++  if (!m) return null;
++  const [major, minor, patch] = [m[1], m[2], m[3]].map(Number);
++  if (major > MAX_SAFE || minor > MAX_SAFE || patch > MAX_SAFE) return null;
++  return { major, minor, patch, prerelease: m[4] ? m[4].split('.') : [] };
++}
++
++function formatVersion(v) {
++  const base = `${v.major}.${v.minor}.${v.patch}`;
++  return v.prerelease.length ? `${base}-${v.prerelease.join('.')}` : base;
++}
++
++function compareIdentifiers(a, b) {
++  const an = isNum(a);
++  const bn = isNum(b);
++  if (an && bn) {
++    // Numeric identifiers never have leading zeros, so length then lexical order is numeric order.
++    if (a.length !== b.length) return a.length < b.length ? -1 : 1;
++  } else if (an) {
++    return -1;
++  } else if (bn) {
++    return 1;
++  }
++  return a < b ? -1 : a > b ? 1 : 0;
++}
++
++function comparePrerelease(a, b) {
++  if (a.length && !b.length) return -1;
++  if (!a.length && b.length) return 1;
++  const n = Math.max(a.length, b.length);
++  for (let i = 0; i < n; i++) {
++    if (i >= a.length) return -1;
++    if (i >= b.length) return 1;
++    const c = compareIdentifiers(a[i], b[i]);
++    if (c) return c;
++  }
++  return 0;
++}
++
++const cmpNum = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
++
++function compareParsed(a, b) {
++  return (
++    cmpNum(a.major, b.major) ||
++    cmpNum(a.minor, b.minor) ||
++    cmpNum(a.patch, b.patch) ||
++    comparePrerelease(a.prerelease, b.prerelease)
++  );
++}
++
++function valid(version) {
++  const v = parseVersion(version);
++  return v ? formatVersion(v) : null;
++}
++
++function compare(a, b) {
++  const va = parseVersion(a);
++  if (!va) throw new TypeError(`Invalid Version: ${a}`);
++  const vb = parseVersion(b);
++  if (!vb) throw new TypeError(`Invalid Version: ${b}`);
++  return compareParsed(va, vb);
++}
++
++// Comparator built from parts. Numeric parts may be strings; pre is a dot-separated string or undefined.
++function cmp(op, major, minor, patch, pre) {
++  return {
++    op,
++    ver: {
++      major: Number(major),
++      minor: Number(minor),
++      patch: Number(patch),
++      prerelease: pre ? String(pre).split('.') : [],
++    },
++  };
++}
++
++function parsePartial(str) {
++  const m = str.match(PARTIAL_RE);
++  if (!m) throw new TypeError(`Invalid comparator: ${str}`);
++  return [m[1], m[2], m[3], m[4]];
++}
++
++function hyphenSet(from, to) {
++  const out = [];
++  const [fM, fm, fp, fpr] = parsePartial(from);
++  if (!isX(fM)) {
++    if (isX(fm)) out.push(cmp('>=', fM, 0, 0));
++    else if (isX(fp)) out.push(cmp('>=', fM, fm, 0));
++    else out.push(cmp('>=', fM, fm, fp, fpr));
++  }
++  const [tM, tm, tp, tpr] = parsePartial(to);
++  if (!isX(tM)) {
++    if (isX(tm)) out.push(cmp('<', Number(tM) + 1, 0, 0, '0'));
++    else if (isX(tp)) out.push(cmp('<', tM, Number(tm) + 1, 0, '0'));
++    else if (tpr) out.push(cmp('<=', tM, tm, tp, tpr));
++    else out.push(cmp('<=', tM, tm, tp));
++  }
++  return out.length ? out : [ANY];
++}
++
++// Expands one whitespace-free token (comparator, tilde, caret, x-range or partial) into comparators.
++function expandToken(tok) {
++  const m = tok.match(COMP_RE);
++  if (!m) throw new TypeError(`Invalid comparator: ${tok}`);
++  let op = m[1] || '';
++  const [M, mi, p, pr] = [m[2], m[3], m[4], m[5]];
++  if (op === '~>') op = '~';
++  const xM = isX(M);
++  const xm = isX(mi);
++  const xp = isX(p);
++
++  if (op === '~') {
++    if (xM) return [ANY];
++    if (xm) return [cmp('>=', M, 0, 0), cmp('<', Number(M) + 1, 0, 0, '0')];
++    if (xp) return [cmp('>=', M, mi, 0), cmp('<', M, Number(mi) + 1, 0, '0')];
++    return [cmp('>=', M, mi, p, pr), cmp('<', M, Number(mi) + 1, 0, '0')];
++  }
++
++  if (op === '^') {
++    if (xM) return [ANY];
++    if (xm) return [cmp('>=', M, 0, 0), cmp('<', Number(M) + 1, 0, 0, '0')];
++    if (M === '0') {
++      if (xp) return [cmp('>=', M, mi, 0), cmp('<', M, Number(mi) + 1, 0, '0')];
++      if (mi === '0') return [cmp('>=', M, mi, p, pr), cmp('<', M, mi, Number(p) + 1, '0')];
++      return [cmp('>=', M, mi, p, pr), cmp('<', M, Number(mi) + 1, 0, '0')];
++    }
++    if (xp) return [cmp('>=', M, mi, 0), cmp('<', Number(M) + 1, 0, 0, '0')];
++    return [cmp('>=', M, mi, p, pr), cmp('<', Number(M) + 1, 0, 0, '0')];
++  }
++
++  if (xM) return [op === '<' || op === '>' ? cmp('<', 0, 0, 0, '0') : ANY];
++
++  if ((xm || xp) && (op === '' || op === '=')) {
++    if (xm) return [cmp('>=', M, 0, 0), cmp('<', Number(M) + 1, 0, 0, '0')];
++    return [cmp('>=', M, mi, 0), cmp('<', M, Number(mi) + 1, 0, '0')];
++  }
++
++  if (xm || xp) {
++    // Operator with an x-range: <, <=, >, >=.
++    let g = op;
++    let a = Number(M);
++    let b = xm ? 0 : Number(mi);
++    if (g === '>') {
++      g = '>=';
++      if (xm) {
++        a += 1;
++        b = 0;
++      } else {
++        b += 1;
++      }
++    } else if (g === '<=') {
++      g = '<';
++      if (xm) a += 1;
++      else b += 1;
++    }
++    return [cmp(g, a, b, 0, g === '<' ? '0' : undefined)];
++  }
++
++  return [cmp(op === '=' ? '' : op, M, mi, p, pr)];
++}
++
++// Parses one "||"-separated set of comparators into an array of { op, ver } objects.
++function parseSet(raw) {
++  const s = raw.trim();
++  const hy = s.match(/^(\S+)\s+-\s+(\S+)$/);
++  if (hy) return hyphenSet(hy[1], hy[2]);
++  const tokens = s
++    .replace(/(<=|>=|<|>|=|~>|~|\^)\s+/g, '$1')
++    .split(/\s+/)
++    .filter(Boolean);
++  if (tokens.length === 0) return [ANY];
++  return tokens.flatMap(expandToken);
++}
++
++function parseRange(range) {
++  if (typeof range !== 'string') throw new TypeError('Invalid SemVer Range');
++  return range.split('||').map(parseSet);
++}
++
++function testComparator(c, v) {
++  if (c.ver === null) return true;
++  const r = compareParsed(v, c.ver);
++  switch (c.op) {
++    case '':
++      return r === 0;
++    case '<':
++      return r < 0;
++    case '<=':
++      return r <= 0;
++    case '>':
++      return r > 0;
++    case '>=':
++      return r >= 0;
++    default:
++      throw new TypeError(`Invalid operator: ${c.op}`);
++  }
++}
++
++function testSet(set, v) {
++  for (const c of set) {
++    if (!testComparator(c, v)) return false;
++  }
++  if (v.prerelease.length) {
++    // A prerelease version only matches if a comparator in the same set names a prerelease on the same major.minor.patch.
++    return set.some(
++      (c) =>
++        c.ver !== null &&
++        c.ver.prerelease.length > 0 &&
++        c.ver.major === v.major &&
++        c.ver.minor === v.minor &&
++        c.ver.patch === v.patch
++    );
++  }
++  return true;
+ }
+ 
+-function compare() {
+-  throw new Error('compare is not implemented');
++function satisfies(version, range) {
++  let sets;
++  try {
++    sets = parseRange(range);
++  } catch (err) {
++    return false;
++  }
++  const v = parseVersion(version);
++  if (!v) return false;
++  return sets.some((set) => testSet(set, v));
+ }
+ 
+-function satisfies() {
+-  throw new Error('satisfies is not implemented');
++// Mutable state for inc, mirroring semver's SemVer#inc.
++function incState(s, release, identifier) {
++  switch (release) {
++    case 'premajor':
++      s.prerelease = [];
++      s.patch = 0;
++      s.minor = 0;
++      s.major++;
++      incState(s, 'pre', identifier);
++      break;
++    case 'preminor':
++      s.prerelease = [];
++      s.patch = 0;
++      s.minor++;
++      incState(s, 'pre', identifier);
++      break;
++    case 'prepatch':
++      s.prerelease = [];
++      incState(s, 'patch');
++      incState(s, 'pre', identifier);
++      break;
++    case 'prerelease':
++      if (s.prerelease.length === 0) incState(s, 'patch');
++      incState(s, 'pre', identifier);
++      break;
++    case 'major':
++      if (s.minor !== 0 || s.patch !== 0 || s.prerelease.length === 0) s.major++;
++      s.minor = 0;
++      s.patch = 0;
++      s.prerelease = [];
++      break;
++    case 'minor':
++      if (s.patch !== 0 || s.prerelease.length === 0) s.minor++;
++      s.patch = 0;
++      s.prerelease = [];
++      break;
++    case 'patch':
++      if (s.prerelease.length === 0) s.patch++;
++      s.prerelease = [];
++      break;
++    case 'pre': {
++      if (s.prerelease.length === 0) {
++        s.prerelease = ['0'];
++      } else {
++        let i = s.prerelease.length;
++        while (--i >= 0) {
++          if (isNum(s.prerelease[i])) {
++            s.prerelease[i] = String(BigInt(s.prerelease[i]) + 1n);
++            break;
++          }
++        }
++        if (i === -1) s.prerelease.push('0');
++      }
++      if (identifier) {
++        const pre = [identifier, '0'];
++        if (compareIdentifiers(s.prerelease[0], identifier) === 0) {
++          if (!isNum(s.prerelease[1] || '')) s.prerelease = pre;
++        } else {
++          s.prerelease = pre;
++        }
++      }
++      break;
++    }
++    default:
++      throw new Error(`invalid increment argument: ${release}`);
++  }
+ }
+ 
+-function inc() {
+-  throw new Error('inc is not implemented');
++function inc(version, release, identifier) {
++  const v = parseVersion(version);
++  if (!v) return null;
++  const s = { ...v, prerelease: v.prerelease.slice() };
++  try {
++    incState(s, release, identifier);
++  } catch (err) {
++    return null;
++  }
++  return formatVersion(s);
+ }
+ 
+ module.exports = { valid, compare, satisfies, inc };
+
+merge it with: forkd merge dry-1
+remove the rest with: forkd rm dry-1 dry-2 dry   (logs and diffs are in each sandbox's race/ folder)

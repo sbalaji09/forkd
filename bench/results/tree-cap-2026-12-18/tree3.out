@@ -1,0 +1,27 @@
+setup done in 33 s
+6 sandboxes ready in 32.8 s; 5 tasks, up to 8 at a time
+tree3-5: agent done in 18 s (exit 0)
+tree3-5: test passed in 0 s
+tree3-4: agent done in 37 s (exit 0)
+tree3-4: test passed in 0 s
+tree3-3: agent done in 65 s (exit 0)
+tree3-3: test passed in 0 s
+tree3-2: agent done in 92 s (exit 0)
+tree3-2: test passed in 0 s
+tree3-1: agent done in 154 s (exit 0)
+tree3-1: test passed in 0 s
+tree3: merged 5
+tree3: test passed in 0 s
+
+tree finished in 300 s:
+
+tree3                  merged, test passed
+  tree3-1              agent exit 0, 154 s, test passed, +355 -9   "semver: Implement src/semver.js as README.md describes, so t..." (test: "node --test test/semver.test.js")
+  tree3-2              agent exit 0, 92 s, test passed, +263 -5   "qs: Implement src/qs.js as README.md describes, so that test..." (test: "node --test test/qs.test.js")
+  tree3-3              agent exit 0, 65 s, test passed, +214 -3   "mustache: Implement src/mustache.js as README.md describes, ..." (test: "node --test test/mustache.test.js")
+  tree3-4              agent exit 0, 37 s, test passed, +170 -5   "ini: Implement src/ini.js as README.md describes, so that te..." (test: "node --test test/ini.test.js")
+  tree3-5              agent exit 0, 18 s, test passed, +24 -3   "dotenv: Implement src/dotenv.js as README.md describes, so t..." (test: "node --test test/dotenv.test.js")
+
+tree3 passed. Its diff: forkd diff tree3
+merge it with: forkd merge tree3
+remove them all with: forkd rm tree3-5 tree3-4 tree3-3 tree3-2 tree3-1 tree3 tree3-setup

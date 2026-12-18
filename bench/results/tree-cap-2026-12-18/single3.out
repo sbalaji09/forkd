@@ -1,0 +1,11 @@
+setup done in 29 s
+1 sandboxes ready in 29.4 s; running the agent in up to 8 at a time
+single3-1: agent done in 204 s (exit 1)
+single3-1: test failed in 0 s
+
+race finished in 243 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test       agent              diff         files changed
+1    single3-1        failed     exit 1, 204 s      +280 -9      src/semver.js
+
+no sandbox passed the test. Logs are in each sandbox's race/ folder under /tmp/forkd-cap/trial/home/sandboxes. Remove them with: forkd rm single3-1 single3

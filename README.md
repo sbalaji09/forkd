@@ -204,6 +204,15 @@ forkd merge tree        # the whole result into my-app, when the root passed
 
 Each leaf implemented its module and added its exports to `src/index.js` in 23–27 s; the three insertions conflicted at both levels, and the resolver merged them in 15 s and 9 s (at "parsing" its test still failed, since "text" wasn't merged yet, so it went on up; at the root it passed). `forkd merge tree` was one command and the repo passed all 121. **The tree wasn't better here.** It cost 1.8× as much, its 7 s lead after setup is one run each, within noise, and its `src/index.js` came out clumsier (the resolver kept both sides' exports, one of them twice) than the single agent's three lines. One agent can hold a task this size, so splitting only added two merges to resolve. A tree should pay off when the whole task is more than one agent finishes within its turns, and this run doesn't show that. Outputs and diffs: `bench/results/tree-2026-12-16/`. The key appeared in none of the 980 files of the run.
 
+**When one agent runs out of turns**, run 2026-12-18 with `bench/tree-cap-trial.sh`. The task (`bench/tree-tasks/lib5`): five independent modules that must behave exactly like `semver`, `qs`, `mustache`, `ini` and `dotenv`, without using them (160 tests generated from those packages, plus a check that no package is used). Every agent is Claude Code with Haiku 5.5 at the same cap of 5 turns. The cap came from dry runs of one agent on the whole task: at 10 turns both of 2 finished (161/161); at 5 both ran out (1/161 and 60/161), while 2 agents given only the hardest module (semver) each finished it in 4 turns. The tree has five leaves, one per module, each judged by its module's own test (`| test: node --test test/semver.test.js`) and capped at $0.08; the single agent got the whole task and the tree's total, $0.40. Three runs each:
+
+| | Passed | Tests passing | Wall time (after setup) | Cost | Conflicts |
+|---|---|---|---|---|---|
+| `forkd tree`, 5 leaves | 2 of 3 | 161, 161, 159 of 161 | 265–311 s, median 300 s (234 s) | $0.053–0.062, median $0.061 | none |
+| one agent, whole task | 0 of 3 | 96, 160, 60 of 161 | 244–375 s, median 353 s (315 s) | $0.028–0.116, median $0.092 | — |
+
+**Here the tree was better:** every single agent hit the turn cap before finishing, and 13 of the tree's 15 leaves finished their module within it; it was also cheaper and a little faster. The failed tree is one leaf (mustache) running out at 20 of 22 tests: with the cap this tight, a leaf has little room for a hard module either. This is the case a tree is for, a per-agent budget smaller than the whole task; with 10 turns one agent finished the whole task for $0.05–0.09, and the 2026-12-16 run above shows a tree adding nothing when one agent can hold the task. Three runs a side. The modules share no file, so there was nothing to conflict. Outputs: `bench/results/tree-cap-2026-12-18/`. The key appeared in none of the run's 3,629 files.
+
 Splits work best along module boundaries. Design and limits: [M13-WORKTREES.md](M13-WORKTREES.md), [LIMITS.md](LIMITS.md).
 
 ---
