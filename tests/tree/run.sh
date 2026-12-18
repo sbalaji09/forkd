@@ -116,6 +116,25 @@ check "a resolver that deletes the failing test doesn't pass the group with --pr
 "$F" tree "$P" --name open --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" --resolve "rm test/plugins.test.js" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "...and does without it" "$rc $(grep -c '^  open-1 .*resolved (test), test passed' "$WORK/out")" "0 1"
 
+echo "a test of its own on a task line"
+printf 'first group | test: node --test test/a.test.js test/b.test.js\n  fix a | test: node --test test/a.test.js\n  fix b\nsecond group\n  fix c\n' > "$WORK/tasks"
+"$F" tree "$M" --name own --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "a leaf with its own test is judged by it (it fails the whole suite)" "$(grep -c '^    own-1-1 .*test passed' "$WORK/out") $(grep -c '^    own-1-2 .*test failed' "$WORK/out")" "1 1"
+check "a group whose own test passes passes, though the whole suite fails there" "$(grep -c '^  own-1 .*merged, test passed' "$WORK/out")" 1
+check "a group without one uses --test" "$(grep -c '^  own-2 .*test failed (a child was already failing; going on up)' "$WORK/out")" 1
+check "...and the root passes" "$rc $(grep -c '^own .*merged, test passed' "$WORK/out")" "0 1"
+printf 'first group | test: node --test test/a.test.js\n  a as wrong\n  fix b\nsecond group\n  fix c\n' > "$WORK/tasks"
+"$F" tree "$M" --name ownfail --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "a group whose own test fails stops, though a child was already failing" "$rc $(grep -c '^  ownfail-1 .*stopped: its own test failed after merging' "$WORK/out")" "1 1"
+check "...and its parent is never tested" "$(has "$S/ownfail/race/test.log")" no
+want="cat /proc/\$\$/cmdline > cmdline.txt # 'single' \"double\" \`touch /workspace/pwned1\` \$(touch /workspace/pwned2) \$(touch $WORK/pwned3) back\\slash\\n"
+printf 'probe | test: %s\n' "$want" > "$WORK/tasks"
+"$F" tree "$N" --name owninject --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
+check "the agent's FORKD_TASK is the task without the test" "$(cat "$S/owninject-1/workspace/task.txt")" probe
+check "the test reaches the guest's sh -c byte for byte" "$(tr '\0' '\n' < "$S/owninject-1/workspace/cmdline.txt" | sed -n 3p)" "$want"
+check "...and nothing in it ran, in the sandbox or on the Mac" \
+    "$(ls "$S"/owninject-1/workspace "$S"/owninject/workspace | grep -c pwned) $(has "$WORK/pwned3")" "0 no"
+
 echo "tasks from standard input, and malformed tasks"
 printf 'fix a\nfix b\nfix c\n' | "$F" tree "$M" --name piped --tasks - --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "--tasks - reads them from standard input" "$rc $(ls "$S" | grep -c '^piped-[123]$')" "0 3"
@@ -127,6 +146,7 @@ bad "a tab" 'group\n\ttabbed\n'
 bad "more than 8 levels" '1\n  2\n    3\n      4\n        5\n          6\n            7\n              8\n                9\n'
 bad "more than 64 tasks" "$(seq 1 65 | sed 's/^/task /')\n"
 bad "no tasks" '# only a comment\n\n'
+bad "an empty test" 'fix a | test:  \n'
 
 echo
 echo "$passed passed, $failed failed"

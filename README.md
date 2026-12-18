@@ -178,10 +178,10 @@ The fork tree doubles as a way to organize work. forkd doesn't decide how to spl
 
 ```bash
 cat > tasks.txt <<'TASKS'
-text helpers
-  slugify: implement src/slug.js so test/slug.test.js passes
-  words: implement src/words.js so test/words.test.js passes
-money: implement src/money.js so test/money.test.js passes
+text helpers | test: node --test test/slug.test.js test/words.test.js
+  slugify: implement src/slug.js | test: node --test test/slug.test.js
+  words: implement src/words.js | test: node --test test/words.test.js
+money: implement src/money.js | test: node --test test/money.test.js
 TASKS
 forkd tree my-app --tasks tasks.txt \
   --agent 'claude -p "$FORKD_TASK" ...' --test "npm test" --protect test \
@@ -190,7 +190,8 @@ forkd merge tree        # the whole result into my-app, when the root passed
 ```
 
 - **Split down.** One task per line; two spaces of indentation make a line a child of the line above. A line with children is a group; a line without is a leaf, given to an agent in its own sandbox (`tree-1-2` is the second child of the first). The agent gets its task only in `FORKD_TASK`: task text, which may come from an agent, is never put into a command. `--tasks -` reads the split from standard input, e.g. from a planner agent's `forkd run`.
-- **Merge up.** When a group's children are done, each is merged into it with a three-way merge (git's `merge-tree`, the base being the snapshot the child was forked from), then the test runs in the group in a fresh VM. A conflict stops that group, and so does a failing test when every child had passed its own: the merge broke something, and it's caught at the level where it appeared. A group whose child was already failing goes on up, since sibling subtasks elsewhere may complete it; the root's test decides. Other branches of the tree keep going when one stops.
+- **Merge up.** When a group's children are done, each is merged into it with a three-way merge (git's `merge-tree`, the base being the snapshot the child was forked from), then the test runs in the group in a fresh VM. A conflict stops that group. Other branches of the tree keep going when one stops.
+- **A test per node.** A line can end in `| test: <command>`, the test for that part of the work; a line without one uses `--test`, and the root always does. A group whose own test fails stops there, so a regression is caught at the level where it appeared. With only `--test`, the whole suite usually fails at a group until the other groups are merged in, so a failing group stops only when every child had passed its own test (the merge broke something); one whose child was already failing goes on up and the root's test decides. The test text is treated like task text: it runs only as the test command, in the node's VM.
 - **`--resolve "<command>"`** gives a stopped group one agent attempt: the conflicts are merged with markers, the command runs in the group with `FORKD_RESOLVE=conflict` or `test`, `--protect` paths are put back, and the test runs again. The group passes only if the test passes and no conflict markers remain. Without it, forkd stops and reports, since a conflict usually means the split put two subtasks in the same file.
 - **Search instead of split** (beam search: `race` repeated from the best few) is not built; it needs a ranking finer than pass or fail (M13-WORKTREES.md).
 

@@ -227,7 +227,8 @@ These block real use or are already broken:
 ## `forkd tree` (M13)
 
 - [ ] **Not shown to beat one agent yet.** On the 2026-12-16 demo (three modules, a shared index) both passed; the tree cost 1.8x as much, had two conflicts to resolve, and wasn't meaningfully faster. A tree is for tasks larger than one agent finishes within its turns, and that hasn't been measured.
-- [ ] **One test command for every level.** A group's test usually fails until subtasks elsewhere are merged in, so a failing group only stops the tree when all its children passed their own tests; a regression introduced at a level whose child was already failing is only caught higher up.
+- [x] **One test command for every level.** Fixed 2026-12-18: a task line can carry its own test (`| test: <command>`), and a group whose own test fails stops. A group without one still uses `--test` under the old rule: it stops only when all its children passed their own tests, so there a regression introduced at a level whose child was already failing is only caught higher up.
+- [ ] **The root has no line, so it always runs `--test`**, and `--test` is required even when every line has its own.
 - [ ] **The whole tree is forked before any agent starts**, so subtasks can't build on a sibling's result; order work by putting it in different levels of separate runs.
 - [ ] **`--resolve` gets one attempt per group**, and it's the only conflict handling; a resolver can still game the test the ways `race`'s limits describe (`--protect` covers only the paths given).
 - [ ] **Conflicts are found one merge at a time, in file order.** Without `--resolve`, the group stops at the first conflicting child, so later children's conflicts aren't listed.

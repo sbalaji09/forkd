@@ -88,3 +88,21 @@ What differed from the plan:
 - **A failing group test doesn't always stop the tree.** One `--test` runs at every level, so a group usually fails while subtasks elsewhere in the tree aren't merged in yet. A group stops on its test only when every child passed its own test: then the merge itself broke something, which is the regression to catch at that level. When a child was already failing, the failure isn't new, and the group goes on up for the levels above (finally the root) to decide. Conflicts always stop the group. `--resolve` runs on a conflict, on a failure the merge caused, and on a failing root.
 - **With `--setup`, the root's diff starts after the setup.** The setup runs in the root, which is then checkpointed as `<name>-setup` and that checkpoint becomes the root's starting snapshot, so `forkd merge <root>` never carries what setup changed (race does the same with its racers).
 - **Task text on the terminal** has control characters shown as `?`, so a task line can't send escape sequences to the user's terminal.
+
+## Per-node tests (2026-12-18)
+
+With one `--test` for the whole tree, a group's test failed whenever other groups weren't merged yet, so in practice only the root gated, and the promise above (a regression shows up at the level where it appeared) didn't hold. A task line can now end in `| test: <command>`:
+
+```
+first group | test: node --test test/a.test.js test/b.test.js
+  fix a | test: node --test test/a.test.js
+  fix b
+```
+
+- The last `| test:` in a line splits it; the task text (all an agent sees in `FORKD_TASK`) is what's before it, the node's test what's after. A `| test:` with nothing on either side is a usage error.
+- A node without its own test uses `--test`; the root has no line, so it always does.
+- A group whose own test fails stops, as this plan first said, whatever its children did. `--resolve` gets its one attempt there, and a failure after it stops the group too. A group on `--test` keeps the rule above.
+- A leaf with its own test is judged by it, which also decides whether its group counts it as passing.
+- The test text is untrusted like the task text. It reaches the VM only as the argument of `sh -c` in the test's `forkd run`, exactly where `--test` goes, and is shown on the terminal with control characters replaced.
+
+Tests: `tests/tree/run.sh` (a group whose own test passes where the whole suite fails, and goes on up; a group whose own test fails stops though a child was already failing; the test text reaching the guest's `sh -c` byte for byte with nothing in it run on the Mac; an empty test as a usage error).

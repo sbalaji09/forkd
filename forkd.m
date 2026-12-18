@@ -1472,6 +1472,7 @@ static int cmdRace(int argc, char *argv[]) {
 
 @interface TreeNode : NSObject
 @property NSString *text, *path; // the task line (untrusted: it reaches commands only as FORKD_TASK) and "2-1"
+@property NSString *test;        // the line's own test command after "| test:", or nil for --test (untrusted too)
 @property NSMutableArray<TreeNode *> *children;
 @property (weak) TreeNode *parent;
 @property Racer *run;            // name, agent and test results
@@ -1496,8 +1497,9 @@ static TreeNode *treeNode(NSString *text, NSString *path, NSString *name, TreeNo
 }
 
 // The tasks file: one task per line, two spaces of indentation per level make a line a child of the one above it;
-// blank lines and lines starting with # are skipped. The root (no text) holds the top-level lines. nil and a message
-// on stderr when it's malformed.
+// blank lines and lines starting with # are skipped. A line may end in "| test: <command>", its own test; the last
+// "| test:" in the line is the one that counts. The root (no text) holds the top-level lines. nil and a message on
+// stderr when it's malformed.
 static TreeNode *parseTasks(NSData *data, NSString *name) {
     NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (!text) {
@@ -1531,10 +1533,22 @@ static TreeNode *parseTasks(NSData *data, NSString *name) {
             fprintf(stderr, "forkd: tasks line %d: more than 8 levels\n", lineNo);
             return nil;
         }
+        NSString *test = nil;
+        NSRange marker = [task rangeOfString:@"| test:" options:NSBackwardsSearch];
+        if (marker.location != NSNotFound) {
+            NSCharacterSet *blank = NSCharacterSet.whitespaceCharacterSet;
+            test = [[task substringFromIndex:NSMaxRange(marker)] stringByTrimmingCharactersInSet:blank];
+            task = [[task substringToIndex:marker.location] stringByTrimmingCharactersInSet:blank];
+            if (!test.length || !task.length) {
+                fprintf(stderr, "forkd: tasks line %d: \"| test:\" needs a task before it and a command after it\n", lineNo);
+                return nil;
+            }
+        }
         [stack removeObjectsInRange:NSMakeRange(level, stack.count - level)];
         TreeNode *parent = stack.lastObject;
         NSString *path = [NSString stringWithFormat:@"%@%s%lu", parent.path, parent.path.length ? "-" : "", (unsigned long)parent.children.count + 1];
         TreeNode *node = treeNode(task, path, [NSString stringWithFormat:@"%@-%@", name, path], parent);
+        node.test = test;
         [parent.children addObject:node];
         [stack addObject:node];
     }
@@ -1592,10 +1606,11 @@ static BOOL nodeOK(TreeNode *n) {
     return n.children.count ? n.passed : n.run.testExit == 0;
 }
 
-// A group whose children are all finished: merge them in, in file order, then test. A conflict stops it. A failing
-// test stops it when every child passed its own test (the merge broke something); when a child was already failing,
-// the failure isn't new and the group goes on upward, so the levels above, and finally the root, decide. --resolve gets
-// one attempt at a conflict, at a failure the merge caused, and at a failing root.
+// A group whose children are all finished: merge them in, in file order, then test, with the group's own test when its
+// line has one, else --test. A conflict stops it, and so does its own test failing. With --test, a failure stops it
+// only when every child passed its own test (the merge broke something); when a child was already failing, the
+// failure isn't new and the group goes on upward, so the levels above, and finally the root, decide. --resolve gets
+// one attempt at a conflict, at a failure that stops the group, and at a failing root.
 static void runGroup(TreeNode *g, TreeRun *t) {
     NSString *name = g.run.name, *logs = [sandboxDir(name) stringByAppendingPathComponent:@"race"];
     [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
@@ -1640,16 +1655,18 @@ static void runGroup(TreeNode *g, TreeRun *t) {
         }
     }
     raceSay([NSString stringWithFormat:@"%@: merged %lu", name, (unsigned long)g.children.count]);
+    BOOL ownTest = g.test != nil;
+    NSString *test = g.test ?: t.test;
     BOOL childrenOK = YES;
     for (TreeNode *c in g.children) childrenOK = childrenOK && nodeOK(c);
     if (!conflict) {
-        agentThenTest(g.run, nil, nil, nil, 0, @"test", t.test, t.testTimeout, t.protect);
+        agentThenTest(g.run, nil, nil, nil, 0, @"test", test, t.testTimeout, t.protect);
         if (g.run.testExit == 0) {
             g.passed = YES;
             g.outcome = @"merged, test passed";
             return;
         }
-        if (!childrenOK && g.parent) {
+        if (!ownTest && !childrenOK && g.parent) {
             g.outcome = @"merged, test failed (a child was already failing; going on up)";
             return;
         }
@@ -1657,22 +1674,24 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     NSString *why = conflict ? @"conflict" : @"test";
     if (!t.resolve) {
         g.stopped = YES;
-        g.outcome = g.parent ? @"stopped: its children passed, the test failed after merging them" : @"merged, test failed";
+        g.outcome = ownTest     ? @"stopped: its own test failed after merging"
+                  : g.parent    ? @"stopped: its children passed, the test failed after merging them"
+                                : @"merged, test failed";
         raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
         return;
     }
     agentThenTest(g.run, @"resolve", t.resolve, @[ [@"FORKD_RESOLVE=" stringByAppendingString:why], [@"FORKD_TASK=" stringByAppendingString:g.text],
                                                    [@"FORKD_TASK_PATH=" stringByAppendingString:g.path] ],
-                  t.agentTimeout, @"test-after-resolve", t.test, t.testTimeout, t.protect);
+                  t.agentTimeout, @"test-after-resolve", test, t.testTimeout, t.protect);
     NSString *workspace = [sandboxDir(name) stringByAppendingPathComponent:@"workspace"];
     NSMutableArray<NSString *> *marked = [NSMutableArray array];
     for (NSString *file in conflicted) {
         if (hasMarkers([workspace stringByAppendingPathComponent:file])) [marked addObject:file];
     }
-    // after resolving, the test is judged as it would have been without a conflict: a failure only stops the group
-    // when every child passed, or at the root
+    // after resolving, the test is judged as it would have been without a conflict: with --test, a failure only stops
+    // the group when every child passed, or at the root
     g.passed = g.run.testExit == 0 && !marked.count;
-    BOOL goesOn = !g.passed && !marked.count && !childrenOK && g.parent;
+    BOOL goesOn = !g.passed && !marked.count && !ownTest && !childrenOK && g.parent;
     g.stopped = !g.passed && !goesOn;
     g.outcome = g.passed ? [NSString stringWithFormat:@"resolved (%@), test passed", why]
               : marked.count ? [NSString stringWithFormat:@"stopped: conflict markers left in %@ after --resolve", [marked componentsJoinedByString:@", "]]
@@ -1706,7 +1725,9 @@ static void printTree(TreeNode *n) {
         state = [NSString stringWithFormat:@"agent %@, test %@, +%d -%d", r.agentTimedOut ? @"timed out" : [NSString stringWithFormat:@"exit %d, %.0f s", r.agentExit, r.agentSeconds],
                                            r.testTimedOut ? @"timed out" : r.testExit == 0 ? @"passed" : @"failed", r.added, r.removed];
     }
-    printf("%-22s %s%s%s\n", label.UTF8String, state.UTF8String, n.text.length ? "   " : "", n.text.length ? [NSString stringWithFormat:@"\"%@\"", taskForDisplay(n.text)].UTF8String : "");
+    NSString *task = n.text.length ? [NSString stringWithFormat:@"   \"%@\"", taskForDisplay(n.text)] : @"";
+    if (n.test) task = [task stringByAppendingFormat:@" (test: \"%@\")", taskForDisplay(n.test)];
+    printf("%-22s %s%s\n", label.UTF8String, state.UTF8String, task.UTF8String);
     for (TreeNode *c in n.children) printTree(c);
 }
 
@@ -1811,7 +1832,7 @@ static int cmdTree(int argc, char *argv[]) {
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             dispatch_semaphore_wait(t.slots, DISPATCH_TIME_FOREVER);
             agentThenTest(leaf.run, @"agent", t.agent, @[ [@"FORKD_TASK=" stringByAppendingString:leaf.text], [@"FORKD_TASK_PATH=" stringByAppendingString:leaf.path] ],
-                          t.agentTimeout, @"test", t.test, t.testTimeout, t.protect);
+                          t.agentTimeout, @"test", leaf.test ?: t.test, t.testTimeout, t.protect);
             dispatch_semaphore_signal(t.slots);
             treeFinished(leaf, t);
         });
