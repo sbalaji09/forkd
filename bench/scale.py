@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""How race behaves with many agents at once, without paying for a model.
+
+The agent is a replay of one recorded Claude Code run (bench/scale-replay.js): the same tool calls, the same model
+waits, one request through forkd's proxy per turn, and the agent's recorded memory held for the whole run. The test is
+tsc on the bench repo's app plus the lib5 task's node --test. The base is the Next.js bench repo (run.py's) with
+bench/tree-tasks/lib5 copied in.
+
+usage: bench/scale.py record OUT_DIR KEYFILE   one real Claude Code run (Haiku, at most 10 turns and $0.40), saved
+                                               as OUT_DIR/recording.jsonl and OUT_DIR/trajectory.json
+       bench/scale.py sweep OUT_DIR TRAJECTORY N... [--jobs J] [--race-args "..."]
+                                               one race per N, in order; --jobs defaults to N (every agent at once).
+                                               Writes OUT_DIR/N.json (with a sample per second) and prints a table.
+Needs ./forkd built, guest/, and run.py's bench repo (bench/run.py sets it up). Keeps the Mac awake with caffeinate.
+"""
+import ctypes
+import json
+import os
+import re
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+import psutil
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run  # noqa: E402
+
+ROOT = run.ROOT
+SCALE = os.path.join(run.BENCH, "scale")
+BASE = os.path.join(SCALE, "base")
+HOME = os.path.join(SCALE, "home")
+ENV = dict(os.environ, FORKD_HOME=HOME, FORKD_TRACE="1", ANTHROPIC_API_KEY="sk-ant-scale-bench-placeholder-not-a-real-key-0000")
+POOL = 4
+TEST = ("./node_modules/.bin/tsc --noEmit --jsx preserve --module esnext --moduleResolution bundler --target es2022 "
+        "--strict --allowUmdGlobalAccess app/page.tsx app/layout.tsx && node --test test/")
+PROMPT = "Implement the five modules in src/ as README.md describes, so that node --test passes. Do not change test/."
+CC = "@anthropic-ai/claude-code@2.1.346"
+
+
+def prepare_base():
+    if os.path.isdir(BASE):
+        shutil.rmtree(BASE)
+    os.makedirs(SCALE, exist_ok=True)
+    subprocess.run(["cp", "-c", "-R", run.REPO, BASE], check=True)
+    lib5 = os.path.join(ROOT, "bench/tree-tasks/lib5")
+    for name in ("README.md", "src", "test"):
+        subprocess.run(["cp", "-R", os.path.join(lib5, name), BASE], check=True)
+    os.makedirs(os.path.join(BASE, ".replay"))
+    shutil.copy(os.path.join(ROOT, "bench/scale-replay.js"), os.path.join(BASE, ".replay"))
+    with open(os.path.join(BASE, ".gitignore"), "a") as f:
+        f.write(".replay/\n")
+
+
+def start_daemon(log_path):
+    log = open(log_path, "w")
+    daemon = run.spawn_daemon(run.FORKD, POOL, ENV, log)
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        if open(log_path).read().count("warm VM") >= 1:
+            return daemon
+        time.sleep(0.2)
+    raise RuntimeError("warm pool never filled")
+
+
+def forkd(*args, check=True):
+    return subprocess.run([run.FORKD, *args], env=ENV, capture_output=True, text=True, check=check)
+
+
+# ---------- the recording ----------
+
+def record(out_dir, keyfile):
+    os.makedirs(out_dir)
+    prepare_base()
+    shutil.rmtree(HOME, ignore_errors=True)
+    os.makedirs(HOME)
+    start_daemon(os.path.join(out_dir, "daemon.log"))
+    agent = ("IS_SANDBOX=1 node .replay/scale-replay.js record .replay/recording.jsonl .replay/cc/node_modules/.bin/claude "
+             f"-p {shlex.quote(PROMPT)} --model claude-haiku-5-5 --max-turns 10 --max-budget-usd 0.40 "
+             "--output-format stream-json --verbose --dangerously-skip-permissions")
+    env = dict(ENV, ANTHROPIC_API_KEY=open(os.path.expanduser(keyfile)).read().strip())
+    with open(os.path.join(out_dir, "race.out"), "w") as out:
+        subprocess.run([run.FORKD, "race", BASE, "-n", "1", "--name", "rec", "--setup", f"npm install --prefix .replay/cc {CC}",
+                        "--agent", agent, "--test", TEST, "--protect", "test", "--secret", "ANTHROPIC_API_KEY",
+                        "--allow-host", "api.anthropic.com", "--allow-host", "registry.npmjs.org", "--agent-timeout", "1800"],
+                       env=env, stdout=out, stderr=subprocess.STDOUT)
+    recording = os.path.join(HOME, "sandboxes/rec-1/workspace/.replay/recording.jsonl")
+    shutil.copy(recording, os.path.join(out_dir, "recording.jsonl"))
+    trajectory = convert(os.path.join(out_dir, "recording.jsonl"))
+    with open(os.path.join(out_dir, "trajectory.json"), "w") as f:
+        json.dump(trajectory, f)
+    tools = sum(len(t["tools"]) for t in trajectory["turns"])
+    print(f"{len(trajectory['turns'])} turns, {tools} tool calls, model time {sum(t['model_ms'] for t in trajectory['turns']) / 1000:.0f} s, "
+          f"agent peak {trajectory['rss_mb']} MB, guest peak {trajectory['guest_mb']} MB")
+    print(open(os.path.join(out_dir, "race.out")).read()[-1500:])
+
+
+def convert(path):
+    """Turns: each assistant message that called tools, with the time from the previous tool results (or the start)
+    to the message's last event, which is how long the model took."""
+    turns, by_id, last_result, end = [], {}, 0, {}
+    for raw in open(path):
+        entry = json.loads(raw)
+        if "line" not in entry:
+            end = entry
+            continue
+        try:
+            event = json.loads(entry["line"])
+        except ValueError:
+            continue
+        if event.get("type") == "assistant":
+            message = event["message"]
+            turn = by_id.get(message["id"])
+            if not turn:
+                turn = by_id[message["id"]] = {"start": last_result, "model_ms": 0, "tools": []}
+                turns.append(turn)
+            turn["model_ms"] = entry["t"] - turn["start"]
+            for block in message.get("content", []):
+                if block.get("type") == "tool_use":
+                    turn["tools"].append(dict(block["input"], tool=block["name"]))
+        elif event.get("type") == "user":
+            last_result = entry["t"]
+    for turn in turns:
+        del turn["start"]
+    return {"rss_mb": round(end["peak_agent_kb"] / 1024), "guest_mb": round(end["peak_guest_kb"] / 1024),
+            "agent_exit": end["exit"], "seconds": end["t"] / 1000, "turns": turns}
+
+
+# ---------- sampling ----------
+
+LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib")
+
+
+def phys_footprint(pid):
+    buf = (ctypes.c_uint64 * 32)()  # rusage_info_v2; ri_phys_footprint is the 10th field (offset 72)
+    return buf[9] if LIBPROC.proc_pid_rusage(pid, 2, buf) == 0 else 0
+
+
+def sysctl(name):
+    return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True).stdout.strip()
+
+
+def swap_used_mb():
+    return float(re.search(r"used = ([\d.]+)M", sysctl("vm.swapusage")).group(1))
+
+
+class Sampler(threading.Thread):
+    def __init__(self, daemon_pid):
+        super().__init__(daemon=True)
+        self.daemon_proc = psutil.Process(daemon_pid)
+        self.stop, self.rows, self.vm_pids, self.others = threading.Event(), [], {}, set()
+
+    def vms(self):
+        found = []
+        for p in psutil.process_iter(["name"]):
+            if p.info["name"] != "com.apple.Virtualization.VirtualMachine" or p.pid in self.others:
+                continue
+            if p.pid not in self.vm_pids:
+                files = subprocess.run(["lsof", "-p", str(p.pid)], capture_output=True, text=True).stdout
+                if HOME not in files:
+                    self.others.add(p.pid)
+                    continue
+                self.vm_pids[p.pid] = p
+            found.append(p.pid)
+        return found
+
+    def run(self):
+        cpu_before, daemon_before, t0 = psutil.cpu_times(), self.daemon_proc.cpu_times(), time.time()
+        while not self.stop.wait(1.0):
+            vms = self.vms()
+            cpu, daemon = psutil.cpu_times(), self.daemon_proc.cpu_times()
+            busy = lambda c: c.user + c.system  # noqa: E731
+            total = lambda c: c.user + c.system + c.idle + getattr(c, "nice", 0)  # noqa: E731
+            vm = psutil.virtual_memory()
+            self.rows.append({
+                "t": round(time.time() - t0, 1),
+                "vms": len(vms),
+                "vm_footprint_mb": round(sum(phys_footprint(p) for p in vms) / 2**20),
+                "mac_used_mb": round((vm.total - vm.available) / 2**20),
+                "swap_mb": swap_used_mb(),
+                "pressure": int(sysctl("kern.memorystatus_vm_pressure_level") or 0),
+                "cpu_busy": round((busy(cpu) - busy(cpu_before)) / max(1e-9, total(cpu) - total(cpu_before)), 3),
+                "daemon_cpu": round(busy(daemon) - busy(daemon_before), 3),
+            })
+            cpu_before, daemon_before = cpu, daemon
+
+
+# ---------- one race ----------
+
+def pct(values, q):
+    return round(run.pct(values, q), 1) if values else None
+
+
+def vm_wait_ms(log):
+    """From the trace line forkd run prints: request sent ("ready") to VM connection received ("fd")."""
+    for line in open(log, errors="replace"):
+        if line.startswith("forkd trace:"):
+            marks = dict(m.split("=", 1) for m in line.split()[2:] if "=" in m)
+            return (int(marks["fd"]) - int(marks["ready"])) / 1e6
+    return None
+
+
+def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
+    name = f"s{n}"
+    shutil.copy(trajectory, os.path.join(BASE, ".replay/trajectory.json"))
+    log_offset = os.path.getsize(daemon_log)
+    swap0 = swap_used_mb()
+    sampler = Sampler(daemon.pid)
+    sampler.start()
+    start = time.time()
+    proc = subprocess.run([run.FORKD, "race", BASE, "-n", str(n), "--name", name, "--jobs", str(jobs), "--setup", "true",
+                           "--agent", "node .replay/scale-replay.js .replay/trajectory.json", "--test", TEST,
+                           "--secret", "ANTHROPIC_API_KEY", "--allow-host", "api.anthropic.com", *race_args],
+                          env=ENV, capture_output=True, text=True)
+    wall = time.time() - start
+    sampler.stop.set()
+    sampler.join()
+    with open(os.path.join(out_dir, f"{n}.race.out"), "w") as f:
+        f.write(proc.stdout + proc.stderr)
+
+    agent_wait, test_wait, api_ms, api_fail, agent_fail, test_fail, tool_fail = [], [], [], 0, 0, 0, 0
+    for k in range(1, n + 1):
+        logs = os.path.join(HOME, "sandboxes", f"{name}-{k}", "race")
+        agent_log, test_log = os.path.join(logs, "agent.log"), os.path.join(logs, "test.log")
+        if not os.path.exists(agent_log):
+            agent_fail += 1
+            continue
+        agent_wait.append(vm_wait_ms(agent_log))
+        if os.path.exists(test_log):
+            test_wait.append(vm_wait_ms(test_log))
+        done = False
+        for line in open(agent_log, errors="replace"):
+            if not line.startswith("{"):
+                continue
+            entry = json.loads(line)
+            if "api" in entry:
+                api_ms.append(entry["api"]["ms"])
+                api_fail += entry["api"]["status"] == 0
+                tool_fail += sum(t["exit"] == -1 for t in entry["tools"])
+            done = done or entry.get("done", False)
+        agent_fail += not done
+    test_fail = len(re.findall(rf"^{name}-\d+: test (failed|timed out)", proc.stdout, re.M))
+    agent_timeouts = len(re.findall(rf"^{name}-\d+: agent timed out", proc.stdout, re.M))
+    daemon_new = open(daemon_log, errors="replace").read()[log_offset:]
+    rows = sampler.rows
+    result = {
+        "n": n, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1),
+        "agents_per_min": round(n / wall * 60, 2),
+        "peak_vm_footprint_mb": max((r["vm_footprint_mb"] for r in rows), default=0),
+        "peak_mac_used_mb": max((r["mac_used_mb"] for r in rows), default=0),
+        "swap_start_mb": swap0, "peak_swap_mb": max((r["swap_mb"] for r in rows), default=0),
+        "max_pressure": max((r["pressure"] for r in rows), default=0),
+        "pressure_stops": daemon_new.count("memory pressure"),
+        "peak_vms": max((r["vms"] for r in rows), default=0),
+        "cpu_busy_mean": round(statistics.mean(r["cpu_busy"] for r in rows), 3) if rows else None,
+        "cpu_busy_p90": pct([r["cpu_busy"] for r in rows], 90),
+        "daemon_cpu_s": round(sum(r["daemon_cpu"] for r in rows), 1),
+        "daemon_cpu_peak": max((r["daemon_cpu"] for r in rows), default=0),
+        "agent_vm_wait_ms": {"p50": pct([w for w in agent_wait if w is not None], 50), "max": max(filter(None, agent_wait), default=None)},
+        "test_vm_wait_ms": {"p50": pct([w for w in test_wait if w is not None], 50), "max": max(filter(None, test_wait), default=None)},
+        "api_ms": {"p50": pct(api_ms, 50), "p99": pct(api_ms, 99), "max": max(api_ms, default=None)},
+        "failures": {"agent": agent_fail, "agent_timeouts": agent_timeouts, "test_failed": test_fail, "api": api_fail,
+                     "tool": tool_fail, "daemon_errors": len(re.findall(r"didn't start|never answered|refused|failed|lost connection", daemon_new))},
+        "samples": rows,
+    }
+    with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
+        json.dump(result, f, indent=1)
+    names = [f"{name}-{k}" for k in range(1, n + 1)] + [name]
+    for sandbox in names:
+        logs = os.path.join(HOME, "sandboxes", sandbox, "race")
+        if os.path.isdir(logs):
+            shutil.copytree(logs, os.path.join(out_dir, f"logs-{n}", sandbox))
+    forkd("rm", "--force", *names, check=False)
+    return result
+
+
+def settle(sampler_home_vms_target=POOL, timeout=180):
+    """Waits until only the warm pool's VMs are left and memory has stopped falling, so races don't overlap."""
+    s = Sampler(os.getpid())
+    deadline = time.time() + timeout
+    while time.time() < deadline and len(s.vms()) > sampler_home_vms_target:
+        time.sleep(2)
+    time.sleep(15)
+
+
+def table(results):
+    print("| N | jobs | wall s | agents/min | peak VM footprint MB | peak swap MB (start) | max pressure | pressure stops | "
+          "CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |")
+    print("|" + "---|" * 14)
+    for r in results:
+        f = {k: v for k, v in r["failures"].items() if v}
+        print(f"| {r['n']} | {r['jobs']} | {r['wall_s']} | {r['agents_per_min']} | {r['peak_vm_footprint_mb']} | "
+              f"{r['peak_swap_mb']:.0f} ({r['swap_start_mb']:.0f}) | {r['max_pressure']} | {r['pressure_stops']} | "
+              f"{r['cpu_busy_mean']}/{r['cpu_busy_p90']} | {r['daemon_cpu_s']} | "
+              f"{r['agent_vm_wait_ms']['p50']}/{r['agent_vm_wait_ms']['max']} | {r['test_vm_wait_ms']['p50']}/{r['test_vm_wait_ms']['max']} | "
+              f"{r['api_ms']['p50']}/{r['api_ms']['p99']} | {f or 'none'} |")
+
+
+def sweep(out_dir, trajectory, ns, jobs, race_args):
+    os.makedirs(out_dir, exist_ok=True)
+    prepare_base()
+    shutil.rmtree(HOME, ignore_errors=True)
+    os.makedirs(HOME)
+    daemon_log = os.path.join(out_dir, "daemon.log")
+    daemon = start_daemon(daemon_log)
+    forkd("create", BASE, "--name", "warm")  # builds the dependency image once, outside the timed races
+    forkd("rm", "warm")
+    results = []
+    for n in ns:
+        settle()
+        r = one_race(n, jobs or n, out_dir, trajectory, daemon, daemon_log, race_args)
+        results.append(r)
+        print(json.dumps({k: v for k, v in r.items() if k != "samples"}), flush=True)
+    table(results)
+
+
+if __name__ == "__main__":
+    if os.environ.get("SCALE_CAFFEINATED") != "1":
+        os.execvp("caffeinate", ["caffeinate", "-dimsu", "env", "SCALE_CAFFEINATED=1", sys.executable, *sys.argv])
+    args = sys.argv[1:]
+    if len(args) == 3 and args[0] == "record":
+        record(args[1], args[2])
+    elif len(args) >= 4 and args[0] == "sweep":
+        jobs, race_args = None, []
+        if "--jobs" in args:
+            i = args.index("--jobs")
+            jobs = int(args[i + 1])
+            del args[i:i + 2]
+        if "--race-args" in args:
+            i = args.index("--race-args")
+            race_args = shlex.split(args[i + 1])
+            del args[i:i + 2]
+        sweep(args[1], args[2], [int(n) for n in args[3:]], jobs, race_args)
+    else:
+        sys.exit(__doc__)
