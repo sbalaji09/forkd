@@ -512,6 +512,28 @@ Approximate largest clean N for other Macs, for this agent (per agent = the agen
 
 Not clearly better, so race stays the way to run many agents. What would make MCP the better path is real agents whose memory compresses on the Mac, which needs the recorded trajectory.
 
+### Many agents, with a recorded Claude Code run (measured 2026-12-18, same Mac, on AC power)
+
+`bench/scale.py record` ran Claude Code 2.1.346 with Haiku 5.5 once on lib5 inside the bench repo (`race -n 1`, at most 10 turns, $0.118): 12 turns by Claude Code's count, 8 messages with tool calls in the replay (11 tool calls: Bash 6, Write 5), 322 s of model time, of which one turn writing all five modules took 310 s. Its code passes all 161 lib5 tests. The trajectory is `bench/results/scale-2026-12-18-real/recording/trajectory.json`; the sweep below replays it with the corrected test (`tsc` plus `node --test test/*.test.js`, which now passes, since the replay writes the same files).
+
+**The real agent's memory against the 300 MB guess:** Claude Code's process tree peaked at 243 MB resident (sampled every 250 ms in the guest), and the guest's memory in use at 236 MB. So the guess was 57 MB high; the replay holds 243 MB.
+
+**Claude Code in a 512 MB agent VM:** three more real runs at once, each in a sandbox created with `--memory 512 --cpus 2` (installing Claude Code in it too; $0.250 together). All three finished: one with success, two at the 10-turn cap (`error_max_turns`, Claude Code's exit 1); none was killed for memory (no OOM line in the guest's kernel log), and all three left code that passes 161 of 161. Claude Code peaked at 187–236 MB and the guest used at most 314 of its 466 MB. Three runs is a small sample, but nothing came close to the limit.
+
+**Sweep with the real trajectory** (every agent at once, tests at race's default of 5, one run per N):
+
+| N | wall | agents/min | peak VM footprint | swap (start) | pressure | VM wait, agent p50/max | failures |
+|---:|---:|---:|---:|---:|---|---:|---|
+| 16 | 337 s | 2.9 | 9.2 GB | 6.0 (5.8) GB | warning, once at 196 s | 0.9 / 1.1 s | none; 16 of 16 tests passed |
+| 32 | 359 s | 5.4 | 17.7 GB | 9.8 (5.9) | critical | 1.9 / 2.3 s | none; 32 of 32 |
+| 48 | 370 s | 7.8 | 25.5 GB | 14.0 (8.9) | warning | 3.1 / 3.7 s | none; 48 of 48 |
+
+- **Memory per agent: about 510–530 MB** (533 MB from 16 to 32, 510 MB fitted over all three), against 620 MB with the synthetic agent: the agent's 243 MB plus ~270–290 MB of VM, node and page cache.
+- **Largest clean N today: none of these.** 16 touched "warning" once and swap grew 0.24 GB; 32 and 48 swapped 3.9 and 5.1 GB. The Mac had more else running than on 2026-12-17 (other apps used ~10.5 GB at the start of the N=16 race against ~7.3 GB then; Aside, Notion and several Claude sessions were open), and the clean limit moves with that. On the quieter Mac of 2026-12-17, where 20.8 GB of VMs ran clean and 25.6 GB reached warning, this agent would fit about 36–40 at once (20.8 GB / 0.52 GB, less the pool).
+- **Every N finished with no failures,** including through critical pressure at 32: as with the synthetic agent, memory pressure slows nothing that matters here, it pushes the rest of the Mac into swap.
+
+The estimate for other Macs above holds with the measured agent instead of the guess: per agent ≈ the agent's memory + ~0.28 GB, so ~0.52 GB for this one: ~13 on 16 GB, ~44 on 32 GB with ~8 GB for everything else, ~105 on 64 GB, ~230 on 128 GB, where the CPU (~150 on 10 cores) and race's cap of 64 come first.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.

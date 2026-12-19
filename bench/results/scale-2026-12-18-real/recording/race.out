@@ -1,0 +1,11 @@
+setup done in 35 s
+1 sandboxes ready in 56.9 s; up to 24 agents and 5 tests at a time
+rec-1: agent done in 323 s (exit 0)
+rec-1: test failed in 2 s
+
+race finished in 382 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test       agent              diff         files changed
+1    rec-1            failed     exit 0, 323 s      +907 -25     src/dotenv.js, src/ini.js, src/mustache.js, src/qs.js, src/semver.js
+
+no sandbox passed the test. Logs are in each sandbox's race/ folder under /tmp/forkd-bench/scale/home/sandboxes. Remove them with: forkd rm rec-1 rec
