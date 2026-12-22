@@ -285,24 +285,25 @@ static int ensureDependencyImage(NSString *base, NSString *key) {
     return rc == 0 ? 0 : -1;
 }
 
-// The upper sits in a folder the guest can write, so it may have been replaced by a link or something else: clone it
-// only as a regular file and never follow a link. A source with none (a create's snapshot) gives the empty template.
-static int cloneUpper(NSString *fromDir, NSString *toDir) {
-    NSString *source = [fromDir stringByAppendingPathComponent:@"deps/upper.img"];
+// The uppers sit in a folder the guest can write, so one may have been replaced by a link or something else: clone it
+// only as a regular file and never follow a link. A source with none (a create's snapshot, or a sandbox from before
+// root images) gives the empty template.
+static int cloneImage(NSString *fromDir, NSString *toDir, NSString *file, NSString *template) {
+    NSString *source = [[fromDir stringByAppendingPathComponent:@"deps"] stringByAppendingPathComponent:file];
     struct stat st;
     if (lstat(source.UTF8String, &st) != 0) {
-        source = upperTemplate();
+        source = template;
     } else if (!S_ISREG(st.st_mode)) {
         fprintf(stderr, "forkd: %s is not a regular file\n", source.UTF8String);
         return -1;
     }
     NSString *deps = [toDir stringByAppendingPathComponent:@"deps"];
     mkdir(deps.UTF8String, 0755);
-    if (clonefile(source.UTF8String, [deps stringByAppendingPathComponent:@"upper.img"].UTF8String, CLONE_NOFOLLOW) != 0) {
+    if (clonefile(source.UTF8String, [deps stringByAppendingPathComponent:file].UTF8String, CLONE_NOFOLLOW) != 0) {
         fprintf(stderr, "forkd: cloning %s: %s\n", source.UTF8String, strerror(errno));
         return -1;
     }
-    chmod([deps stringByAppendingPathComponent:@"upper.img"].UTF8String, 0644);
+    chmod([deps stringByAppendingPathComponent:file].UTF8String, 0644);
     return 0;
 }
 
@@ -310,6 +311,12 @@ static NSString *guestDir(void) {
     char real[PATH_MAX];
     if (!realpath(NSBundle.mainBundle.executablePath.UTF8String, real)) return @"guest";
     return [[@(real) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"guest"];
+}
+
+// node_modules' upper, for a sandbox with a dependency image, and the root's upper, for every sandbox
+static int cloneUppers(NSString *fromDir, NSString *toDir, BOOL deps) {
+    if (deps && cloneImage(fromDir, toDir, @"upper.img", upperTemplate()) != 0) return -1;
+    return cloneImage(fromDir, toDir, @"root-upper.img", [guestDir() stringByAppendingPathComponent:@"root-upper.img"]);
 }
 
 static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
@@ -543,7 +550,7 @@ static int cmdCreate(int argc, char *argv[]) {
     mark("depsimage");
     NSString *snapshot = baseSnapshot(@(real), sandbox, dir, depsKey, &madeSnapshot);
     if (!snapshot) return 1;
-    if (depsKey && cloneUpper(snapshotDir(snapshot), dir) != 0) {
+    if (cloneUppers(snapshotDir(snapshot), dir, depsKey != nil) != 0) {
         removeTree(dir);
         if (madeSnapshot) removeTree(snapshotDir(snapshot));
         return 1;
@@ -737,7 +744,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
         removeTree(dir);
         return nil;
     }
-    if (readMeta(sandboxDir(sandbox), @"deps") && cloneUpper(sandboxDir(sandbox), dir) != 0) {
+    if (cloneUppers(sandboxDir(sandbox), dir, readMeta(sandboxDir(sandbox), @"deps") != nil) != 0) {
         removeTree(dir);
         return nil;
     }
@@ -842,7 +849,7 @@ static int cmdFork(int argc, char *argv[]) {
             removeTree(childDir);
             return fail();
         }
-        if (readMeta(snapshotDir(snapshot), @"deps") && cloneUpper(snapshotDir(snapshot), childDir) != 0) {
+        if (cloneUppers(snapshotDir(snapshot), childDir, readMeta(snapshotDir(snapshot), @"deps") != nil) != 0) {
             removeTree(childDir);
             return fail();
         }
@@ -3241,16 +3248,18 @@ static VZSingleDirectoryShare *workspaceShare(NSString *workspace) {
     return [[VZSingleDirectoryShare alloc] initWithDirectory:[[VZSharedDirectory alloc] initWithURL:url readOnly:NO]];
 }
 
-// base: the dependency image's folder, read-only; own: the sandbox's deps folder, which holds only its upper.
-// The key comes from the sandbox's meta, which the guest can't reach, and must be a plain name.
+// own: the sandbox's deps folder, which holds its uppers (the root's, and node_modules' with a dependency image); a
+// dependency build's sandbox has none. base: the dependency image's folder, read-only, when there is one. The key
+// comes from the sandbox's meta, which the guest can't reach, and must be a plain name.
 static VZMultipleDirectoryShare *depsShare(NSString *workspace) {
     NSString *dir = workspace.stringByDeletingLastPathComponent;
     NSString *key = readMeta(dir, @"deps");
-    if (!key || !validName(key.UTF8String)) return nil;
-    return [[VZMultipleDirectoryShare alloc] initWithDirectories:@{
-        @"base" : [[VZSharedDirectory alloc] initWithURL:[NSURL fileURLWithPath:depsDir(key)] readOnly:YES],
-        @"own" : [[VZSharedDirectory alloc] initWithURL:[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"deps"]] readOnly:NO],
-    }];
+    NSString *own = [dir stringByAppendingPathComponent:@"deps"];
+    if (!isDirectory(own.UTF8String)) return nil;
+    NSMutableDictionary<NSString *, VZSharedDirectory *> *shares = [NSMutableDictionary dictionaryWithObject:
+        [[VZSharedDirectory alloc] initWithURL:[NSURL fileURLWithPath:own] readOnly:NO] forKey:@"own"];
+    if (key && validName(key.UTF8String)) shares[@"base"] = [[VZSharedDirectory alloc] initWithURL:[NSURL fileURLWithPath:depsDir(key)] readOnly:YES];
+    return [[VZMultipleDirectoryShare alloc] initWithDirectories:shares];
 }
 
 static VZVirtioFileSystemDevice *depsDevice(VZVirtualMachine *vm) {

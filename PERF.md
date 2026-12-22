@@ -553,6 +553,25 @@ The same replay and test, with every agent at once, run twice back to back: firs
 - **`--test-jobs` 5 (cores / 2) is right.** 3 costs about 7 s at 48 (369–370 s against 361–363 s), and 10 gains nothing over 5 (within 2 s). These tests take 2–12 s each and the agents end within a few seconds of each other. A test that takes minutes would make this limit matter more than it does here.
 - **The "other apps" figure isn't reliable.** It's memory in use less the VMs' footprint, and it moved between 5.1 and 14.0 GB from race to race with nothing else started, because it counts file cache. Swap at the start and pressure are the better measures of how busy the Mac was.
 
+### Root writes on a per-sandbox image (measured 2026-12-21, same Mac, on battery)
+
+What a command writes outside `/workspace` used to go to a tmpfs inside the VM. Now it goes to the sandbox's own ext4 image, `deps/root-upper.img`, loop-mounted from the sandbox's share when its VM gets its first command. `init` mounts a second overlay of the root disk over that image and chroots into it. The point is that those files survive a VM stop. The question here is what the image costs while the VM runs.
+
+`bench/idlemem.py`: one sandbox per case on a fresh daemon, its first command, 10 s idle, then the VM's `phys_footprint`. Three rounds per build, medians. Results are in `bench/results/rootimg-2026-12-21/`.
+
+| idle VM after | tmpfs (before) | image, cached loop | image, direct I/O loop (shipped) |
+|---|---:|---:|---:|
+| nothing written | 136 MB | 138 MB | 134 MB |
+| 200 MB written to `/var/tmp`, kept | 335 MB | 543 MB | 342 MB |
+| 200 MB written, then deleted | 337 MB | 455 MB | 344 MB |
+| first command, nothing written | 4 ms | 13 ms | 19 ms |
+
+- **The first try cached everything twice:** once in the page cache of the ext4 on the loop device, and once as pages of the image file read through virtio-fs. With the loop in direct I/O mode only the ext4 above caches, and the cost matches the tmpfs within 7 MB.
+- **An image saves no idle memory.** The VM keeps every page its guest touched, tmpfs or page cache, deleted or not. What it changes is that stopping the VM no longer loses the files, so stopping becomes free to do.
+- **The switch costs about 15 ms on a sandbox's first command** (mounting the image and the overlay, moving the mounts). Every command after that pays one `syncfs` of the image before reporting its exit, so a VM stopped right after a command loses nothing.
+- **`/tmp` is on the image, not a tmpfs.** Agents write scratch files to `/tmp` in one tool call and read them in the next. Once VMs stop between commands (the next change), a tmpfs `/tmp` would empty itself mid-task.
+- **`node_modules`' own upper (`deps/upper.img`) still uses a cached loop,** so writes into `node_modules` are probably held twice too. Not measured or changed here.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.

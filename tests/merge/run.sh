@@ -11,6 +11,7 @@ clang -O2 -Wall forkd.c run.c -o "$WORK/bin/forkd" || exit 1
 clang -fobjc-arc -Wall -DFORKD_TESTING -framework Foundation -framework Virtualization -framework Network -framework Security \
     forkd.m run.c -o "$WORK/bin/forkd-core" || exit 1
 codesign -s - --entitlements forkd.entitlements -f "$WORK/bin/forkd-core" 2>/dev/null
+ln -s "$PWD/guest" "$WORK/bin/guest"
 F=$WORK/bin/forkd
 export FORKD_HOME=$WORK/home
 S=$FORKD_HOME/sandboxes

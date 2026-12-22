@@ -34,7 +34,7 @@
 static char payload[MAX_PAYLOAD];
 static int root_writable;
 static char workdir[PATH_MAX];
-static int upper_fd = -1;
+static int upper_fd = -1, root_upper_fd = -1;
 
 enum { G_MOUNTED, G_MOUNT_LOGGED, G_EXEC_LOGGED, G_FORKED, G_DRAINED, G_REAPED, G_STEPS };
 static struct timespec trace_start;
@@ -125,7 +125,8 @@ static void load_image_config(void) {
 
 // Attaches file to a free loop device, puts its path in dev and returns it open, or -1. The device detaches itself
 // once nothing holds it, so the caller keeps this fd until the mount does.
-static int attach_loop(const char *file, int read_only, char *dev, size_t size) {
+// direct: the loop reads and writes the file without caching it, so only the filesystem on top caches its pages.
+static int attach_loop(const char *file, int read_only, int direct, char *dev, size_t size) {
     int control = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
     int n = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE);
     if (control >= 0) close(control);
@@ -133,29 +134,75 @@ static int attach_loop(const char *file, int read_only, char *dev, size_t size) 
     snprintf(dev, size, "/dev/loop%d", n);
     int loop = backing < 0 ? -1 : open(dev, O_RDWR | O_CLOEXEC);
     struct loop_config config = { .fd = (uint32_t)backing };
-    config.info.lo_flags = LO_FLAGS_AUTOCLEAR | (read_only ? LO_FLAGS_READ_ONLY : 0);
+    config.info.lo_flags = LO_FLAGS_AUTOCLEAR | (read_only ? LO_FLAGS_READ_ONLY : 0) | (direct ? LO_FLAGS_DIRECT_IO : 0);
     int ok = loop >= 0 && ioctl(loop, LOOP_CONFIGURE, &config) == 0;
     if (backing >= 0) close(backing);
     if (!ok && loop >= 0) close(loop);
     return ok ? loop : -1;
 }
 
-// A sandbox with a dependency image gets a second share, "deps": base/node_modules.img (read-only, the same for every
-// sandbox of its base) and own/upper.img (this sandbox's writes). node_modules in the workspace becomes an overlay of
-// the two, so reads come from a real ext4 disk and writes stay in this sandbox. No share means no image: skip.
+// Every sandbox's root is the read-only disk under an overlay. At boot the overlay writes to a tmpfs; for a sandbox's
+// commands it writes to own/root-upper.img, the sandbox's own ext4 image, so what a command writes outside /workspace
+// (/tmp included) is still there after the VM stops. A pool VM boots before it knows its sandbox, so the switch
+// happens at the first command, after node_modules is mounted: a second overlay of the same disk over the image is
+// mounted, /dev, /proc, /sys, /workspace (node_modules with it) and the share's mounts move into it, and init chroots
+// there. Every later command starts inside it.
+static void switch_to_sandbox_root(void) {
+    char dev[32];
+    if (root_writable || access("/mnt/deps/own/root-upper.img", F_OK) != 0) return;
+    mkdir("/mnt/sbx-rw", 0755);
+    mkdir("/mnt/sbx-lower", 0755);
+    mkdir("/mnt/sbx", 0755);
+    int fd = attach_loop("/mnt/deps/own/root-upper.img", 0, 1, dev, sizeof dev);
+    int ok = fd >= 0 && mount(dev, "/mnt/sbx-rw", "ext4", MS_NODEV | MS_NOSUID, NULL) == 0 &&
+             mount("/dev/vda", "/mnt/sbx-lower", "ext4", MS_RDONLY, NULL) == 0;
+    int error = errno;
+    if (fd >= 0) close(fd);
+    if (ok) {
+        mkdir("/mnt/sbx-rw/upper", 0755);
+        mkdir("/mnt/sbx-rw/work", 0755);
+        ok = mount("overlay", "/mnt/sbx", "overlay", 0, "lowerdir=/mnt/sbx-lower,upperdir=/mnt/sbx-rw/upper,workdir=/mnt/sbx-rw/work") == 0;
+        error = errno;
+    }
+    if (ok) {
+        root_upper_fd = open("/mnt/sbx-rw", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        // the share's mounts move too, so the guest sees them where it always did; deps-base and deps-own exist only
+        // with a dependency image
+        const char *moves[] = { "/dev", "/proc", "/sys", "/workspace", "/mnt/deps", "/mnt/deps-base", "/mnt/deps-own" };
+        mkdir("/mnt/sbx/mnt", 0755);
+        for (size_t i = 0; ok && i < sizeof moves / sizeof moves[0]; i++) {
+            char to[64];
+            snprintf(to, sizeof to, "/mnt/sbx%s", moves[i]);
+            if (access(moves[i], F_OK) != 0) continue;
+            mkdir(to, 0755);
+            ok = mount(moves[i], to, NULL, MS_MOVE, NULL) == 0;
+            error = errno;
+        }
+    }
+    if (ok && (chroot("/mnt/sbx") != 0 || chdir("/workspace") != 0)) {
+        ok = 0;
+        error = errno;
+    }
+    if (!ok) {
+        printf("init: couldn't switch to the sandbox's root image: %s\n", strerror(error));
+        return;
+    }
+    printf("init: root writes go to the sandbox's image\n");
+}
+
+// A sandbox with a dependency image gets base/node_modules.img (read-only, the same for every sandbox of its base) and
+// own/upper.img (this sandbox's writes) in its second share, "deps". node_modules in the workspace becomes an overlay
+// of the two, so reads come from a real ext4 disk and writes stay in this sandbox.
 static void mount_deps(void) {
     char base[32], own[32];
     mkdir("/mnt", 0755);
     mkdir("/mnt/deps", 0755);
     if (mount("deps", "/mnt/deps", "virtiofs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0) return;
-    if (access("/mnt/deps/base/node_modules.img", F_OK) != 0) {
-        umount("/mnt/deps");
-        return;
-    }
+    if (access("/mnt/deps/base/node_modules.img", F_OK) != 0) return;
     mkdir("/mnt/deps-base", 0755);
     mkdir("/mnt/deps-own", 0755);
-    int base_fd = attach_loop("/mnt/deps/base/node_modules.img", 1, base, sizeof base);
-    int own_fd = attach_loop("/mnt/deps/own/upper.img", 0, own, sizeof own);
+    int base_fd = attach_loop("/mnt/deps/base/node_modules.img", 1, 0, base, sizeof base);
+    int own_fd = attach_loop("/mnt/deps/own/upper.img", 0, 0, own, sizeof own);
     int ok = base_fd >= 0 && own_fd >= 0 && mount(base, "/mnt/deps-base", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, NULL) == 0 &&
              mount(own, "/mnt/deps-own", "ext4", MS_NODEV | MS_NOSUID, NULL) == 0;
     int error = errno;
@@ -199,6 +246,7 @@ static int ensure_workspace(void) {
             mounted = 1;
             printf("init: mounted /workspace%s\n", attempt > 1 ? " (after the share arrived late)" : "");
             mount_deps();
+            switch_to_sandbox_root();
             return 0;
         }
         usleep(10000);
@@ -297,10 +345,11 @@ static void warm_up(void) {
            (random_ready.tv_sec - start.tv_sec) * 1000000 + (random_ready.tv_nsec - start.tv_nsec) / 1000);
 }
 
-// the upper is an ext4 image in this VM's page cache: flush it before reporting the exit, so a fork or a stopped VM
+// the uppers are ext4 images in this VM's page cache: flush them before reporting the exit, so a fork or a stopped VM
 // right after a command has everything the command wrote
 static void send_exit(int conn, int32_t code) {
     if (upper_fd >= 0) syncfs(upper_fd);
+    if (root_upper_fd >= 0) syncfs(root_upper_fd);
     send_frame(conn, MSG_EXIT, &code, sizeof code);
 }
 

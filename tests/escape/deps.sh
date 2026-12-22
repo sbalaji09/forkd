@@ -74,6 +74,9 @@ echo "the sandbox's own share"
 "$F" run s2 -- sh -c "rm /mnt/deps/own/upper.img && ln -s '$WORK/host-secret.txt' /mnt/deps/own/upper.img" >/dev/null 2>&1
 "$F" fork s2 -n 1 >/dev/null 2>&1 && forked=yes || forked=no
 host "fork refuses an upper the guest swapped for a link" test "$forked" = no
+"$F" run s1 -- sh -c "rm /mnt/deps/own/root-upper.img && ln -s '$WORK/host-secret.txt' /mnt/deps/own/root-upper.img" >/dev/null 2>&1
+"$F" fork s1 -n 1 >/dev/null 2>&1 && forked=yes || forked=no
+host "...and a root upper swapped for a link" test "$forked" = no
 host "...and no sandbox got a copy of the Mac file" sh -c "! grep -rqs HOST-FILE-SECRET-5e1d '$FORKD_HOME/sandboxes' '$FORKD_HOME/snapshots'"
 
 echo "the image build"

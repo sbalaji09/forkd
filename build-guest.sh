@@ -106,4 +106,13 @@ else
     rm -f guest/rootfs.packages
 fi
 
-file guest/Image guest/initrd guest/rootfs.img
+# the empty ext4 image each sandbox's root upper is cloned from (init/init.c, switch_to_sandbox_root); sparse, so a
+# clone costs nothing until the guest writes to it
+if [ ! -f guest/root-upper.img ]; then
+    docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src mirror.gcr.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+        sh -c 'apk add -q e2fsprogs && mke2fs -q -t ext4 -L forkd-root guest/root-upper.img.part 4G'
+    chmod 0444 guest/root-upper.img.part
+    mv guest/root-upper.img.part guest/root-upper.img
+fi
+
+file guest/Image guest/initrd guest/rootfs.img guest/root-upper.img
