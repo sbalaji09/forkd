@@ -230,6 +230,7 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
     log_offset = os.path.getsize(daemon_log)
     swap0 = swap_used_mb()
     sampler = Sampler(daemon.pid)
+    other0 = other_apps_mb(sampler)
     sampler.start()
     start = time.time()
     jobs_args = [] if jobs == "default" else ["--jobs", str(jobs)]
@@ -254,10 +255,17 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
             shutil.copytree(logs, os.path.join(out_dir, f"logs-{n}", sandbox))
     forkd("rm", "--force", *names, check=False)
     raw = {"n": n, "name": name, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1), "swap_start_mb": swap0,
+           "other_apps_mb": other0,
            "race_args": race_args, "samples": sampler.rows}
     with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
         json.dump(raw, f, indent=1)
     return summarize(out_dir, n)
+
+
+def other_apps_mb(sampler):
+    """Memory in use on the Mac apart from forkd's VMs (only the warm pool is up between races)."""
+    vm = psutil.virtual_memory()
+    return round((vm.total - vm.available) / 2**20 - sum(phys_footprint(p) for p in sampler.vms()) / 2**20)
 
 
 def stop_vm(sandbox):
@@ -367,7 +375,7 @@ def summarize(out_dir, n):
         "peak_vm_footprint_mb": peak("vm_footprint_mb"), "peak_mac_used_mb": peak("mac_used_mb"),
         "peak_host_agents_mb": max((r.get("host_agents_mb", 0) for r in rows), default=0),
         "peak_total_mb": max((r["vm_footprint_mb"] + r.get("host_agents_mb", 0) for r in rows), default=0),
-        "swap_start_mb": raw["swap_start_mb"], "peak_swap_mb": peak("swap_mb"), "max_pressure": peak("pressure"),
+        "swap_start_mb": raw["swap_start_mb"], "other_apps_mb": raw.get("other_apps_mb"), "peak_swap_mb": peak("swap_mb"), "max_pressure": peak("pressure"),
         "pressure_stops": daemon_new.count("memory pressure"), "peak_vms": peak("vms"),
         "cpu_busy_mean": round(statistics.mean(r["cpu_busy"] for r in rows), 3) if rows else None,
         "cpu_busy_p90": pct([r["cpu_busy"] for r in rows], 90),
@@ -391,12 +399,12 @@ def settle(sampler_home_vms_target=POOL, timeout=180):
 
 
 def table(results):
-    print("| N | jobs | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | "
+    print("| N | jobs | other apps MB | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | "
           "CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |")
-    print("|" + "---|" * 16)
+    print("|" + "---|" * 17)
     for r in results:
         f = {k: v for k, v in r["failures"].items() if v}
-        print(f"| {r['n']} | {r['jobs']} | {r['wall_s']} | {r['agents_per_min']} | {r['peak_vm_footprint_mb']} | "
+        print(f"| {r['n']} | {r['jobs']} | {r['other_apps_mb']} | {r['wall_s']} | {r['agents_per_min']} | {r['peak_vm_footprint_mb']} | "
               f"{r['peak_host_agents_mb']} | {r['peak_total_mb']} | "
               f"{r['peak_swap_mb']:.0f} ({r['swap_start_mb']:.0f}) | {r['max_pressure']} | {r['pressure_stops']} | "
               f"{r['cpu_busy_mean']}/{r['cpu_busy_p90']} | {r['daemon_cpu_s']} | "

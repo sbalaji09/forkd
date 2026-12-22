@@ -1,0 +1,61 @@
++ date
+Mon Dec 21 16:33:54 PST 2026
++ sysctl vm.swapusage
+vm.swapusage: total = 3072.00M  used = 1416.38M  free = 1655.62M  (encrypted)
++ ps -axo rss,comm
++ sort -rn
++ head -25
+642512 /Users/siddharthbalaji/.local/bin/claude
+492448 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds_stores
+388128 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/corespotlightd
+285968 /System/Library/PrivateFrameworks/SiriTTSService.framework/sirittsd
+284128 /Applications/cmux.app/Contents/MacOS/cmux
+261088 /Applications/WhatsApp.app/Contents/MacOS/WhatsApp
+237024 /System/Library/Frameworks/CoreSpotlight.framework/spotlightknowledged
+233328 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+230208 /System/Library/Services/AppleSpell.service/Contents/MacOS/AppleSpell
+176704 /opt/homebrew/opt/node/bin/node
+142704 /Applications/Raycast.app/Contents/MacOS/Raycast
+140688 /System/Library/PrivateFrameworks/CoreSuggestions.framework/Versions/A/Support/suggestd
+136112 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow
+130240 /System/Library/CoreServices/Spotlight.app/Contents/MacOS/Spotlight
+123040 /Applications/GlobalProtect.app/Contents/MacOS/GlobalProtect
+100432 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter
+ 96160 /Applications/Tot.app/Contents/MacOS/Tot
+ 94400 /System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/Contents/MacOS/identityservicesd
+ 89104 /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
+ 87840 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+ 86768 /System/Library/PrivateFrameworks/GenerativeExperiencesRuntime.framework/Versions/A/generativeexperiencesd
+ 82416 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+ 74512 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/Versions/A/Support/photolibraryd
+ 73200 /usr/libexec/duetexpertd
+ 72800 /System/Library/Frameworks/Contacts.framework/Support/contactsd
++ python3 bench/scale.py sweep bench/results/scale-2026-12-21-quiet/sweep bench/results/scale-2026-12-18-real/recording/trajectory.json 32 40 48
+{"n": 32, "jobs": 32, "race_exit": 0, "wall_s": 347.1, "agents_per_min": 5.53, "peak_vm_footprint_mb": 18819, "peak_mac_used_mb": 22167, "peak_host_agents_mb": 34, "peak_total_mb": 18853, "swap_start_mb": 1416.38, "other_apps_mb": 14039, "peak_swap_mb": 1416.38, "max_pressure": 1, "pressure_stops": 0, "peak_vms": 37, "cpu_busy_mean": 0.116, "cpu_busy_p90": 0.2, "daemon_cpu_s": 1.2, "daemon_cpu_peak": 0.297, "agent_vm_wait_ms": {"p50": 1667.5, "max": 2044.7}, "test_vm_wait_ms": {"p50": 0.6, "max": 1.1}, "api_ms": {"p50": 144, "p99": 529, "max": 629, "count": 256}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 32, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+{"n": 40, "jobs": 40, "race_exit": 0, "wall_s": 353.9, "agents_per_min": 6.78, "peak_vm_footprint_mb": 23289, "peak_mac_used_mb": 25010, "peak_host_agents_mb": 42, "peak_total_mb": 23331, "swap_start_mb": 1416.38, "other_apps_mb": 8675, "peak_swap_mb": 1416.38, "max_pressure": 1, "pressure_stops": 0, "peak_vms": 45, "cpu_busy_mean": 0.126, "cpu_busy_p90": 0.3, "daemon_cpu_s": 1.5, "daemon_cpu_peak": 0.392, "agent_vm_wait_ms": {"p50": 1974.9, "max": 2576.1}, "test_vm_wait_ms": {"p50": 0.6, "max": 1.8}, "api_ms": {"p50": 158, "p99": 867, "max": 1136, "count": 320}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 40, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+{"n": 48, "jobs": 48, "race_exit": 0, "wall_s": 361.9, "agents_per_min": 7.96, "peak_vm_footprint_mb": 25546, "peak_mac_used_mb": 27300, "peak_host_agents_mb": 50, "peak_total_mb": 25596, "swap_start_mb": 1416.38, "other_apps_mb": 7614, "peak_swap_mb": 2388.19, "max_pressure": 2, "pressure_stops": 1, "peak_vms": 53, "cpu_busy_mean": 0.148, "cpu_busy_p90": 0.8, "daemon_cpu_s": 1.9, "daemon_cpu_peak": 0.469, "agent_vm_wait_ms": {"p50": 2535.1, "max": 3015.5}, "test_vm_wait_ms": {"p50": 0.6, "max": 8.2}, "api_ms": {"p50": 195, "p99": 1052, "max": 1354, "count": 384}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 48, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+| N | jobs | other apps MB | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 32 | 32 | 14039 | 347.1 | 5.53 | 18819 | 34 | 18853 | 1416 (1416) | 1 | 0 | 0.116/0.2 | 1.2 | 1667.5/2044.7 | 0.6/1.1 | 144/529 | {'tests_run': 32} |
+| 40 | 40 | 8675 | 353.9 | 6.78 | 23289 | 42 | 23331 | 1416 (1416) | 1 | 0 | 0.126/0.3 | 1.5 | 1974.9/2576.1 | 0.6/1.8 | 158/867 | {'tests_run': 40} |
+| 48 | 48 | 7614 | 361.9 | 7.96 | 25546 | 50 | 25596 | 2388 (1416) | 2 | 1 | 0.148/0.8 | 1.9 | 2535.1/3015.5 | 0.6/8.2 | 195/1052 | {'tests_run': 48} |
++ for j in 3 5 10
++ python3 bench/scale.py sweep bench/results/scale-2026-12-21-quiet/tj3 bench/results/scale-2026-12-18-real/recording/trajectory.json 48 --race-args '--test-jobs 3'
+{"n": 48, "jobs": 48, "race_exit": 0, "wall_s": 369.0, "agents_per_min": 7.8, "peak_vm_footprint_mb": 25552, "peak_mac_used_mb": 26914, "peak_host_agents_mb": 50, "peak_total_mb": 25602, "swap_start_mb": 2372.19, "other_apps_mb": 6835, "peak_swap_mb": 2372.19, "max_pressure": 2, "pressure_stops": 1, "peak_vms": 53, "cpu_busy_mean": 0.131, "cpu_busy_p90": 0.5, "daemon_cpu_s": 1.7, "daemon_cpu_peak": 0.499, "agent_vm_wait_ms": {"p50": 2678.7, "max": 3277.5}, "test_vm_wait_ms": {"p50": 0.3, "max": 0.8}, "api_ms": {"p50": 166, "p99": 1160, "max": 1547, "count": 384}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 48, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+| N | jobs | other apps MB | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 48 | 48 | 6835 | 369.0 | 7.8 | 25552 | 50 | 25602 | 2372 (2372) | 2 | 1 | 0.131/0.5 | 1.7 | 2678.7/3277.5 | 0.3/0.8 | 166/1160 | {'tests_run': 48} |
++ for j in 3 5 10
++ python3 bench/scale.py sweep bench/results/scale-2026-12-21-quiet/tj5 bench/results/scale-2026-12-18-real/recording/trajectory.json 48 --race-args '--test-jobs 5'
+{"n": 48, "jobs": 48, "race_exit": 0, "wall_s": 363.1, "agents_per_min": 7.93, "peak_vm_footprint_mb": 25302, "peak_mac_used_mb": 27231, "peak_host_agents_mb": 50, "peak_total_mb": 25352, "swap_start_mb": 2276.44, "other_apps_mb": 7622, "peak_swap_mb": 3074.12, "max_pressure": 2, "pressure_stops": 1, "peak_vms": 52, "cpu_busy_mean": 0.167, "cpu_busy_p90": 0.8, "daemon_cpu_s": 1.9, "daemon_cpu_peak": 0.447, "agent_vm_wait_ms": {"p50": 2547.7, "max": 3256.7}, "test_vm_wait_ms": {"p50": 0.6, "max": 6.4}, "api_ms": {"p50": 203, "p99": 1146, "max": 1623, "count": 384}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 48, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+| N | jobs | other apps MB | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 48 | 48 | 7622 | 363.1 | 7.93 | 25302 | 50 | 25352 | 3074 (2276) | 2 | 1 | 0.167/0.8 | 1.9 | 2547.7/3256.7 | 0.6/6.4 | 203/1146 | {'tests_run': 48} |
++ for j in 3 5 10
++ python3 bench/scale.py sweep bench/results/scale-2026-12-21-quiet/tj10 bench/results/scale-2026-12-18-real/recording/trajectory.json 48 --race-args '--test-jobs 10'
+{"n": 48, "jobs": 48, "race_exit": 0, "wall_s": 360.7, "agents_per_min": 7.98, "peak_vm_footprint_mb": 25672, "peak_mac_used_mb": 26894, "peak_host_agents_mb": 50, "peak_total_mb": 25722, "swap_start_mb": 3066.12, "other_apps_mb": 7312, "peak_swap_mb": 3066.12, "max_pressure": 2, "pressure_stops": 1, "peak_vms": 53, "cpu_busy_mean": 0.162, "cpu_busy_p90": 0.8, "daemon_cpu_s": 1.9, "daemon_cpu_peak": 0.451, "agent_vm_wait_ms": {"p50": 2362.3, "max": 3099.0}, "test_vm_wait_ms": {"p50": 0.6, "max": 9.2}, "api_ms": {"p50": 191, "p99": 1221, "max": 1573, "count": 384}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 48, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+| N | jobs | other apps MB | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 48 | 48 | 7312 | 360.7 | 7.98 | 25672 | 50 | 25722 | 3066 (3066) | 2 | 1 | 0.162/0.8 | 1.9 | 2362.3/3099.0 | 0.6/9.2 | 191/1221 | {'tests_run': 48} |
++ date
+Mon Dec 21 17:12:50 PST 2026

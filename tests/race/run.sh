@@ -122,6 +122,12 @@ echo "32 racers at once"
 check "every agent reaches the daemon" "$(grep -c '^burst-[0-9]*: agent done in [0-9]* s (exit 0)$' "$WORK/out")" 32
 check "every test reaches the daemon" "$(grep -c '^burst-[0-9]*: test passed' "$WORK/out")" 32
 
+echo "VM sizes"
+"$F" race "$B" -n 1 --name size --agent "awk '/MemTotal/ { print \$2 }' /proc/meminfo > agent-kb" \
+    --test "awk '/MemTotal/ { print \$2 }' /proc/meminfo > test-kb" > "$WORK/out" 2>&1
+check "the agent runs in a 512 MB VM" "$(awk '{ print ($1 > 400000 && $1 < 524288) }' "$FORKD_HOME/sandboxes/size-1/workspace/agent-kb")" 1
+check "...and the test in a full 1 GB one" "$(awk '{ print ($1 > 900000) }' "$FORKD_HOME/sandboxes/size-1/workspace/test-kb")" 1
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

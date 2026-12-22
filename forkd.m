@@ -1262,6 +1262,21 @@ static int forkdRun(NSArray<NSString *> *args, NSString *log, int timeout) {
     return rc;
 }
 
+// An agent's VM is smaller than a test's: Claude Code ran in 512 MB with room to spare, and an agent VM holds on to
+// whatever its guest touched, so a smaller VM caps that. A sandbox whose meta names its own memory gets a VM of that
+// size instead of a pool VM (hasOwnVM), so the agent phase sets it and the test phase takes it away again.
+#define AGENT_VM_MB 512
+
+static void setAgentVM(NSString *dir, BOOL agent) {
+    NSString *contents = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@"meta"] encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *line in [contents componentsSeparatedByString:@"\n"]) {
+        if (line.length && ![line hasPrefix:@"memory="]) [lines addObject:line];
+    }
+    if (agent) [lines addObject:[NSString stringWithFormat:@"memory=%d", AGENT_VM_MB]];
+    writeMeta(dir, [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+}
+
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
 // the VM is stopped, the --protect paths go back to how the sandbox started, and the test runs in a fresh VM, so
 // nothing the agent left running can touch it. Logs go to <sandbox>/race/<role>.log and <testRole>.log.
@@ -1278,6 +1293,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         for (NSString *e in env) [args addObjectsFromArray:@[ @"--env", e ]];
         [args addObjectsFromArray:@[ @"--", @"sh", @"-c", agent ]];
         dispatch_semaphore_wait(agentSlots, DISPATCH_TIME_FOREVER);
+        setAgentVM(dir, YES);
         clock_gettime(CLOCK_MONOTONIC, &t);
         rc = forkdRun(args, [logs stringByAppendingPathComponent:[role stringByAppendingString:@".log"]], agentTimeout);
         r.agentSeconds = msSince(t) / 1000;
@@ -1287,6 +1303,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
                                 : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
         sock = askDaemon("stop", r.name.UTF8String, reply);
         if (sock >= 0) close(sock);
+        setAgentVM(dir, NO);
         dispatch_semaphore_signal(agentSlots);
     }
     NSString *original = originalOf(dir), *workspace = [dir stringByAppendingPathComponent:@"workspace"];

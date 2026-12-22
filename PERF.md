@@ -534,6 +534,25 @@ Not clearly better, so race stays the way to run many agents. What would make MC
 
 The estimate for other Macs above holds with the measured agent instead of the guess: per agent ≈ the agent's memory + ~0.28 GB, so ~0.52 GB for this one: ~13 on 16 GB, ~44 on 32 GB with ~8 GB for everything else, ~105 on 64 GB, ~230 on 128 GB, where the CPU (~150 on 10 cores) and race's cap of 64 come first.
 
+### 512 MB agent VMs, on a quiet Mac (measured 2026-12-21, same Mac, on AC power)
+
+The same replay and test, with every agent at once, run twice back to back: first with 1 GB agent VMs, then with race giving each agent a 512 MB VM (`AGENT_VM_MB`; the test still gets a fresh 1 GB VM). Other Claude Code sessions, Docker and most apps were quit. Swap at the start was 1.4–3.1 GB, left over from earlier, and didn't need to shrink. One run per row. Results are in `bench/results/scale-2026-12-21-quiet-1g/` and `-512/`.
+
+| N | `--test-jobs` | wall, 1 GB / 512 MB | peak VM footprint, 1 GB / 512 MB | swap growth, 1 GB / 512 MB | pressure (both) | failures (both) |
+|---:|---:|---:|---:|---:|---|---|
+| 32 | 5 | 347 / 349 s | 18.8 / 18.0 GB | 0 / 0 | normal | none; 32 of 32 tests passed |
+| 40 | 5 | 354 / 355 s | 23.3 / 22.2 GB | 0 / 0 | normal | none; 40 of 40 |
+| 48 | 5 | 362 / 363 s | 25.5 / 24.9 GB | 0.97 / 0 GB | warning | none; 48 of 48 |
+| 48 | 3 | 369 / 370 s | 25.6 / 24.0 GB | 0 / 0 | warning | none |
+| 48 | 5 | 363 / 362 s | 25.3 / 24.9 GB | 0.80 / 0 GB | warning | none |
+| 48 | 10 | 361 / 361 s | 25.7 / 24.9 GB | 0 / 0 | warning | none |
+
+- **Largest clean N: 40** at either size. At 48 every run reached "warning" with one pressure stop, which picked the idle setup sandbox each time, never a racer.
+- **512 MB agent VMs: no failures** in 264 agents. Every agent exited 0, every test passed, and no guest logged an OOM kill. They save little memory: 0.4–1.6 GB at 32–48 agents, 10–35 MB per agent. That's the same thing the single-sandbox measurement above found. A VM holds what its guest touched, and this agent touches less than 512 MB. What 512 MB buys is a cap on an agent that would touch more.
+- **The 512 MB VM boots on demand rather than coming from the pool**, because a sandbox whose size isn't the default needs a VM of its own. It cost nothing measurable in a burst: agent VM wait was 1.6–2.5 s median, against 1.7–2.7 s for pool handovers.
+- **`--test-jobs` 5 (cores / 2) is right.** 3 costs about 7 s at 48 (369–370 s against 361–363 s), and 10 gains nothing over 5 (within 2 s). These tests take 2–12 s each and the agents end within a few seconds of each other. A test that takes minutes would make this limit matter more than it does here.
+- **The "other apps" figure isn't reliable.** It's memory in use less the VMs' footprint, and it moved between 5.1 and 14.0 GB from race to race with nothing else started, because it counts file cache. Swap at the start and pressure are the better measures of how busy the Mac was.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.
