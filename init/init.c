@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -35,6 +36,8 @@ static char payload[MAX_PAYLOAD];
 static int root_writable;
 static char workdir[PATH_MAX];
 static int upper_fd = -1, root_upper_fd = -1;
+static pid_t relay_pid = -1;
+static int reported_running = 0;
 
 enum { G_MOUNTED, G_MOUNT_LOGGED, G_EXEC_LOGGED, G_FORKED, G_DRAINED, G_REAPED, G_STEPS };
 static struct timespec trace_start;
@@ -285,7 +288,11 @@ static void relay(int a, int b) {
 }
 
 static void start_proxy_relay(void) {
-    if (fork() != 0) return;
+    pid_t pid = fork();
+    if (pid != 0) {
+        relay_pid = pid;
+        return;
+    }
     signal(SIGCHLD, SIG_IGN);
     int server = socket(AF_INET, SOCK_STREAM, 0);
     int on = 1;
@@ -343,6 +350,50 @@ static void warm_up(void) {
     printf("init: warmed up in %ld ms (getrandom %ld us)\n",
            (end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000,
            (random_ready.tv_sec - start.tv_sec) * 1000000 + (random_ready.tv_nsec - start.tv_nsec) / 1000);
+}
+
+// Whether anything is still running that a command started: every process but init, its proxy relay and the relay's
+// connections, kernel threads (children of kthreadd, pid 2) and zombies.
+static int commands_left_running(void) {
+    DIR *proc = opendir("/proc");
+    if (!proc) return 1;
+    int running = 0;
+    struct dirent *e;
+    while (!running && (e = readdir(proc))) {
+        int pid = atoi(e->d_name);
+        if (pid <= 2 || pid == relay_pid) continue;
+        char path[64], stat[512];
+        snprintf(path, sizeof path, "/proc/%d/stat", pid);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        ssize_t n = read(fd, stat, sizeof stat - 1);
+        close(fd);
+        if (n <= 0) continue;
+        stat[n] = '\0';
+        // the name is in parentheses and may itself contain spaces or ")": state and parent come after the last ")"
+        char *end = strrchr(stat, ')');
+        char state;
+        int ppid;
+        if (!end || sscanf(end + 1, " %c %d", &state, &ppid) != 2) continue;
+        if (state != 'Z' && ppid != 2 && ppid != relay_pid) running = 1;
+    }
+    closedir(proc);
+    return running;
+}
+
+// Tells the daemon whether this VM still runs anything a command started, so it can stop a VM with nothing in it
+// soon instead of after the usual idle. Waits for the daemon to close the connection, so the report is in before the
+// command's exit. With no daemon listening (a VM of a single `forkd run`) the connect just fails.
+static void report_running(void) {
+    reported_running = commands_left_running();
+    int sock = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_vm host = { .svm_family = AF_VSOCK, .svm_cid = VMADDR_CID_HOST, .svm_port = IDLE_PORT };
+    if (sock < 0) return;
+    char byte = reported_running ? 'r' : 'q';
+    if (connect(sock, (struct sockaddr *)&host, sizeof host) == 0 && write_all(sock, &byte, 1) == 0) {
+        while (read(sock, &byte, 1) > 0) {}
+    }
+    close(sock);
 }
 
 // the uppers are ext4 images in this VM's page cache: flush them before reporting the exit, so a fork or a stopped VM
@@ -556,6 +607,7 @@ static void run_command(int conn, char *args, uint32_t length) {
     mark(G_REAPED);
     // the daemon stops idle VMs hard, which would drop unflushed writes to a read-write root
     if (root_writable) sync();
+    report_running();
     if (!host_gone) send_exit(conn, exit_code(status));
 }
 
@@ -633,6 +685,7 @@ static void run_pty(int conn, char *args, uint32_t length) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (root_writable) sync();
+    report_running();
     send_exit(conn, exit_code(status));
 }
 
@@ -699,7 +752,10 @@ int main(void) {
     int conns = 0;
     for (;;) {
         while (waitpid(-1, NULL, WNOHANG) > 0) {}
-        if (poll(fds, 1 + conns, -1) < 0) continue;
+        // while a command's background process runs, look each second for it to end, and say so when it has
+        int ready = poll(fds, 1 + conns, reported_running ? 1000 : -1);
+        if (ready == 0 && !commands_left_running()) report_running();
+        if (ready <= 0) continue;
         if (fds[0].revents) {
             int conn = accept4(server, NULL, NULL, SOCK_CLOEXEC);
             if (conn >= 0 && conns == MAX_CONNS) {

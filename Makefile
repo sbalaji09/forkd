@@ -49,7 +49,10 @@ handoff-test: forkd forkd-core
 persist-test: forkd forkd-core
 	tests/persist/run.sh
 
-.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test handoff-test persist-test
+idle-test: forkd forkd-core
+	tests/idle/run.sh
+
+.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test handoff-test persist-test idle-test
 
 bench: forkd forkd-core
 	bench/run.py

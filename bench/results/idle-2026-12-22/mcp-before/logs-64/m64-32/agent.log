@@ -1,0 +1,15 @@
+forkd trace: spawn=1 main=4007361891378000 ready=4007361891852000 fd=4007367143405000 sent=4007367143415000 exit=4007367314392000 done=4007367314429000  guest=2052667,130344792,130373042,130428625,164743000,164745375
+{"turn":0,"api":{"ms":1134,"status":401},"tools":[{"tool":"Bash","ms":5425,"exit":0}]}
+forkd trace: spawn=1 main=4007368837924000 ready=4007368838087000 fd=4007368838141000 sent=4007368838145000 exit=4007368847685000 done=4007368847691000  guest=42,83,50625,97583,8533333,8535125
+{"turn":1,"api":{"ms":345,"status":401},"tools":[{"tool":"Bash","ms":10,"exit":0}]}
+forkd trace: spawn=1 main=4007370191894000 ready=4007370192009000 fd=4007370192050000 sent=4007370192053000 exit=4007370193615000 done=4007370193620000  guest=125,167,27042,69458,1379625,1382125
+{"turn":2,"api":{"ms":145,"status":401},"tools":[{"tool":"Bash","ms":2,"exit":0}]}
+{"turn":3,"api":{"ms":115,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":0,"exit":0},{"tool":"Write","ms":1,"exit":0}]}
+forkd trace: spawn=1 main=4007681079217000 ready=4007681080812000 fd=4007684765828000 sent=4007684765854000 exit=4007694917539000 done=4007694917597000  guest=588417,106589208,106663083,106737083,10142370338,10142377838
+{"turn":4,"api":{"ms":473,"status":401},"tools":[{"tool":"Bash","ms":13843,"exit":0}]}
+forkd trace: spawn=1 main=4007695754008000 ready=4007695754599000 fd=4007695754769000 sent=4007695754778000 exit=4007698772855000 done=4007698772894000  guest=167,209,245542,416167,2999354335,2999364835
+{"turn":5,"api":{"ms":189,"status":401},"tools":[{"tool":"Bash","ms":3020,"exit":0}]}
+forkd trace: spawn=1 main=4007700030163000 ready=4007700030487000 fd=4007700030610000 sent=4007700030617000 exit=4007700046823000 done=4007700046841000  guest=125,166,97833,178208,15850166,15855125
+{"turn":6,"api":{"ms":104,"status":401},"tools":[{"tool":"Bash","ms":18,"exit":0}]}
+{"turn":7,"api":{"ms":135,"status":401},"tools":[]}
+{"done":true,"seconds":344.502,"api_failures":0}

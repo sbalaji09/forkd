@@ -3396,8 +3396,12 @@ static int sendWithFd(int sock, const char *text, int fd) {
 #ifndef VM_IDLE_SECONDS
 #define VM_IDLE_SECONDS 300
 #endif
+// how long a VM is kept once its last command left nothing running in it
+#ifndef QUIET_IDLE_SECONDS
+#define QUIET_IDLE_SECONDS 3
+#endif
 
-@interface WarmVM : NSObject
+@interface WarmVM : NSObject <VZVirtioSocketListenerDelegate>
 @property(nonatomic, strong) VZVirtualMachine *vm;
 @property(nonatomic, strong) VZVirtioSocketConnection *connection;
 @property(nonatomic, strong) ProxyListener *proxy;
@@ -3407,9 +3411,8 @@ static int sendWithFd(int sock, const char *text, int fd) {
 @property(nonatomic) int idleGeneration;
 @property(nonatomic) uint64_t idleSince;
 @property(nonatomic) BOOL paused;
-@end
-
-@implementation WarmVM
+@property(nonatomic) BOOL quiet;
+@property(nonatomic, strong) VZVirtioSocketListener *idleListener;
 @end
 
 static NSMutableArray<WarmVM *> *readyVMs;
@@ -3421,6 +3424,37 @@ static int poolSize = 2;
 static int vmCounter = 0;
 static int lastVMId = 0;
 static void refillPool(void);
+static void startIdleTimer(WarmVM *w);
+
+// The guest's report after each command (init/init.c, report_running): 'q' when nothing a command started still runs,
+// 'r' when something does. Its last report picks the VM's idle timeout. A quiet report that comes while the VM is
+// idle (its background process ended) restarts the timer with the shorter one.
+@implementation WarmVM
+- (BOOL)listener:(VZVirtioSocketListener *)listener
+    shouldAcceptNewConnection:(VZVirtioSocketConnection *)connection
+             fromSocketDevice:(VZVirtioSocketDevice *)socketDevice {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        char byte = 0;
+        ssize_t n = read(connection.fileDescriptor, &byte, 1);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (n != 1) return;
+            BOOL wasQuiet = self.quiet;
+            self.quiet = byte == 'q';
+            if (self.quiet && !wasQuiet && self.clients == 0 && !self.paused && sandboxVMs[self.workspace] == self) startIdleTimer(self);
+        });
+        // closed after the state change is queued, so the command's exit (which the guest sends once this closes)
+        // can't be handled before it
+        [connection close];
+    });
+    return YES;
+}
+@end
+
+static void attachIdleListener(WarmVM *w) {
+    w.idleListener = [[VZVirtioSocketListener alloc] init];
+    w.idleListener.delegate = w;
+    [(VZVirtioSocketDevice *)w.vm.socketDevices.firstObject setSocketListener:w.idleListener forPort:IDLE_PORT];
+}
 
 static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
     w.idleGeneration++;
@@ -3493,9 +3527,10 @@ static void startIdleTimer(WarmVM *w) {
             pollPressure();
         });
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, VM_IDLE_SECONDS * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    int seconds = w.quiet ? QUIET_IDLE_SECONDS : VM_IDLE_SECONDS;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (w.idleGeneration != generation || keepsVM(w)) return;
-        printf("daemon: stopping the VM for %s after %d s idle\n", w.workspace.UTF8String, VM_IDLE_SECONDS);
+        printf("daemon: stopping the VM for %s after %d s idle%s\n", w.workspace.UTF8String, seconds, w.quiet ? " with nothing running" : "");
         stopSandboxVM(w, nil);
     });
 }
@@ -3589,6 +3624,7 @@ static void bootSandboxVM(int client, NSString *workspace, NSArray<NSString *> *
             w.workspace = workspace;
             w.vmId = ++lastVMId;
             w.proxy = attachProxy(vm, allow, [dir stringByAppendingPathComponent:@"network.log"]);
+            attachIdleListener(w);
             sandboxVMs[workspace] = w;
             printf("daemon: booted a VM for %s\n", workspace.UTF8String);
             finish(w);
@@ -3627,6 +3663,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         w.vmId = ++lastVMId;
         sandboxVMs[workspace] = w;
         w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
+        attachIdleListener(w);
         printf("daemon: gave a warm VM to %s\n", workspace.UTF8String);
     }
     uint64_t proxied = now();

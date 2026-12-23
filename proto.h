@@ -20,6 +20,9 @@ enum {
 
 #define MAX_PAYLOAD (64 * 1024)
 
+// the guest connects to the host on this vsock port after each command to say whether anything it started still runs
+#define IDLE_PORT 1026
+
 struct frame_header {
     uint32_t type;
     uint32_t length;

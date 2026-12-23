@@ -344,7 +344,7 @@ def summarize(out_dir, n):
     daemon_path = os.path.join(out_dir, f"{n}.daemon.log")
     daemon_new = open(daemon_path, errors="replace").read() if os.path.exists(daemon_path) else ""
     name, rows = raw.get("name", f"s{n}"), raw["samples"]
-    agent_wait, test_wait, api_ms, api_fail, agent_fail, tool_fail, tests_completed = [], [], [], 0, 0, 0, 0
+    agent_wait, test_wait, api_ms, bash_ms, api_fail, agent_fail, tool_fail, tests_completed = [], [], [], [], 0, 0, 0, 0
     for k in range(1, n + 1):
         logs = os.path.join(out_dir, f"logs-{n}", f"{name}-{k}")
         agent_log, test_log = os.path.join(logs, "agent.log"), os.path.join(logs, "test.log")
@@ -365,6 +365,7 @@ def summarize(out_dir, n):
                 api_ms.append(entry["api"]["ms"])
                 api_fail += entry["api"]["status"] == 0
                 tool_fail += sum(t["exit"] == -1 for t in entry["tools"])
+                bash_ms += [t["ms"] for t in entry["tools"] if t["tool"] == "Bash"]
             done = done or entry.get("done", False)
         agent_fail += not done
     tests = re.findall(rf"^{name}-\d+: test (passed|failed|timed out)", race_out, re.M)
@@ -376,13 +377,14 @@ def summarize(out_dir, n):
         "peak_host_agents_mb": max((r.get("host_agents_mb", 0) for r in rows), default=0),
         "peak_total_mb": max((r["vm_footprint_mb"] + r.get("host_agents_mb", 0) for r in rows), default=0),
         "swap_start_mb": raw["swap_start_mb"], "other_apps_mb": raw.get("other_apps_mb"), "peak_swap_mb": peak("swap_mb"), "max_pressure": peak("pressure"),
-        "pressure_stops": daemon_new.count("memory pressure"), "peak_vms": peak("vms"),
+        "pressure_stops": daemon_new.count("memory pressure"), "quiet_stops": daemon_new.count("with nothing running"), "peak_vms": peak("vms"),
         "cpu_busy_mean": round(statistics.mean(r["cpu_busy"] for r in rows), 3) if rows else None,
         "cpu_busy_p90": pct([r["cpu_busy"] for r in rows], 90),
         "daemon_cpu_s": round(sum(r["daemon_cpu"] for r in rows), 1), "daemon_cpu_peak": peak("daemon_cpu"),
         "agent_vm_wait_ms": {"p50": pct(agent_wait, 50), "max": pct(agent_wait, 100)},
         "test_vm_wait_ms": {"p50": pct(test_wait, 50), "max": pct(test_wait, 100)},
         "api_ms": {"p50": pct(api_ms, 50), "p99": pct(api_ms, 99), "max": pct(api_ms, 100), "count": len(api_ms)},
+        "bash_ms": {"p50": pct(bash_ms, 50), "p99": pct(bash_ms, 99), "max": pct(bash_ms, 100), "count": len(bash_ms)},
         "failures": {"agent": agent_fail, "agent_timeouts": len(re.findall(rf"^{name}-\d+: agent timed out", race_out, re.M)),
                      "tests_run": len(tests), "tests_incomplete": len(tests) - tests_completed, "test_failed": sum(t != "passed" for t in tests), "api": api_fail, "tool": tool_fail,
                      "daemon_errors": len(re.findall(r"didn't start|never answered|refused|failed|lost connection", daemon_new))},
@@ -406,10 +408,11 @@ def table(results):
         f = {k: v for k, v in r["failures"].items() if v}
         print(f"| {r['n']} | {r['jobs']} | {r['other_apps_mb']} | {r['wall_s']} | {r['agents_per_min']} | {r['peak_vm_footprint_mb']} | "
               f"{r['peak_host_agents_mb']} | {r['peak_total_mb']} | "
-              f"{r['peak_swap_mb']:.0f} ({r['swap_start_mb']:.0f}) | {r['max_pressure']} | {r['pressure_stops']} | "
+              f"{r['peak_swap_mb']:.0f} ({r['swap_start_mb']:.0f}) | {r['max_pressure']} | {r['pressure_stops']} | {r.get('quiet_stops', 0)} | "
               f"{r['cpu_busy_mean']}/{r['cpu_busy_p90']} | {r['daemon_cpu_s']} | "
               f"{r['agent_vm_wait_ms']['p50']}/{r['agent_vm_wait_ms']['max']} | {r['test_vm_wait_ms']['p50']}/{r['test_vm_wait_ms']['max']} | "
-              f"{r['api_ms']['p50']}/{r['api_ms']['p99']} | {f or 'none'} |")
+              f"{r['api_ms']['p50']}/{r['api_ms']['p99']} | "
+              f"{r['bash_ms']['p50']}/{r['bash_ms']['p99']}/{r['bash_ms']['max']} | {f or 'none'} |")
 
 
 def sweep(out_dir, trajectory, ns, jobs, race_args, mode="race"):
