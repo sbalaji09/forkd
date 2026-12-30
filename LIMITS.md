@@ -217,9 +217,10 @@ These block real use or are already broken:
 
 - [x] **The test ran in the agent's own sandbox**, so anything the agent left there (a replaced `node`, its `node_modules`, ignored files, its secrets and network) could decide the result, and a dead VM read as a failed test. Fixed 2026-12-29: the test runs on `<name>.grade`, built from the starting snapshot plus the agent's diff, and a dead VM is a sandbox error (M7-RACE.md).
 - [ ] **The agent's code still runs as root during its own test.** Code the test imports decides what the run reports. What it writes stays in the throwaway copy the test runs in, so it can't change what is merged (fixed 2026-12-29: it could write to the grade workspace before the merge). `--expect-passes` (2026-12-30) fails the cheap version, `process.exit(0)` ending a run early with exit 0. What still passes:
-  - **A forged summary with the right count.** Agent code that prints one and ends the run, so that no real summary follows, passes. Under `node --test` as usual the runner's own summary comes after the file's output and wins (tried); under `--test-isolation=none` the forged one is the only one (tried).
+  - **A forged summary with the right count.** Agent code that gets one into the log after the real one passes. Under plain `node --test` what it prints during the run comes before the runner's own summary and loses, but a process it leaves behind can print after the runner has ended (tried: 8 of 8 passed). Under `--test-isolation=none` it only has to print one and exit (tried).
   - **A patched `assert`** (or any other change to what a test checks): every test runs and passes, with the right count.
   - **An early exit in a test file that holds one test**, under `node --test`: it reports the whole file as one passing test, so the count doesn't change. `node --test --test-isolation=none` catches it, since an early exit then ends the runner with exit 0 and no summary (node v24.24.0: at import and inside a test).
+  - **A test file the agent adds, when the test command doesn't name its files.** Plain `node --test` runs every file named like a test, so an early exit plus a new file with as many trivial tests as are missing gives the right count. It works the other way too: a correct fix that comes with a test of its own is `failed`, with one pass too many. Name the protected files, `--test "node --test test/*.test.js" --protect test`, and neither happens.
   *Fix:* count tests through a reporter the code under test can't reach.
 - [ ] **`--expect-passes` reads the last summary only.** A test command that runs a runner twice (`node --test unit && node --test e2e`) is counted on the second, so an early exit in the first goes unnoticed. Run them as one.
 - [ ] **Only node's test runner and pytest are counted.** With jest, vitest, `go test`, `cargo test` or colored output there's no summary forkd reads, so `--expect-passes` fails every run and `check` prints an empty `passes=`. pytest isn't in the guest's root: its parsing is tested on its summary lines, not on a pytest run.
@@ -282,6 +283,7 @@ These block real use or are already broken:
 - [ ] **No `--setup`, `--secret`, `--allow-host` or `--image`.** A task whose race needs `--setup` to install what its test uses fails `fix passes` here.
 - [ ] **A test gets 600 s**, with no flag; a start run that times out is `can't check`.
 - [ ] **Runs are one at a time**, 2 × N of them, each in a new VM.
+- [ ] **A fix that stops ignoring a file the base folder has can't be applied** ("already exists in working directory"), though an agent that makes the same change is graded.
 - [ ] **`start fails` only asks for a non-zero exit**, not why. A test command that is broken outright passes it and is caught by `fix passes`.
 - [ ] **`~/.forkd/checks` only grows**; `gc` leaves it. A check killed while it is still creating its sandbox leaves one `gc` can't tell from yours (`forkd rm check-<pid>`).
 

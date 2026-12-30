@@ -1,8 +1,8 @@
-$ forkd check bench/race-tasks/paragraphs --test "node --test" --fix bench/race-tasks/paragraphs.fix.patch --protect test --runs 5
+$ forkd check bench/race-tasks/paragraphs --test "node --test test/*.test.js" --fix bench/race-tasks/paragraphs.fix.patch --protect test --runs 5
 ok           start fails: failed in all 5 runs
 ok           fix passes: passed in all 5 runs
 ok           not flaky: every run agrees
 passes=370
 
-kept in /tmp/forkd-check-bench/checks/20261230-120536-paragraphs
+kept in /tmp/forkd-check-bench/checks/20261230-121435-paragraphs
 exit 0

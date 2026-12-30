@@ -1,8 +1,8 @@
-$ forkd check bench/tree-tasks/units --test "node --test" --fix bench/tree-tasks/units.fix.patch --protect test --runs 5
+$ forkd check bench/tree-tasks/units --test "node --test test/*.test.js" --fix bench/tree-tasks/units.fix.patch --protect test --runs 5
 ok           start fails: failed in all 5 runs
 ok           fix passes: passed in all 5 runs
 ok           not flaky: every run agrees
 passes=121
 
-kept in /tmp/forkd-check-bench/checks/20261230-120539-units
+kept in /tmp/forkd-check-bench/checks/20261230-121438-units
 exit 0

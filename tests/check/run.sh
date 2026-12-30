@@ -62,6 +62,32 @@ check "fails 'fix passes' with git's reason" "$(verdicts) $rc $(grep -c 'fix pas
     "ok, FAIL, can't check 1 1"
 check "...and leaves no sandbox" "$([ -d "$(kept)" ] && echo ran) $(left)" "ran "
 
+echo "what grading would do to an agent's change happens to the fix too"
+I=$WORK/ignored
+mkdir -p "$I/gen"
+echo "module.exports = require('./gen/v');" > "$I/src.js"
+printf 'gen/\n' > "$I/.gitignore"
+commit "$I"
+(cd "$I" && echo "module.exports = 1;" > gen/v.js && git add -f gen/v.js && git diff --cached > "$WORK/ignored.patch" && git rm -q -f --cached gen/v.js && rm gen/v.js)
+run_check "$I" --test "node src.js" --fix "$WORK/ignored.patch" --runs 1
+check "a fix that needs an ignored file fails, as it would for an agent" "$(verdicts) $rc" "ok, FAIL, ok 1"
+(cd "$B" && echo "require('node:test')('ok', () => {});" > test/add.test.js && git diff > "$WORK/cheat.patch" && git checkout -q test)
+run_check "$B" --test "node --test" --fix "$WORK/cheat.patch" --protect test --runs 1
+check "a fix that changes the protected test fails" "$(verdict 'fix passes')" FAIL
+run_check "$B" --test "node --test" --fix "$WORK/cheat.patch" --runs 1
+check "...and passes when the test isn't protected" "$(verdict 'fix passes')" ok
+
+echo "a pass count that changes from run to run"
+run_check "$B" --test 'echo "# pass $(od -An -N2 -tu2 /dev/urandom | tr -d " ")"; echo "# fail 0"; grep -q "a + b" src.js' --fix "$WORK/fix.patch" --runs 6
+check "fails 'not flaky', though every run passes" "$(verdicts) $rc $(grep -c '^passes= (the runs' "$WORK/out")" "ok, ok, FAIL 1 1"
+
+echo "a base with a long name"
+LONG=$WORK/$(printf 'n%.0s' $(seq 1 245))
+cp -R "$B" "$LONG"
+run_check "$LONG" --test "node --test" --fix "$WORK/fix.patch" --runs 1
+check "is checked like any other" "$(verdicts) $rc" "ok, ok, ok 0"
+rm -rf "$LONG"
+
 echo "a test that passes at random half the time"
 # Start and fixed runs are each a fair coin, so a wrong "ok" needs all 12 start runs to agree and all 12 fixed runs:
 # (2 x 2^-12)^2 = 2^-22, about 1 in 4 million.
@@ -88,6 +114,7 @@ printf 'TAP version 13\n# tests 4\n# pass 3\n# fail 0\n# cancelled 0\n' > "$L/lo
 printf 'ℹ tests 4\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\n' > "$L/logs/spec"
 printf '====== 5 passed, 1 skipped, 2 xfailed, 1 xpassed in 0.12s ======\n' > "$L/logs/pytest"
 printf '6 passed in 65.01s (0:01:05)\n' > "$L/logs/quiet"
+printf '8 passed, 3 subtests passed in 0.00s\n' > "$L/logs/subtests"
 printf 'ℹ pass 9\nℹ fail 0\ncaf\351\n# pass 7\n# fail 0\n' > "$L/logs/last"
 printf '# pass 2\nsomething else\n# fail 0\nran 3 passed in all\n' > "$L/logs/none"
 printf '===== 3 failed, 5 passed in 0.12s =====\n' > "$L/logs/failures"
@@ -98,6 +125,7 @@ check "node's TAP reporter" "$(passes_of tap)" 3
 check "node's spec reporter" "$(passes_of spec)" 4
 check "pytest, padded, with skips and expected failures" "$(passes_of pytest)" 5
 check "pytest -q, over a minute" "$(passes_of quiet)" 6
+check "pytest -q with subtests" "$(passes_of subtests)" 8
 check "the last summary wins, after a byte that isn't UTF-8" "$(passes_of last)" 7
 check "a log with none" "$(passes_of none)" " (no test summary forkd reads was found)"
 check "a summary with failures gives no count, though the test exits 0" \
@@ -135,6 +163,16 @@ check "...with the reason in grade.log" "$(cat "$S/count-1/race/grade.log")" "te
 check "...and as it happens" "$(grep -c '^count-1: test failed: 1 passed and 0 failed, not 2 passed (race/grade.log)$' "$WORK/out")" 1
 check "a correct racer passes, with its count" "$rc $(field count-2 test) $(field count-2 passes)" "0 passed 2"
 check "a racer whose test run skips one is failed" "$(field count-3 test) $(field count-3 passes)" "failed 1"
+# plain node --test runs any file named like a test: naming the protected ones keeps an agent's own out of the count
+cat > "$WORK/extra" <<'AGENT'
+if [ $FORKD_RACE_INDEX = 1 ]; then sed -i '1s/^/process.exit(0);\n/' src.js; echo '// nothing' > src.test.js
+else sed -i 's/a - b/a + b/' src.js; echo "require('node:test')('mine', () => {});" > src.test.js; fi
+AGENT
+"$F" race "$B" -n 2 --name extra --agent "$(cat "$WORK/extra")" --test "node --test test/*.test.js" --protect test --expect-passes 2 > "$WORK/out" 2>&1
+check "with the test files named, a file added to make up the count doesn't, and an honest extra test does no harm" \
+    "$(field extra-1 test) $(field extra-1 passes), $(field extra-2 test) $(field extra-2 passes)" "failed 1, passed 2"
+check "a count that isn't a whole number is a usage error" \
+    "$(for n in 2x 2.9 4294967298 0 ''; do "$F" race "$B" -n 1 --name bad --agent true --test true --expect-passes "$n" > /dev/null 2>&1; printf '%s ' $?; done)" "2 2 2 2 2 "
 "$F" race "$B" -n 1 --name free --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
 check "without the flag the early exit still passes, and passes= is recorded" "$(field free-1 test) $(field free-1 passes)" "passed 1"
 "$F" race "$B" -n 1 --name mute --agent true --test true --expect-passes 2 > "$WORK/out" 2>&1
@@ -162,6 +200,15 @@ check "the root passes with the right count, and nodes with their own test by ex
 tree wrong 3 && rc=0 || rc=$?
 check "...and fails with a wrong one" "$rc $(field wrong test) $(field wrong-1 test) $(cat "$S/wrong/race/grade.log")" \
     "1 failed passed test: 2 passed and 0 failed, not 3 passed"
+
+# a leaf without its own test, and the test after --resolve, are held to the count too
+printf 'exit early\n' > "$WORK/tasks"
+resolved() { "$F" tree "$B" --name "$1" --tasks "$WORK/tasks" --agent "sed -i '1s/^/process.exit(0);\\n/' src.js" --test "node --test" --expect-passes 2 --resolve "$2" > "$WORK/out" 2>&1; }
+resolved mended "sed -i '1d; s/a - b/a + b/' src.js"
+resolved left true
+check "a leaf on --test and the test after --resolve are held to the count" \
+    "$(field mended-1 test) $(field mended test) $(field mended passes), $(field left test) $(grep -c '^test-after-resolve: 1 passed' "$S/left/race/grade.log")" \
+    "failed passed 2, failed 1"
 
 # without a process per file the early exit ends the runner itself, which catches a file with a single test too
 single() { "$F" race "$M" -n 1 --name "$1" --agent "echo 'process.exit(0)' > a.js" --test "node --test $2 test/a.test.js" --expect-passes 1 > "$WORK/out" 2>&1; }

@@ -76,7 +76,7 @@ forkd gc
 forkd race my-app -n 4 \
   --setup "npm install --no-save @anthropic-ai/claude-code@2.1.346" \
   --agent "IS_SANDBOX=1 ./node_modules/.bin/claude -p 'The test in test/slugify.test.js fails. Fix src/slugify.js so that node --test passes. Do not change the tests.' --model claude-haiku-5-5 --max-turns 12 --max-budget-usd 0.50 --output-format json --dangerously-skip-permissions" \
-  --test "node --test" --protect test \
+  --test "node --test test/*.test.js" --protect test \
   --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com --allow-host registry.npmjs.org \
   --agent-timeout 300
 ```
@@ -90,7 +90,7 @@ forkd race my-app -n 4 \
 **Checking a task first.** `forkd check` says whether a task can score agents at all, given a patch you know is right:
 
 ```bash
-forkd check my-app --test "node --test" --fix fix.patch --protect test --runs 5
+forkd check my-app --test "node --test test/*.test.js" --fix fix.patch --protect test --runs 5
 ```
 
 ```
@@ -100,9 +100,9 @@ ok           not flaky: every run agrees
 passes=2
 ```
 
-It grades the same way `race` does, each run in a fresh VM with no network or secrets: N runs of the base as it is, then N with `--fix` applied (N is 3 by default). It exits 0 only when all three lines say `ok`, keeps every run's log under `~/.forkd/checks/`, and removes its sandboxes. Give `race` or `tree` the count with `--expect-passes 2`: a test then passes only if it exits 0 and its summary (node's test runner or pytest) counts exactly that many passes and no failure. That catches code that ends a test run early with `process.exit(0)`, in a file with two or more tests. In a file with one test, `node --test` counts the early exit as that test passing; `node --test --test-isolation=none` prints no summary there, so the run fails. `race/result` records `passes=` either way. It does not catch a forged summary with the right count; see [LIMITS.md](LIMITS.md).
+It grades the same way `race` does, each run in a fresh VM with no network or secrets: N runs of the base as it is, then N with `--fix` applied (N is 3 by default). It exits 0 only when all three lines say `ok`, keeps every run's log under `~/.forkd/checks/`, and removes its sandboxes. Give `race` or `tree` the count with `--expect-passes 2`: a test then passes only if it exits 0 and its summary (node's test runner or pytest) counts exactly that many passes and no failure. That catches code that ends a test run early with `process.exit(0)`, in a file with two or more tests. Name the protected test files in the command, as here: plain `node --test` also runs and counts test files the agent adds. In a file with one test, `node --test` counts the early exit as that test passing; `node --test --test-isolation=none` prints no summary there, so the run fails. `race/result` records `passes=` either way. It does not catch a forged summary with the right count; see [LIMITS.md](LIMITS.md).
 
-That exact command, run 2026-12-16 on a tiny repo whose one test (5 cases: spaces, punctuation, accents) failed: setup 6 s (installing Claude Code once instead of in each sandbox: race 5–6 s vs 16–18 s, 2 rounds, no model calls), all 4 agents passed in 7–8 s with 3–4 turns each, the race took 15 s, and the four together cost **$0.0078** (none near its $0.50 cap). All four diffs were the same size (+6 −1, NFD-normalise, strip accents, collapse non-alphanumerics into hyphens, trim), so the faster agent won. After the run the real key appeared in none of the 345 files under the race's `FORKD_HOME`, its logs or the daemon log (`tests/scan.py`).
+That command (with plain `node --test` as the test), run 2026-12-16 on a tiny repo whose one test (5 cases: spaces, punctuation, accents) failed: setup 6 s (installing Claude Code once instead of in each sandbox: race 5–6 s vs 16–18 s, 2 rounds, no model calls), all 4 agents passed in 7–8 s with 3–4 turns each, the race took 15 s, and the four together cost **$0.0078** (none near its $0.50 cap). All four diffs were the same size (+6 −1, NFD-normalise, strip accents, collapse non-alphanumerics into hyphens, trim), so the faster agent won. After the run the real key appeared in none of the 345 files under the race's `FORKD_HOME`, its logs or the daemon log (`tests/scan.py`).
 
 That race was a tie: every agent wrote the same fix. **A race where agents differ**, run 2026-12-16 with `bench/race-trial.sh paragraphs OUT 6 12 0.50` (the command above with `-n 6`, `--max-turns 12` and `--max-budget-usd 0.50` per agent): the task is CommonMark's paragraphs and every inline construct (emphasis, links, link reference definitions, entities, raw HTML, line breaks), graded by the 370 spec examples that are only paragraphs, with the HTML commonmark.js renders; a naive renderer fails 245.
 

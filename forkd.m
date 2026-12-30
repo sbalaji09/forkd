@@ -1584,7 +1584,7 @@ static int openGradeLog(NSString *name) {
 
 // Builds <name>.grade for the test: the snapshot the sandbox started from plus patch (none when nil), with the --protect
 // paths put back. Nothing else comes along: not the sandbox's VM root, node_modules, ignored files, network or secrets.
-// changes, the patch's git status letters, is nil unless the patch is the sandbox's own diff. Returns nil, or the test's
+// changes has the patch's git status letters. Returns nil, or the test's
 // outcome when it can't be graded: failed when that is the patch's doing, else sandbox-error. Then the reason is in log
 // and there is no grade sandbox, so merging it fails instead of finding nothing to merge.
 static NSString *makeGrade(NSString *name, NSString *patch, NSDictionary<NSString *, NSString *> *changes,
@@ -1687,7 +1687,7 @@ static TestSummary testSummary(NSString *log) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         regcomp(&node, "^(#|ℹ) (pass|fail) ([0-9]+)$", REG_EXTENDED);
-        regcomp(&pytest, "^(=+ )?(no tests ran|([0-9]+ (failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)(, )?)+)"
+        regcomp(&pytest, "^(=+ )?(no tests ran|([0-9]+ (subtests )?(failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)(, )?)+)"
                          " in [0-9]+(\\.[0-9]+)?s( \\([^)]*\\))?( =+)?$", REG_EXTENDED | REG_NOSUB);
     });
     TestSummary summary = { NO, 0, 0 };
@@ -1850,6 +1850,13 @@ static void diffStats(Racer *r) {
     r.files = files;
 }
 
+// 0 unless all of s is a whole number from 1 up: "2x" read as 2 would silently change what counts as a pass
+static int wholeNumber(const char *s) {
+    char *end;
+    long n = strtol(s, &end, 10);
+    return end == s || *end || n < 1 || n > INT_MAX ? 0 : (int)n;
+}
+
 static int cmdRace(int argc, char *argv[]) {
     const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
     int count = 0, jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600, expect = 0;
@@ -1867,7 +1874,7 @@ static int cmdRace(int argc, char *argv[]) {
         else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--expect-passes") == 0) {
-            if ((expect = atoi(argv[++i])) < 1) return usage();
+            if (!(expect = wholeNumber(argv[++i]))) return usage();
         }
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
         else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
@@ -2009,14 +2016,21 @@ static int cmdRace(int argc, char *argv[]) {
 // forkd check: whether a task can score agents. Its test must fail on the base as it is, pass with a reference fix, and
 // do the same every time.
 
-// One phase: <name>.grade built from the snapshot plus patch (none for the start), and the test run `runs` times on it,
-// each in a fresh copy. outcomes has one entry per run, or makeGrade's alone when there is no grade, with its reason in
+// One phase: patch (none for the start) applied in the sandbox, as an agent would have made the change, so that grading
+// leaves out what it would leave out of an agent's; then the test run `runs` times on the grade, each in a fresh copy. outcomes has one entry per run, or gradeAgent's alone when there is no grade, with its reason in
 // *why. passes gets each run's passing test count, or "none"; *countsFailures is set when a summary reports any.
 static NSArray<NSString *> *checkPhase(NSString *name, NSString *phase, NSString *patch, NSArray<NSString *> *protect, NSString *test,
                                        int runs, NSString *kept, NSMutableSet<NSString *> *passes, BOOL *countsFailures, NSString **why) {
-    int log = openGradeLog(name);
-    NSString *ungraded = log < 0 ? @"sandbox-error" : makeGrade(name, patch, nil, protect, log);
-    if (log >= 0) close(log);
+    NSString *ungraded = nil;
+    if (patch) {
+        int log = openGradeLog(name);
+        NSString *tmp = tempRepo();
+        int rc = log >= 0 && tmp ? applyPatch([tmp stringByAppendingPathComponent:@"repo.git"], [sandboxDir(name) stringByAppendingPathComponent:@"workspace"], patch, log) : -1;
+        if (tmp) removeTree(tmp);
+        if (log >= 0) close(log);
+        ungraded = rc == 0 ? nil : rc > 0 ? @"failed" : @"sandbox-error";
+    }
+    if (!ungraded) ungraded = gradeAgent(name, protect, [NSMutableArray array]);
     NSString *gradeLog = [sandboxDir(name) stringByAppendingPathComponent:@"race/grade.log"];
     [NSFileManager.defaultManager copyItemAtPath:gradeLog toPath:[kept stringByAppendingPathComponent:[phase stringByAppendingString:@"-grade.log"]] error:nil];
     if (ungraded) {
@@ -2074,7 +2088,9 @@ static int checkSandbox(NSString *name, NSString *base, NSString *test, NSString
     time_t now = time(NULL);
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
     NSString *checks = [forkdHome() stringByAppendingPathComponent:@"checks"];
-    NSString *kept = [checks stringByAppendingPathComponent:[NSString stringWithFormat:@"%s-%@", stamp, readMeta(dir, @"base").lastPathComponent]];
+    NSString *label = readMeta(dir, @"base").lastPathComponent;
+    if (label.length > 60) label = [label substringToIndex:60]; // with the time it has to fit in a file name
+    NSString *kept = [checks stringByAppendingPathComponent:[NSString stringWithFormat:@"%s-%@", stamp, label]];
     mkdir(checks.UTF8String, 0755);
     if (mkdir(kept.UTF8String, 0755) != 0) kept = [kept stringByAppendingFormat:@"-%d", getpid()];
     if (!isDirectory(kept.UTF8String) && mkdir(kept.UTF8String, 0755) != 0) {
@@ -2135,7 +2151,7 @@ static int cmdCheck(int argc, char *argv[]) {
         if (!v && a[0] == '-') return usage();
         if (strcmp(a, "--test") == 0) test = argv[++i];
         else if (strcmp(a, "--fix") == 0) fix = argv[++i];
-        else if (strcmp(a, "--runs") == 0) runs = atoi(argv[++i]);
+        else if (strcmp(a, "--runs") == 0) runs = wholeNumber(argv[++i]);
         else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
         else if (a[0] != '-' && !base) base = a;
         else return usage();
@@ -2445,7 +2461,7 @@ static int cmdTree(int argc, char *argv[]) {
         else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--expect-passes") == 0) {
-            if ((expect = atoi(argv[++i])) < 1) return usage();
+            if (!(expect = wholeNumber(argv[++i]))) return usage();
         }
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
         else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
