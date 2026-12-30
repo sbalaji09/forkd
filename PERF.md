@@ -570,7 +570,7 @@ What a command writes outside `/workspace` used to go to a tmpfs inside the VM. 
 - **An image saves no idle memory.** The VM keeps every page its guest touched, tmpfs or page cache, deleted or not. What it changes is that stopping the VM no longer loses the files, so stopping becomes free to do.
 - **The switch costs about 15 ms on a sandbox's first command** (mounting the image and the overlay, moving the mounts). Every command after that pays one `syncfs` of the image before reporting its exit, so a VM stopped right after a command loses nothing.
 - **`/tmp` is on the image, not a tmpfs.** Agents write scratch files to `/tmp` in one tool call and read them in the next. Once VMs stop between commands (the next change), a tmpfs `/tmp` would empty itself mid-task.
-- **`node_modules`' own upper (`deps/upper.img`) still uses a cached loop,** so writes into `node_modules` are probably held twice too. Not measured or changed here.
+- **`node_modules`' own images still used cached loops then;** they're direct I/O too since the section "node_modules images with direct I/O" below.
 
 ### Stopping VMs with nothing running (measured 2026-12-22, same Mac, on AC power)
 
@@ -598,6 +598,31 @@ No failures in any row: every agent finished and every test ran.
 - **Race doesn't change.** A race agent runs inside its VM for the whole turn, model waits included, so its VM is never idle. Race sweep at 32: 349 s, 17.6 GB peak, clean (18.0 GB on 2026-12-21). The one quiet stop was the setup sandbox. Tree is the same: its agents run inside their VMs.
 
 **What moving race agents to MCP mode would take** (not built). Race would start each agent as a process on the Mac rather than as a command in its sandbox, with its tools pointed at the sandbox through its own `forkd mcp`. That only works for agents race knows how to configure. For Claude Code that's `--mcp-config` naming forkd and its built-in Bash, Read, Write and Edit turned off, so nothing it does touches the Mac. `--agent` is an arbitrary command today, so this would be a separate mode. The agent process would sit outside the VM: it reads the Mac's files if it wants to, and its API key has to reach it some other way than the proxy's placeholder swap. `--setup` and the test phase would stay as they are. It would bring race's memory per agent from about 520 MB to about 285 MB plus a short-lived VM.
+
+### `node_modules` images with direct I/O (measured 2026-12-28, same Mac, on AC power)
+
+The root image's loop went to direct I/O on 2026-12-21. The two `node_modules` loops, the dependency image (read-only) and the sandbox's upper, were still cached, so a page read from `node_modules` was presumably held twice: once in the page cache of the ext4 on the loop, and once as a page of the image file read through virtio-fs. That would apply in race and tree agent VMs as well as in MCP sandboxes.
+
+`bench/depsmem.py`: each round makes a fresh sandbox of run.py's Next.js bench repo on a fresh daemon (`--keep-vm`, so the VM outlasts the wait). It times the first command, `node` loading next, react-dom and typescript, and the same load again. Then it reads the VM's `phys_footprint` after 10 s, and times `tsc` on the app and `next build`. Four guest builds, with direct I/O off or on for each of the two loops, 3 rounds each, medians. Results are in `bench/results/depsdio-2026-12-28/`.
+
+| direct I/O on | footprint after the load (3 rounds) | first command | load | load again | `tsc` | `next build` |
+|---|---:|---:|---:|---:|---:|---:|
+| neither (before) | 352 MB (335–355) | 22 ms | 0.21 s | 0.13 s | 1.42 s | 6.7 s |
+| the base image | 339 MB (319–342) | 24 ms | 0.21 s | 0.13 s | 1.50 s | 7.1 s |
+| the upper | 357 MB (322–357) | 23 ms | 0.20 s | 0.13 s | 1.44 s | 6.8 s |
+| both (shipped) | 344 MB (341–350) | 23 ms | 0.21 s | 0.13 s | 1.47 s | 6.9 s |
+
+The same rounds with the load replaced by reading every file in `node_modules` (`tar -cf - node_modules | cat`, about 420 MB; `tar` straight to `/dev/null` skips reading file contents), 2 rounds each:
+
+| direct I/O on | footprint after the read | read | read again |
+|---|---:|---:|---:|
+| neither | 1,064 MB (both rounds) | 1.22 s | 0.28 s |
+| the base image | 622–635 MB | 1.44 s | 0.19 s |
+
+- **The double caching is real, and its size is whatever a VM reads from `node_modules`.** Reading all of it held 1,064 MB with the cached loop, against about 630 MB with direct I/O. The difference is about the size of `node_modules`, so the guest was keeping a second copy until the 1 GB VM ran out.
+- **Loading next, react-dom and typescript reads too little to see it.** The spread between rounds (up to 35 MB) is larger than any difference between the builds. `typescript.js`, the biggest file, is about 9 MB.
+- **Direct I/O costs nothing measurable here,** except about 0.2 s on the first full cold read of 420 MB. After that, reads come from the ext4 page cache either way. First command, loads, `tsc` and `next build` all fall within round-to-round noise.
+- **Both loops now use direct I/O, like the root image's.** The upper wasn't measured on its own for writes. It's the same mechanism the root image showed (543 MB against 342 MB after 200 MB of writes), so it's direct too.
 
 ## Steps, in order
 

@@ -128,8 +128,9 @@ static void load_image_config(void) {
 
 // Attaches file to a free loop device, puts its path in dev and returns it open, or -1. The device detaches itself
 // once nothing holds it, so the caller keeps this fd until the mount does.
-// direct: the loop reads and writes the file without caching it, so only the filesystem on top caches its pages.
-static int attach_loop(const char *file, int read_only, int direct, char *dev, size_t size) {
+// The loop reads and writes the file without caching it (direct I/O), so only the filesystem on top caches its pages;
+// cached, every page read or written was held twice, once by each.
+static int attach_loop(const char *file, int read_only, char *dev, size_t size) {
     int control = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
     int n = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE);
     if (control >= 0) close(control);
@@ -137,7 +138,7 @@ static int attach_loop(const char *file, int read_only, int direct, char *dev, s
     snprintf(dev, size, "/dev/loop%d", n);
     int loop = backing < 0 ? -1 : open(dev, O_RDWR | O_CLOEXEC);
     struct loop_config config = { .fd = (uint32_t)backing };
-    config.info.lo_flags = LO_FLAGS_AUTOCLEAR | (read_only ? LO_FLAGS_READ_ONLY : 0) | (direct ? LO_FLAGS_DIRECT_IO : 0);
+    config.info.lo_flags = LO_FLAGS_AUTOCLEAR | (read_only ? LO_FLAGS_READ_ONLY : 0) | LO_FLAGS_DIRECT_IO;
     int ok = loop >= 0 && ioctl(loop, LOOP_CONFIGURE, &config) == 0;
     if (backing >= 0) close(backing);
     if (!ok && loop >= 0) close(loop);
@@ -156,7 +157,7 @@ static void switch_to_sandbox_root(void) {
     mkdir("/mnt/sbx-rw", 0755);
     mkdir("/mnt/sbx-lower", 0755);
     mkdir("/mnt/sbx", 0755);
-    int fd = attach_loop("/mnt/deps/own/root-upper.img", 0, 1, dev, sizeof dev);
+    int fd = attach_loop("/mnt/deps/own/root-upper.img", 0, dev, sizeof dev);
     int ok = fd >= 0 && mount(dev, "/mnt/sbx-rw", "ext4", MS_NODEV | MS_NOSUID, NULL) == 0 &&
              mount("/dev/vda", "/mnt/sbx-lower", "ext4", MS_RDONLY, NULL) == 0;
     int error = errno;
@@ -204,8 +205,8 @@ static void mount_deps(void) {
     if (access("/mnt/deps/base/node_modules.img", F_OK) != 0) return;
     mkdir("/mnt/deps-base", 0755);
     mkdir("/mnt/deps-own", 0755);
-    int base_fd = attach_loop("/mnt/deps/base/node_modules.img", 1, 0, base, sizeof base);
-    int own_fd = attach_loop("/mnt/deps/own/upper.img", 0, 0, own, sizeof own);
+    int base_fd = attach_loop("/mnt/deps/base/node_modules.img", 1, base, sizeof base);
+    int own_fd = attach_loop("/mnt/deps/own/upper.img", 0, own, sizeof own);
     int ok = base_fd >= 0 && own_fd >= 0 && mount(base, "/mnt/deps-base", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, NULL) == 0 &&
              mount(own, "/mnt/deps-own", "ext4", MS_NODEV | MS_NOSUID, NULL) == 0;
     int error = errno;
