@@ -356,6 +356,8 @@ These block real use or are already broken:
 - [x] **`merge` failed with `diff.noprefix=true` in your git config.** Fixed 2026-12-30: it no longer reads your git config.
 - [ ] **`forkd diff` and race's table still follow your git config's `diff.*` settings.** With `diff.external` set, `forkd diff` shows that tool's output and exits 0 for a changed sandbox, and the table counts no lines.
 - [ ] **A conflict still refuses the whole merge into your repo.** `--markers` writes git's conflict markers instead, but only into a sandbox (a person or an agent resolves them there, then merges that sandbox); into your repo it is refused, so a half-merged state never lands there.
+- [ ] **A base whose path has a character outside ASCII can't be merged into.** `create` writes the path into `meta` garbled (`bé` becomes `b√©`), so `merge` says the sandbox has nowhere to merge into. Seen 2026-12-30.
+  *Fix:* `create` formats the path with `%s`; use `%@` with an NSString.
 - [ ] **Merged changes are left uncommitted** in the target repo. Each applied merge is saved as `~/.forkd/merges/<time>-<sandbox>.patch` and `merge` prints the `git apply -R` that reverses it; there's no `merge --undo`, and reversing fails if the merged files were edited since (as any reverse patch does). The saved patches are never cleaned up.
   *Fix:* optional `--commit`.
 - [x] **"Already merged" was detected by trying the patch in reverse**, so a parent that changed the same files after the merge got a conflict. Fixed by the three-way merge: when the merged tree is the target's, it's already merged.
