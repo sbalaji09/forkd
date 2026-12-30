@@ -1058,7 +1058,14 @@ static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL b
     int files = -1;
     NSString *treeA = nil, *treeB = nil;
     NSString *indexA = [tmp stringByAppendingPathComponent:@"a.index"];
-    if (runIn(tmp, init, NULL, YES) == 0 && (treeA = gitTree(gitDir, original, indexA))) {
+    BOOL haveRepo = runIn(tmp, init, NULL, YES) == 0;
+    // create's store has the base's files, which git add would otherwise write out again for every diff
+    NSString *store = [forkdHome() stringByAppendingPathComponent:@"git/objects"];
+    if (haveRepo && isDirectory(store.UTF8String)) {
+        [[store stringByAppendingString:@"\n"] writeToFile:[gitDir stringByAppendingPathComponent:@"objects/info/alternates"]
+                                                atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+    if (haveRepo && (treeA = gitTree(gitDir, original, indexA))) {
         files = -2;
         if (gitReadable(workspace)) treeB = gitTreeSince(gitDir, indexA, workspace, [tmp stringByAppendingPathComponent:@"b.index"]);
     }
@@ -1515,8 +1522,8 @@ static BOOL sandboxFailed(int rc) {
 }
 
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
-// the VM is stopped and the test runs in a throwaway copy of a fresh grade sandbox (makeGrade, makeTestSandbox). The outcomes go to <sandbox>/race/result,
-// and logs to <role>.log and <testRole>.log beside it.
+// the VM is stopped and the test runs in a throwaway copy of a fresh grade sandbox (makeGrade, makeTestSandbox). The
+// outcomes go to <sandbox>/race/result, and logs to <role>.log and <testRole>.log beside it.
 static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSString *> *env, int agentTimeout,
                           NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect,
                           dispatch_semaphore_t agentSlots, dispatch_semaphore_t testSlots) {
