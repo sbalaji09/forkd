@@ -1458,11 +1458,6 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     dispatch_semaphore_wait(testSlots, DISPATCH_TIME_FOREVER);
     BOOL ready = makeGrade(r.name, protect, changed);
     r.protectedChanged = changed;
-    // tree merges this sandbox into its parent, so the protected paths go back here too
-    NSString *original = originalOf(dir);
-    for (NSString *path in protect) {
-        if (original) restoreProtected(original, [dir stringByAppendingPathComponent:@"workspace"], path);
-    }
     clock_gettime(CLOCK_MONOTONIC, &t);
     rc = ready ? forkdRun(@[ @"run", grade, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout) : -1;
     r.testSeconds = msSince(t) / 1000;
@@ -1820,7 +1815,7 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     BOOL conflict = NO;
     for (TreeNode *c in g.children) {
         NSString *log = [logs stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%@.log", c.run.name]];
-        int rc = forkdRun(@[ @"merge", c.run.name ], log, 600);
+        int rc = forkdRun(@[ @"merge", gradeName(c.run.name) ], log, 600);
         NSString *out = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @"";
         if (rc == 0) continue;
         if (rc != 1 || ![out containsString:@"CONFLICT ("]) {
@@ -1842,7 +1837,7 @@ static void runGroup(TreeNode *g, TreeRun *t) {
         }
         conflict = YES;
         raceSay([NSString stringWithFormat:@"%@: conflict merging %@, merged with markers for --resolve: %@", name, c.run.name, [lines componentsJoinedByString:@"; "]]);
-        forkdRun(@[ @"merge", c.run.name, @"--markers" ], [logs stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%@-markers.log", c.run.name]], 600);
+        forkdRun(@[ @"merge", gradeName(c.run.name), @"--markers" ], [logs stringByAppendingPathComponent:[NSString stringWithFormat:@"merge-%@-markers.log", c.run.name]], 600);
         for (NSString *l in lines) {
             NSRange in = [l rangeOfString:@"Merge conflict in "];
             if (in.location != NSNotFound) [conflicted addObject:[l substringFromIndex:NSMaxRange(in)]];
@@ -1877,7 +1872,7 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     agentThenTest(g.run, @"resolve", t.resolve, @[ [@"FORKD_RESOLVE=" stringByAppendingString:why], [@"FORKD_TASK=" stringByAppendingString:g.text],
                                                    [@"FORKD_TASK_PATH=" stringByAppendingString:g.path] ],
                   t.agentTimeout, @"test-after-resolve", test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
-    NSString *workspace = [sandboxDir(name) stringByAppendingPathComponent:@"workspace"];
+    NSString *workspace = [sandboxDir(gradeName(name)) stringByAppendingPathComponent:@"workspace"];
     NSMutableArray<NSString *> *marked = [NSMutableArray array];
     for (NSString *file in conflicted) {
         if (hasMarkers([workspace stringByAppendingPathComponent:file])) [marked addObject:file];
@@ -2041,7 +2036,7 @@ static int cmdTree(int argc, char *argv[]) {
     for (TreeNode *n in all.reverseObjectEnumerator) [names addObject:n.run.name];
     if (setup) [names addObject:setupCheckpoint];
     if (root.passed) {
-        printf("\n%s passed. Its diff: forkd diff %s\nmerge it with: forkd merge %s\n", name, name, name);
+        printf("\n%s passed. Its diff: forkd diff %s.grade\nmerge it with: forkd merge %s.grade\n", name, name, name);
     } else {
         printf("\n%s didn't pass. Logs are in each sandbox's race/ folder under %s\n", name, [forkdHome() stringByAppendingPathComponent:@"sandboxes"].UTF8String);
     }

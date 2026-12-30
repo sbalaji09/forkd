@@ -42,14 +42,27 @@ check "the sandboxes are named by path" "$(ls "$S" | tr '\n' ' ')" "tree tree-1 
 check "every group's test ran after its merges" "$(ls "$S"/tree/race/test.log "$S"/tree-1/race/test.log "$S"/tree-2/race/test.log 2>/dev/null | wc -l | tr -d ' ')" 3
 check "...a group whose child was failing goes on up" "$(grep -c '^  tree-1 .*test failed (a child was already failing; going on up)' "$WORK/out")" 1
 check "...and the root passes with everything merged" "$(grep -c '^tree .*merged, test passed' "$WORK/out")" 1
-check "the merge command is printed" "$(grep -c '^merge it with: forkd merge tree$' "$WORK/out")" 1
-"$F" merge tree > /dev/null 2>&1
-check "forkd merge tree applies all three fixes to the base" "$(cat "$M"/src/a.js "$M"/src/b.js "$M"/src/c.js | tr -d '\n')" \
+check "the merge command is printed" "$(grep -c '^merge it with: forkd merge tree\.grade$' "$WORK/out")" 1
+"$F" merge tree.grade > /dev/null 2>&1
+check "forkd merge tree.grade applies all three fixes to the base" "$(cat "$M"/src/a.js "$M"/src/b.js "$M"/src/c.js | tr -d '\n')" \
     "module.exports = () => 'a';module.exports = () => 'b';module.exports = () => 'c';"
 check "...and nothing else" "$(cd "$M" && git status --porcelain | tr '\n' ' ')" " M src/a.js  M src/b.js  M src/c.js "
 rm_line=$(sed -n 's/^remove them all with: forkd \(rm .*\)/\1/p' "$WORK/out")
 check "the printed rm command removes every sandbox" "$("$F" $rm_line >/dev/null 2>&1 && ls "$S" | grep -c '^tree')" 0
 (cd "$M" && git checkout -q src)
+
+echo "a leaf that edits a protected test"
+cat > "$M/agent.sh" <<'AGENT'
+x=${FORKD_TASK##* }
+echo "module.exports = () => '$x';" > src/$x.js
+case $FORKD_TASK in "tamper "*) echo "// tampered" >> test/$x.test.js ;; esac
+AGENT
+printf 'first group\n  tamper a\n  fix b\nsecond group\n  fix c\n' > "$WORK/tasks"
+"$F" tree "$M" --name tamper --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" --protect test > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "the leaf's sandbox keeps what its agent did, and records it" \
+    "$(grep -c tampered "$S/tamper-1-1/workspace/test/a.test.js") $(grep '^protected_changed=' "$S/tamper-1-1/race/result")" "1 protected_changed=test/a.test.js"
+check "...and none of it goes up the tree" "$rc $(grep -l tampered "$S"/tamper/workspace/test/* "$S"/tamper-1/workspace/test/* "$S"/tamper.grade/workspace/test/* | wc -l | tr -d ' ')" "0 0"
+(cd "$M" && git checkout -q . && git clean -qfd)
 
 echo "siblings that conflict"
 printf 'first group\n  a as one\n  a as two\nsecond group\n  fix c\n' > "$WORK/tasks"
