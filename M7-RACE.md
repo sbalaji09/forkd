@@ -36,6 +36,8 @@ The first design ran the test in the agent's own sandbox. `--protect` put named 
 - A file the agent stopped ignoring is in the patch as new while the snapshot already has it, so it is removed from the grade workspace before `git apply`, without following any link.
 - If the grade can't be prepared, the reason is in `race/grade.log` and there is no grade sandbox to merge. When the cause is what the agent left (a workspace git can't read, a patch that doesn't apply) the test is `failed`; `sandbox-error` is for failures of forkd or the VM. The one exception: exit 255 is how `forkd run` reports its own failures, so code that exits 255 or powers off its VM reads as one too.
 
+Run with a real agent on 2026-12-30 (`bench/race-trial.sh paragraphs OUT 3 12 0.50`, Claude Code with Haiku 5.5): two of three passed, the third ran out of turns before it changed a file. Each `.grade` was the base plus that racer's `agent.patch`, the merged winner passed all 370 tests, the key was in none of the run's 625 files, and the three cost $0.17.
+
 What it doesn't cover is in LIMITS.md, under `forkd race`.
 
 ## Done when (each is a test that fails before the change)

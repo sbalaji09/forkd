@@ -663,11 +663,11 @@ A race of 8 whose agents and test run `true`, ae572e6 (the test ran in the agent
 
 | Base | race of 8, before | after | step, before | after | disk, before | after |
 |---|---:|---:|---:|---:|---:|---:|
-| one file | 1.49 s | 1.71 s | 0.02 s | 0.09 s | 3 MB | 2 MB |
-| bench repo (5 tracked files, `node_modules` image) | 1.53 s | 1.74 s | 0.03 s | 0.10 s | 5 MB | 4 MB |
-| 5,000 files | 25.2 s | 15.0 s | 0.03 s | 1.19 s | 35 MB | 63 MB |
+| one file | 1.41 s | 1.89 s | 0.02 s | 0.10 s | 2 MB | 2 MB |
+| bench repo (5 tracked files, `node_modules` image) | 1.50 s | 1.95 s | 0.03 s | 0.10 s | 4 MB | 4 MB |
+| 5,000 files | 25.2 s | 17.0 s | 0.02 s | 1.26 s | 33 MB | 61 MB |
 
-- **On a small base it adds about 0.2 s**, for one more diff and two more clones per racer.
+- **On a small base it adds about 0.45 s.** About 0.2 s of that was one more diff and two more clones per racer; the rest came with running git over a VM's files in a macOS sandbox, in more steps than before (`before-git-sandbox.jsonl` has the same table without it: 1.71, 1.74 and 15.0 s). `create` pays for it too: 150 ms before, 166 ms after on the 5,000-file base (p50 of 20, alternating).
 - **On 5,000 files it first took the race to 47.1 s** (`5000-files-before-alternates.jsonl`; its step times are too high, because the sandboxes of the race before were still being deleted). Every diff started from an empty git repository, so `git add` wrote all 5,000 files into it as objects: 2.0 s, against 0.3 s when they are there already. The diff's repository now borrows the objects `create` keeps in `~/.forkd/git`. The report's own diffs had the same cost, so the race is faster than before grading.
 - **What's left is hashing.** Both trees are read in full for each diff. Trusting file times instead would skip it, but an agent can set a file's times and hide a change.
 
