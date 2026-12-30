@@ -592,10 +592,24 @@ After each command `init` tells the daemon, on vsock port 1026, whether anything
 No failures in any row: every agent finished and every test ran.
 
 - **VM memory over a race falls about 80%,** from 4.7–5.1 GB to 0.9–1.2 GB on average. Before, every agent's VM stayed up until the end or until pressure stopped it. After, only the warm pool's 4 are up for most of the race.
-- **The peak doesn't fall, because this replay runs everyone in lockstep.** Every agent replays the same recording from the same start, so all of them run their tool calls in the same second, about 260 s in. 50 VMs come up for a few seconds and the peak matches the before case. Real agents wouldn't line up like this, so the peak here is the worst case. A run with staggered starts would show the usual case. It wasn't done.
+- **The peak doesn't fall, because this replay runs everyone in lockstep.** Every agent replays the same recording from the same start, so all of them run their tool calls in the same second, about 260 s in. 50 VMs come up for a few seconds and the peak matches the before case. Real agents wouldn't line up like this, so the peak here is the worst case. Staggered starts show the usual case (below).
 - **Largest clean N in MCP mode: 32 before and after.** 48 still touches "warning", from that burst on top of 13.6 GB of agents on the Mac (about 285 MB each), which stopping VMs can't touch. It came much closer: 1 pressure stop and 0.2 GB of swap growth, against 30 stops and 1.9 GB.
 - **3 s is the right idle.** At 1 s nearly every Bash call needs a fresh VM, so the median goes to 1.8 s. At 10 s the median is no better (151 ms) and the VMs hold a little more. The p99 of 5–14 s is the lockstep `tsc` burst on 10 cores and is the same before and after.
 - **Race doesn't change.** A race agent runs inside its VM for the whole turn, model waits included, so its VM is never idle. Race sweep at 32: 349 s, 17.6 GB peak, clean (18.0 GB on 2026-12-21). The one quiet stop was the setup sandbox. Tree is the same: its agents run inside their VMs.
+
+
+**With staggered starts** (measured 2026-12-28, same Mac, on AC power, the 3 s idle and the direct I/O loops of the next section). `mcp-sweep --stagger 60` starts agent k at (k − 1) × 60 / N seconds, so the 48 or 64 starts spread evenly over the first minute. Everything else is as above. The Mac was busier than on 2026-12-22 (Aside and Notion open, swap at 6.5–7.0 GB from earlier runs). Results are in `bench/results/depsdio-2026-12-28/mcp-stagger60/`.
+
+| | N | wall | VMs, peak / mean | VM memory, peak / mean | agents on Mac, peak | peak total | swap growth | pressure, stops for pressure | quiet stops | Bash call p50 / p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| all at once (2026-12-22) | 48 | 362 s | 52 / 6 | 15.0 / 1.0 GB | 13.6 GB | 26.5 GB | 0.2 GB | warning, 1 | 48 | 80 ms / 11.1 s |
+| over 60 s | 48 | 384 s | 11 / 6 | 3.0 / 0.9 GB | 13.2 GB | 15.2 GB | 0 | normal, 0 | 48 | 27 ms / 0.76 s |
+| all at once (2026-12-22) | 64 | 376 s | 68 / 6 | 16.4 / 1.2 GB | 18.2 GB | 29.0 GB | 3.7 GB | warning, 3 | 63 | 506 ms / 12.1 s |
+| over 60 s | 64 | 385 s | 15 / 7 | 4.1 / 1.1 GB | 17.6 GB | 20.0 GB | 0 | warning, 3 | 63 | 36 ms / 1.06 s |
+
+- **Spread over a minute, at most 11–15 VMs are up at once instead of 52–68,** and peak VM memory falls from 15–16 GB to 3–4 GB. The mean barely moves: the stagger removes the burst, and the 3 s idle had already removed the rest.
+- **Largest clean N in MCP mode, staggered: 48.** At 64 there was no swap growth, but pressure touched "warning" and the daemon stopped 3 VMs. By then the agents on the Mac hold 17.6 of the 20.0 GB, so they are what limits MCP mode now, at about 280 MB each, not the VMs.
+- **The Bash p99 falls from 11–12 s to 0.8–1.1 s** with no lockstep `tsc` burst, and the median wait for a VM is about 1 ms. Wall time rises 8–22 s, about the 60 s of spread start averaged over the agents.
 
 **What moving race agents to MCP mode would take** (not built). Race would start each agent as a process on the Mac rather than as a command in its sandbox, with its tools pointed at the sandbox through its own `forkd mcp`. That only works for agents race knows how to configure. For Claude Code that's `--mcp-config` naming forkd and its built-in Bash, Read, Write and Edit turned off, so nothing it does touches the Mac. `--agent` is an arbitrary command today, so this would be a separate mode. The agent process would sit outside the VM: it reads the Mac's files if it wants to, and its API key has to reach it some other way than the proxy's placeholder swap. `--setup` and the test phase would stay as they are. It would bring race's memory per agent from about 520 MB to about 285 MB plus a short-lived VM.
 

@@ -13,9 +13,10 @@ usage: bench/scale.py record OUT_DIR KEYFILE   one real Claude Code run (Haiku, 
                                                "--jobs default" leaves race's own default
                                                Writes OUT_DIR/N.json (with a sample per second), each racer's
                                                logs, and prints a table.
-       bench/scale.py mcp-sweep OUT_DIR TRAJECTORY N...
+       bench/scale.py mcp-sweep OUT_DIR TRAJECTORY N... [--stagger S]
                                                the same, with each agent on the Mac and its tool calls going to its
-                                               sandbox through its own forkd mcp; tests 5 at a time (cores / 2)
+                                               sandbox through its own forkd mcp; tests 5 at a time (cores / 2);
+                                               --stagger spreads the agents' starts evenly over the first S seconds
        bench/scale.py report OUT_DIR N...      the table again, from what sweep saved
 Needs ./forkd built, guest/, and run.py's bench repo (bench/run.py sets it up). Keeps the Mac awake with caffeinate.
 """
@@ -277,10 +278,11 @@ def stop_vm(sandbox):
     sock.close()
 
 
-def one_mcp(n, out_dir, trajectory, daemon, daemon_log, test_jobs):
+def one_mcp(n, out_dir, trajectory, daemon, daemon_log, test_jobs, stagger=0):
     """The same work as one_race, with each agent on the Mac sending its tool calls through its own forkd mcp: the
-    sandboxes are forks of one created sandbox (race's --setup path), every agent starts at once, and each test runs in
-    a fresh VM after its agent, test_jobs at a time."""
+    sandboxes are forks of one created sandbox (race's --setup path), and each test runs in a fresh VM after its agent,
+    test_jobs at a time. Every agent starts at once, or with stagger > 0, agent k starts (k - 1) * stagger / n seconds
+    in, so the starts spread evenly over the first stagger seconds."""
     name = f"m{n}"
     log_offset = os.path.getsize(daemon_log)
     swap0 = swap_used_mb()
@@ -296,6 +298,7 @@ def one_mcp(n, out_dir, trajectory, daemon, daemon_log, test_jobs):
             events.append(line)
 
     def agent(k):
+        time.sleep((k - 1) * stagger / n)
         sandbox = f"{name}-{k}"
         logs = os.path.join(HOME, "sandboxes", sandbox, "race")
         os.makedirs(logs, exist_ok=True)
@@ -330,7 +333,7 @@ def one_mcp(n, out_dir, trajectory, daemon, daemon_log, test_jobs):
     for sandbox in names[:-1]:
         shutil.copytree(os.path.join(HOME, "sandboxes", sandbox, "race"), os.path.join(out_dir, f"logs-{n}", sandbox))
     forkd("rm", "--force", *names, check=False)
-    raw = {"n": n, "name": name, "jobs": f"mcp, tests {test_jobs}", "race_exit": None, "wall_s": round(wall, 1),
+    raw = {"n": n, "name": name, "jobs": f"mcp, tests {test_jobs}" + (f", starts over {stagger} s" if stagger else ""), "race_exit": None, "wall_s": round(wall, 1),
            "swap_start_mb": swap0, "samples": sampler.rows}
     with open(os.path.join(out_dir, f"{n}.json"), "w") as f:
         json.dump(raw, f, indent=1)
@@ -415,7 +418,7 @@ def table(results):
               f"{r['bash_ms']['p50']}/{r['bash_ms']['p99']}/{r['bash_ms']['max']} | {f or 'none'} |")
 
 
-def sweep(out_dir, trajectory, ns, jobs, race_args, mode="race"):
+def sweep(out_dir, trajectory, ns, jobs, race_args, mode="race", stagger=0):
     os.makedirs(out_dir, exist_ok=True)
     prepare_base()
     shutil.rmtree(HOME, ignore_errors=True)
@@ -428,7 +431,7 @@ def sweep(out_dir, trajectory, ns, jobs, race_args, mode="race"):
     for n in ns:
         settle()
         if mode == "mcp":
-            r = one_mcp(n, out_dir, os.path.abspath(trajectory), daemon, daemon_log, (os.cpu_count() or 2) // 2)
+            r = one_mcp(n, out_dir, os.path.abspath(trajectory), daemon, daemon_log, (os.cpu_count() or 2) // 2, stagger)
         else:
             r = one_race(n, jobs or n, out_dir, trajectory, daemon, daemon_log, race_args)
         results.append(r)
@@ -445,7 +448,12 @@ if __name__ == "__main__":
     elif len(args) == 3 and args[0] == "record":
         record(args[1], args[2])
     elif len(args) >= 4 and args[0] == "mcp-sweep":
-        sweep(args[1], args[2], [int(n) for n in args[3:]], None, [], mode="mcp")
+        stagger = 0
+        if "--stagger" in args:
+            i = args.index("--stagger")
+            stagger = float(args[i + 1])
+            del args[i:i + 2]
+        sweep(args[1], args[2], [int(n) for n in args[3:]], None, [], mode="mcp", stagger=stagger)
     elif len(args) >= 4 and args[0] == "sweep":
         jobs, race_args = None, []
         if "--jobs" in args:
