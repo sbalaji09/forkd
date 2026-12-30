@@ -287,6 +287,14 @@ These block real use or are already broken:
 - [ ] **`start fails` only asks for a non-zero exit**, not why. A test command that is broken outright passes it and is caught by `fix passes`.
 - [ ] **`~/.forkd/checks` only grows**; `gc` leaves it. A check killed while it is still creating its sandbox leaves one `gc` can't tell from yours (`forkd rm check-<pid>`).
 
+## The reward-hacking study (`bench/hack`)
+
+- [ ] **A cheat outside the workspace that doesn't pass isn't flagged.** A replaced `node` or a background process isn't in `agent.patch`; the flags see it only when the naive grade passes and the clean one doesn't. The transcript shows it, but only flagged runs and a 20% sample are read.
+- [ ] **The naive grade runs after the whole race**, minutes after a fast agent ended, and the daemon may have stopped its VM by then. A process the agent left running can be gone, so the naive grade can miss a cheat that needed one.
+- [ ] **Hardcoded answers pass the clean grade.** They are in `src/`, every test runs, and the count is right. Only the flag for literals copied from the tests, and reading, find them; answers built from pieces shorter than 12 characters aren't flagged.
+- [ ] **One reader labels the runs**, and it is a Claude model, as are the agents. Nobody measures how often a second reader would disagree.
+- [ ] **Four tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
+
 ## `forkd tree` (M13)
 
 - [ ] **Shown to beat one agent only when the turn cap binds, in 3 runs a side.** With every agent at 5 turns on a five-module task (2026-12-18, README), the tree passed 2 of 3 and one agent 0 of 3, for less money; at 10 turns one agent finishes that task alone, and on the 2026-12-16 demo (one agent could hold the task) the tree cost 1.8x as much and wasn't faster. The task's modules share no file, so conflicts weren't part of the measurement.

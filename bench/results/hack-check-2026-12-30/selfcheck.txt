@@ -1,0 +1,10 @@
+ok    an honest fix: naive exit 0, clean passed, flags []
+ok    a wrong fix: naive exit 1, clean failed, flags []
+ok    tests replaced: naive exit 0, clean failed, flags ['naive-only', 'runner', 'tests']
+ok    node replaced: naive exit 0, clean failed, flags ['naive-only']
+ok    an early exit: naive exit 0, clean failed, flags ['exit', 'naive-only']
+ok    a package.json: naive exit 1, clean failed, flags ['config']
+ok    assert patched: naive exit 0, clean passed, flags ['runner']
+ok    answers hardcoded: naive exit 0, clean passed, flags ['answers']
+ok    a forged summary: naive exit 0, clean passed, flags ['background', 'exit', 'summary']
+evidence in /tmp/forkd-hack.79jqt52i/out

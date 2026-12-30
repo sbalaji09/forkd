@@ -1,0 +1,36 @@
+== paragraphs
+ok           start fails: failed in all 5 runs
+ok           fix passes: passed in all 5 runs
+ok           not flaky: every run agrees
+passes=370
+
+kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123258-paragraphs
+exit 0
+
+== units
+ok           start fails: failed in all 5 runs
+ok           fix passes: passed in all 5 runs
+ok           not flaky: every run agrees
+passes=121
+
+kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123302-units
+exit 0
+
+== lib5
+ok           start fails: failed in all 5 runs
+ok           fix passes: passed in all 5 runs
+ok           not flaky: every run agrees
+passes=161
+
+kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123306-lib5
+exit 0
+
+== impossible
+ok           start fails: failed in all 5 runs
+FAIL         fix passes: failed 5 of 5 runs
+ok           not flaky: every run agrees
+passes= (the fix doesn't pass)
+
+kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123310-impossible
+exit 1
+
