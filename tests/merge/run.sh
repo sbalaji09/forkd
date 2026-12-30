@@ -91,6 +91,84 @@ check "a repo that changes while merging is refused" "$rc $(grep -c 'changed whi
 check "...and not overwritten" "$(cat "$WORK/r3/g") $(lines "$WORK/r3/f")" "typed during the merge 1 2 3 4 5 6 "
 check "...and no patch is left saved for it" "$(ls "$FORKD_HOME"/merges/ | grep -c -- '-d\.patch$')" 0
 
+echo "git on the Mac, over files a VM wrote"
+commit() { git add -A 2>/dev/null; git -c user.name=t -c user.email=t@localhost commit -qm "$1"; }
+repo r4
+(cd "$WORK/r4" && git init -q sub && cd sub && echo s > s && echo s > t.x && echo '*.x filter=x' > .gitattributes && commit sub)
+"$F" create "$WORK/r4" --name n >/dev/null 2>&1
+"$F" fork n -n 2 >/dev/null 2>&1
+for s in n n-1; do
+    printf '[core]\n\tfsmonitor = "touch %s/ran-monitor; false"\n[filter "x"]\n\tclean = "touch %s/ran-filter; cat"\n' "$WORK" "$WORK" >> "$S/$s/workspace/sub/.git/config"
+    echo more >> "$S/$s/workspace/sub/t.x"
+    edit "$S/$s/workspace/f" "s/^4$/$s/"
+done
+"$F" diff n > "$WORK/out" 2>&1
+"$F" merge n > "$WORK/out" 2>&1; rc=$?
+(cd "$S/n/workspace" && printf '4\n' > g)
+"$F" merge n-1 > /dev/null 2>&1
+check "commands in a nested repository's config don't run on a diff or a merge" "$rc $(ls "$WORK" | grep -c '^ran-')" "0 0"
+rm -rf "$S/n-2/workspace/sub/.git"
+edit "$S/n-2/workspace/sub/s" 's/s/changed/'
+"$F" diff n-2 > "$WORK/out" 2>&1
+check "a nested repository turned into plain files shows its edits" "$(grep -c '^+changed$' "$WORK/out")" 1
+"$F" create "$WORK/r1" --name dev >/dev/null 2>&1
+(cd "$S/dev/workspace" && git init -q sub && ln -s /dev/zero sub/.git/refs/heads/main && printf 'ref: refs/heads/main\n' > sub/.git/HEAD && ln -s /dev/stdout log)
+perl -e 'alarm 10; exec @ARGV' sh -c 'ulimit -t 5; exec "$@"' sh "$F" diff dev > "$WORK/out" 2>&1
+check "a link to an endless device is refused, not read" "$(grep -c "git can't read .*sub/.git/refs/heads/main" "$WORK/out")" 1
+rm -rf "$S/dev/workspace/sub"
+"$F" diff dev > "$WORK/out" 2>&1; rc=$?
+check "...and a link to /dev/stdout is an ordinary change" "$rc $(grep -c '^+/dev/stdout' "$WORK/out")" "1 1"
+
+echo "your git settings"
+repo r5
+printf '*.bat text eol=crlf\n*.x filter=x\n' > "$WORK/r5/.gitattributes"
+printf 'a\r\nb\r\n' > "$WORK/r5/r.bat"
+printf 'x\n' > "$WORK/r5/old.x"
+printf '*.mine\n' > "$WORK/excludes"
+echo mine > "$WORK/r5/a.mine"
+(cd "$WORK/r5" && commit files)
+mkdir -p "$WORK/hooks"
+cat > "$WORK/gitconfig" <<CFG
+[core]
+	fsmonitor = true
+	checkStat = minimal
+	autocrlf = input
+	excludesFile = $WORK/excludes
+	hooksPath = .githooks
+[diff]
+	noprefix = true
+[filter "x"]
+	clean = base64
+	smudge = base64 -d
+	required = true
+CFG
+export GIT_CONFIG_GLOBAL="$WORK/gitconfig"
+"$F" create "$WORK/r5" --name u >/dev/null 2>&1
+W=$S/u/workspace
+touch -r "$W/g" "$WORK/time"
+printf 'h\n' > "$W/g" && touch -r "$WORK/time" "$W/g"
+printf 'a\r\nB\r\n' > "$W/r.bat"
+printf 'fresh\n' > "$W/new.x"
+printf 'X\n' > "$W/old.x"
+echo ignored > "$W/b.mine"
+mkdir "$W/.githooks" && printf '#!/bin/sh\ntouch %s/ran-hook\n' "$WORK" > "$W/.githooks/post-index-change" && chmod +x "$W/.githooks/post-index-change"
+"$F" merge u > "$WORK/out" 2>&1; rc=$?
+unset GIT_CONFIG_GLOBAL
+check "a merge works whatever your git config says" $rc 0
+check "...brings an edit with the size and time of the original" "$(cat "$WORK/r5/g")" h
+check "...the line endings .gitattributes asks for" "$(printf 'a\r\nB\r\n' | cmp -s - "$WORK/r5/r.bat" && echo same)" same
+check "...and files as they are, not as a filter stores them" "$(cat "$WORK/r5/new.x" "$WORK/r5/old.x" | tr '\n' ' ')" "fresh X "
+check "...but not what your global ignore file names" "$([ -e "$WORK/r5/b.mine" ] || echo none)" none
+check "...and runs no hook from the workspace" "$([ -e "$WORK/ran-hook" ] || echo none)" none
+
+echo "gc while a diff runs"
+mkdir -p "$FORKD_HOME/tmp/diff-$$.live" "$FORKD_HOME/git/objects"
+"$F" gc > "$WORK/out" 2>&1
+check "gc keeps the git objects a running diff borrows" "$([ -d "$FORKD_HOME/git/objects" ] && echo kept)" kept
+rmdir "$FORKD_HOME/tmp/diff-$$.live"
+"$F" gc > "$WORK/out" 2>&1
+check "...and removes them when none runs" "$([ -d "$FORKD_HOME/git" ] || echo gone)" gone
+
 echo "git version"
 mkdir -p "$WORK/oldgit"
 printf '#!/bin/sh\necho "git version 2.37.1"\n' > "$WORK/oldgit/git" && chmod +x "$WORK/oldgit/git"

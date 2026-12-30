@@ -194,6 +194,7 @@ static int runWithTimeout(char *argv[], NSString *log, int timeout) {
     posix_spawn_file_actions_adddup2(&actions, fd, STDERR_FILENO);
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
+    // an agent may run for long: it must not hold a pipe that another thread is reading a git command's output from
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT);
     posix_spawnattr_setpgroup(&attr, 0);
     pid_t pid;
@@ -920,7 +921,7 @@ static int spawnIn(NSString *dir, char *argv[], char *envp[], int stdoutFd, int 
     else posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO);
     if (stderrFd >= 0) posix_spawn_file_actions_adddup2(&actions, stderrFd, STDERR_FILENO);
     else posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO);
-    // race runs git on several threads: a pipe one thread has open must not reach another's child, which may run for long
+    // race runs git on several threads: a pipe one thread has open must not reach another's child
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
@@ -981,11 +982,35 @@ static NSString *runCapture(NSString *dir, char *argv[], char *envp[], int *stat
     return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
-// core.autocrlf is off here and in applyPatch: the user's setting would change the line endings of every file carried over
+// The environment for git over a workspace: without the user's git config, which could make git run files a VM wrote
+// (core.hooksPath, core.fsmonitor), miss changes (core.checkStat) or carry files over altered (filters, autocrlf).
+static char **quietGitEnv(NSDictionary<NSString *, NSString *> *vars, NSUInteger *count) {
+    NSMutableDictionary *all = [vars mutableCopy];
+    all[@"GIT_CONFIG_GLOBAL"] = @"/dev/null";
+    all[@"GIT_CONFIG_NOSYSTEM"] = @"1";
+    *count = all.count;
+    return envWith(all);
+}
+
+// the one user setting that has to count: files their global ignore file names never reach a diff or a merge. nil when
+// there's none; git's own default place for the file counts either way.
+static NSString *userExcludes(void) {
+    static NSString *setting;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char *get[] = { "git", "config", "--type=path", "--get", "core.excludesFile", NULL };
+        NSString *file = runCapture(@"/", get, NULL, NULL);
+        if (file.length) setting = [@"core.excludesFile=" stringByAppendingString:file];
+    });
+    return setting;
+}
+
 static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) {
-    NSDictionary *vars = @{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index };
-    char **envp = envWith(vars);
-    char *add[] = { "git", "-c", "core.autocrlf=false", "add", "-A", NULL };
+    NSUInteger vars;
+    char **envp = quietGitEnv(@{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index }, &vars);
+    NSString *excludes = userExcludes();
+    char *plain[] = { "git", "add", "-A", NULL }, *excluding[] = { "git", "-c", (char *)excludes.UTF8String, "add", "-A", NULL };
+    char **add = excludes ? excluding : plain;
     char *writeTree[] = { "git", "write-tree", "--missing-ok", NULL };
     NSString *tree = nil;
     if (runIn(workTree, add, envp, YES) == 0) {
@@ -993,20 +1018,36 @@ static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) 
         tree = runCapture(workTree, writeTree, envp, NULL);
         mark("writetree");
     }
-    freeEnv(envp, vars.count);
+    freeEnv(envp, vars);
     if (!tree) fprintf(stderr, "forkd: git couldn't read %s\n", workTree.UTF8String);
     return tree;
 }
 
 // The tree of a folder that started as the one indexed in originalIndex. Starting from that index keeps a file tracked
-// when an ignore rule added since covers it, as in any repository; from an empty one it would look deleted.
+// when an ignore rule added since covers it, as in any repository; from an empty one it would look deleted. Nested
+// repositories are taken out of it: for one that is tracked, git add runs git status inside it, under a config a VM
+// could write, which can name commands to run on the Mac. git add then records them again without looking inside.
 static NSString *gitTreeSince(NSString *gitDir, NSString *originalIndex, NSString *workTree, NSString *index) {
+    [NSFileManager.defaultManager removeItemAtPath:index error:nil];
     [NSFileManager.defaultManager copyItemAtPath:originalIndex toPath:index error:nil];
-    return gitTree(gitDir, workTree, index);
+    NSUInteger vars;
+    char **envp = quietGitEnv(@{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index }, &vars);
+    char *list[] = { "git", "ls-files", "-s", "-z", NULL };
+    NSString *entries = runCapture(workTree, list, envp, NULL); // "<mode> <hash> <stage>\t<path>", NUL-separated
+    BOOL ok = entries != nil;
+    for (NSString *entry in [entries componentsSeparatedByString:@"\0"]) {
+        if (!ok || ![entry hasPrefix:@"160000 "]) continue;
+        NSString *path = [entry substringFromIndex:[entry rangeOfString:@"\t"].location + 1];
+        char *drop[] = { "git", "update-index", "--force-remove", "--", (char *)path.UTF8String, NULL };
+        ok = runIn(workTree, drop, envp, YES) == 0;
+    }
+    freeEnv(envp, vars);
+    return ok ? gitTree(gitDir, workTree, index) : nil;
 }
 
 // Whether git can read all of a folder a VM wrote. git add leaves out what's under a folder it can't list or a path too
-// long for the Mac, saying only a warning, and waits forever on a FIFO it opens (.gitignore, a nested .git/HEAD).
+// long for the Mac, saying only a warning, waits forever on a FIFO it opens (.gitignore, a nested .git/HEAD), and reads
+// a nested repository's refs whole, so one that is a link to /dev/zero takes all the Mac's memory.
 static BOOL gitReadable(NSString *folder) {
     char *paths[] = { (char *)folder.UTF8String, NULL };
     FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
@@ -1015,10 +1056,19 @@ static BOOL gitReadable(NSString *folder) {
     FTSENT *entry;
     errno = 0;
     while (ok && (entry = fts_read(fts))) {
-        BOOL fifo = entry->fts_info == FTS_DEFAULT && S_ISFIFO(entry->fts_statp->st_mode);
-        if (fifo || entry->fts_info == FTS_DNR || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS) {
+        BOOL fifo = entry->fts_info == FTS_DEFAULT && S_ISFIFO(entry->fts_statp->st_mode), device = NO;
+        if (entry->fts_info == FTS_SL) {
+            char to[PATH_MAX];
+            struct stat st;
+            ssize_t n = readlink(entry->fts_path, to, sizeof to - 1);
+            to[n > 0 ? n : 0] = '\0';
+            // links to these are common in repos that log to a container's output, and reading them ends at once
+            BOOL harmless = !strcmp(to, "/dev/null") || !strcmp(to, "/dev/stdout") || !strcmp(to, "/dev/stderr");
+            device = !harmless && stat(entry->fts_path, &st) == 0 && (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode) || S_ISFIFO(st.st_mode));
+        }
+        if (fifo || device || entry->fts_info == FTS_DNR || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS) {
             fprintf(stderr, "forkd: git can't read %s: %s\n", printable(@(entry->fts_path) ?: @"?").UTF8String,
-                    fifo ? "a FIFO" : strerror(entry->fts_errno));
+                    fifo ? "a FIFO" : device ? "a link to a device" : strerror(entry->fts_errno));
             ok = NO;
         }
     }
@@ -1027,61 +1077,71 @@ static BOOL gitReadable(NSString *folder) {
     return ok;
 }
 
-// git apply, on files a VM could write: GIT_DIR keeps git from finding a repository there, whose config can name
-// commands to run on the Mac
-static int applyPatch(NSString *workTree, NSString *patch, int log) {
-    NSDictionary *vars = @{ @"GIT_DIR" : @"/dev/null" };
-    char **envp = envWith(vars);
-    char *apply[] = { "git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
+// git apply, on files a VM could write: with forkd's own repository as GIT_DIR git doesn't look for one there, whose
+// config can name commands to run on the Mac, and still follows the workspace's .gitattributes, as gitTree did
+static int applyPatch(NSString *gitDir, NSString *workTree, NSString *patch, int log) {
+    NSUInteger vars;
+    char **envp = quietGitEnv(@{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree }, &vars);
+    char *apply[] = { "git", "apply", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
     pid_t pid;
     int rc = spawnIn(workTree, apply, envp, log, log, &pid) == 0 ? waitFor(pid) : -1;
-    freeEnv(envp, vars.count);
+    freeEnv(envp, vars);
     return rc;
 }
 
-// Returns the number of files that differ, -1 when forkd failed, or -2 when original could be read but workspace, which
-// an agent wrote, couldn't. changes, when not NULL, gets each changed path's git status letter.
-static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL binary, BOOL color,
-                     NSMutableDictionary<NSString *, NSString *> *changes) {
+// a new folder under tmp/ holding an empty repo.git, for the caller to remove; nil when it can't be made
+static NSString *tempRepo(void) {
     NSString *tmpRoot = [forkdHome() stringByAppendingPathComponent:@"tmp"];
     [NSFileManager.defaultManager createDirectoryAtPath:tmpRoot withIntermediateDirectories:YES attributes:nil error:nil];
     char unique[PATH_MAX];
     snprintf(unique, sizeof unique, "%s/diff-%d.XXXXXX", tmpRoot.UTF8String, getpid());
     if (!mkdtemp(unique)) {
         fprintf(stderr, "forkd: creating %s: %s\n", unique, strerror(errno));
-        return -1;
+        return nil;
     }
-    NSString *tmp = @(unique);
-    NSString *gitDir = [tmp stringByAppendingPathComponent:@"repo.git"];
+    NSString *gitDir = [@(unique) stringByAppendingPathComponent:@"repo.git"];
     char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
-
-    int files = -1;
-    NSString *treeA = nil, *treeB = nil;
-    NSString *indexA = [tmp stringByAppendingPathComponent:@"a.index"];
-    BOOL haveRepo = runIn(tmp, init, NULL, YES) == 0;
+    if (runIn(@(unique), init, NULL, YES) != 0) {
+        removeTree(@(unique));
+        return nil;
+    }
     // create's store has the base's files, which git add would otherwise write out again for every diff
     NSString *store = [forkdHome() stringByAppendingPathComponent:@"git/objects"];
-    if (haveRepo && isDirectory(store.UTF8String)) {
+    if (isDirectory(store.UTF8String)) {
         [[store stringByAppendingString:@"\n"] writeToFile:[gitDir stringByAppendingPathComponent:@"objects/info/alternates"]
                                                 atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
-    if (haveRepo && (treeA = gitTree(gitDir, original, indexA))) {
+    return @(unique);
+}
+
+// Returns the number of files that differ, -1 when forkd failed, or -2 when original could be read but workspace, which
+// an agent wrote, couldn't. changes, when not NULL, gets each changed path's git status letter.
+static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL binary, BOOL color,
+                     NSMutableDictionary<NSString *, NSString *> *changes) {
+    NSString *tmp = tempRepo();
+    if (!tmp) return -1;
+    NSString *gitDir = [tmp stringByAppendingPathComponent:@"repo.git"];
+    int files = -1;
+    NSString *treeA = nil, *treeB = nil;
+    NSString *indexA = [tmp stringByAppendingPathComponent:@"a.index"];
+    if (gitReadable(original) && (treeA = gitTree(gitDir, original, indexA))) {
         files = -2;
         if (gitReadable(workspace)) treeB = gitTreeSince(gitDir, indexA, workspace, [tmp stringByAppendingPathComponent:@"b.index"]);
     }
     if (treeB) {
         files = -1;
-        char *diffArgs[16] = { "git", "-c", "core.quotepath=off", "diff", color ? "--color=always" : "--color=never" };
+        char *diffArgs[10] = { "git", "-c", "core.quotepath=off", "diff", color ? "--color=always" : "--color=never" };
         int n = 5;
-        // a binary diff is for git apply, so the user's git config mustn't shape it
-        static char *const applicable[] = { "--binary", "--no-renames", "--no-ext-diff", "--no-textconv",
-                                            "--src-prefix=a/", "--dst-prefix=b/", "-U3" };
-        for (size_t i = 0; binary && i < sizeof applicable / sizeof *applicable; i++) diffArgs[n++] = applicable[i];
+        if (binary) {
+            diffArgs[n++] = "--binary";
+            diffArgs[n++] = "--no-renames";
+        }
         diffArgs[n++] = (char *)treeA.UTF8String;
         diffArgs[n++] = (char *)treeB.UTF8String;
         diffArgs[n] = NULL;
-        NSDictionary *vars = @{ @"GIT_DIR" : gitDir };
-        char **envp = envWith(vars);
+        // a binary diff is for git apply, so the user's git config mustn't shape it
+        NSUInteger vars = 1;
+        char **envp = binary ? quietGitEnv(@{ @"GIT_DIR" : gitDir }, &vars) : envWith(@{ @"GIT_DIR" : gitDir });
         int out[2];
         pid_t pid;
         if (pipe(out) == 0 && spawnIn(tmp, diffArgs, envp, out[1], -1, &pid) == 0) {
@@ -1106,7 +1166,7 @@ static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL b
             for (NSUInteger i = 0; i + 1 < fields.count; i += 2) changes[fields[i + 1]] = fields[i];
             if (!entries) files = -1;
         }
-        freeEnv(envp, vars.count);
+        freeEnv(envp, vars);
     }
     removeTree(tmp);
     return files;
@@ -1183,7 +1243,7 @@ static int cmdMerge(int argc, char *argv[]) {
     }
     if (!gitCanMerge()) return 2;
     if (lockAndPause(name, "merge") < 0 || (parent && lockAndPause(parent.UTF8String, "merge") < 0)) return 1;
-    if (!gitReadable(workspace) || (parent && !gitReadable(target))) return 2;
+    if (!gitReadable(original) || !gitReadable(workspace) || (parent && !gitReadable(target))) return 2;
 
     NSString *tmp = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/merge-%d", getpid()]];
     [NSFileManager.defaultManager createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil];
@@ -1193,7 +1253,8 @@ static int cmdMerge(int argc, char *argv[]) {
     NSDictionary *vars = @{ @"GIT_DIR" : gitDir, @"GIT_AUTHOR_NAME" : @"forkd", @"GIT_AUTHOR_EMAIL" : @"forkd@localhost",
                             @"GIT_COMMITTER_NAME" : @"forkd", @"GIT_COMMITTER_EMAIL" : @"forkd@localhost",
                             @"GIT_AUTHOR_DATE" : @"2000-01-01T00:00:00Z", @"GIT_COMMITTER_DATE" : @"2000-01-01T00:00:00Z" };
-    char **envp = envWith(vars);
+    NSUInteger varCount;
+    char **envp = quietGitEnv(vars, &varCount);
     NSString *(^git)(NSArray<NSString *> *, int *) = ^NSString *(NSArray<NSString *> *args, int *status) {
         char **gargv = calloc(args.count + 2, sizeof(char *));
         gargv[0] = "git";
@@ -1270,14 +1331,14 @@ static int cmdMerge(int argc, char *argv[]) {
 #ifdef FORKD_TESTING
         if (getenv("FORKD_TEST_MERGE_HOOK")) system(getenv("FORKD_TEST_MERGE_HOOK"));
 #endif
-        NSString *again = gitTree(gitDir, target, [tmp stringByAppendingPathComponent:@"ours.index"]);
+        NSString *again = gitTreeSince(gitDir, baseIndex, target, [tmp stringByAppendingPathComponent:@"ours.index"]);
         if (![again isEqualToString:oursTree]) {
             fprintf(stderr, "forkd: %s changed while merging %s into it; nothing was changed. Run merge again.\n", targetLabel.UTF8String, name);
             unlink(patch.UTF8String);
             result = 1;
             goto done;
         }
-        if (applyPatch(target, patch, -1) != 0) {
+        if (applyPatch(gitDir, target, patch, -1) != 0) {
             fprintf(stderr, "forkd: applying %s to %s failed\n", name, targetLabel.UTF8String);
             unlink(patch.UTF8String);
             result = 1;
@@ -1292,7 +1353,7 @@ static int cmdMerge(int argc, char *argv[]) {
         result = conflicts.count ? 1 : 0;
     }
 done:
-    freeEnv(envp, vars.count);
+    freeEnv(envp, varCount);
     removeTree(tmp);
     return result;
 }
@@ -1316,6 +1377,30 @@ static int restoreProtected(NSString *original, NSString *workspace, NSString *p
     if (lstat(source.UTF8String, &st) != 0) return 0;
     [NSFileManager.defaultManager createDirectoryAtPath:target.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     return clonefile(source.UTF8String, target.UTF8String, CLONE_NOFOLLOW) == 0 ? 0 : -1;
+}
+
+// Whether what every sandbox of a race or tree starts from can be graded, checked before any agent is paid for. original
+// may hold what --setup ran: a --protect path is read through no link, which could lead to the Mac's own files.
+static BOOL canGrade(NSString *original, NSArray<NSString *> *protect) {
+    for (NSString *path in protect) {
+        NSString *folder = original;
+        NSArray<NSString *> *parts = path.pathComponents;
+        for (NSUInteger i = 0; i + 1 < parts.count; i++) {
+            folder = [folder stringByAppendingPathComponent:parts[i]];
+            struct stat st;
+            if (lstat(folder.UTF8String, &st) == 0 && S_ISLNK(st.st_mode)) {
+                fprintf(stderr, "forkd: --protect %s goes through a link (%s)\n", path.UTF8String, folder.UTF8String);
+                return NO;
+            }
+        }
+    }
+    if (!original || !gitReadable(original)) return NO;
+    NSString *tmp = tempRepo();
+    if (!tmp) return NO;
+    NSString *tree = gitTree([tmp stringByAppendingPathComponent:@"repo.git"], original, [tmp stringByAppendingPathComponent:@"index"]);
+    removeTree(tmp);
+    if (!tree) fprintf(stderr, "forkd: the starting files can't be graded; a nested git repository without commits does this\n");
+    return tree != nil;
 }
 
 static BOOL validProtectPath(const char *path) {
@@ -1439,21 +1524,19 @@ static void removeUnignored(NSString *workspace, NSDictionary<NSString *, NSStri
     close(fd);
 }
 
-// whose fault it is that there is no grade sandbox
-typedef enum { GradeReady, GradeAgentFailed, GradeForkdFailed } Grade;
-
 // Builds <name>.grade for the test: the snapshot the sandbox started from plus the sandbox's diff, with the --protect
 // paths put back. Nothing else the agent touched comes along: its VM's root, its node_modules, ignored files, network
-// or secrets. changed gets the protected paths the diff touches. On failure the reason is in race/grade.log and there is
-// no grade sandbox, so merging it fails instead of finding nothing to merge.
-static Grade makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableArray<NSString *> *changed) {
+// or secrets. changed gets the protected paths the diff touches. Returns nil, or the test's outcome when it can't be
+// graded: failed when that is the agent's doing, else sandbox-error. Then the reason is in race/grade.log and there is no
+// grade sandbox, so merging it fails instead of finding nothing to merge.
+static NSString *makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableArray<NSString *> *changed) {
     NSString *dir = sandboxDir(name), *logs = [dir stringByAppendingPathComponent:@"race"];
     NSString *gradeDir = sandboxDir(gradeName(name)), *workspace = [gradeDir stringByAppendingPathComponent:@"workspace"];
     NSString *patch = [logs stringByAppendingPathComponent:@"agent.patch"];
     // a group is graded again after --resolve, and the earlier grade must not survive a failure here
     if (isDirectory(gradeDir.UTF8String)) removeTree(gradeDir);
     int log = open([logs stringByAppendingPathComponent:@"grade.log"].UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (log < 0) return GradeForkdFailed;
+    if (log < 0) return @"sandbox-error";
     NSString *snapshot = readMeta(dir, @"snapshot"), *original = originalOf(dir);
     NSMutableDictionary<NSString *, NSString *> *changes = [NSMutableDictionary dictionary];
     FILE *out = fopen(patch.UTF8String, "w");
@@ -1466,13 +1549,15 @@ static Grade makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableAr
     for (NSString *file in [changes.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         if (isProtected(file, protect)) [changed addObject:printable(file)];
     }
-    Grade grade = GradeForkdFailed;
+    NSString *outcome = @"sandbox-error", *tmp = nil;
     if (files == -2) {
-        grade = GradeAgentFailed;
+        outcome = @"failed";
         dprintf(log, "couldn't read the workspace: a git repository without commits, a file or folder without read "
                      "permission, a FIFO or a path too long does this\n");
     } else if (files < 0) {
         dprintf(log, "couldn't write the agent's diff\n");
+    } else if (!(tmp = tempRepo())) {
+        dprintf(log, "couldn't make a git repository to apply the diff with\n");
     } else if (isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshotDir(snapshot), gradeDir) != 0) {
         dprintf(log, "couldn't clone the snapshot %s into a new sandbox\n", snapshot.UTF8String);
     } else {
@@ -1480,18 +1565,19 @@ static Grade makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableAr
         writeMeta(gradeDir, [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
         removeUnignored(workspace, changes);
         // git apply refuses an empty patch
-        int rc = files ? applyPatch(workspace, patch, log) : 0;
-        grade = rc == 0 ? GradeReady : rc > 0 ? GradeAgentFailed : GradeForkdFailed;
+        int rc = files ? applyPatch([tmp stringByAppendingPathComponent:@"repo.git"], workspace, patch, log) : 0;
+        outcome = rc == 0 ? nil : rc > 0 ? @"failed" : @"sandbox-error";
         for (NSString *path in protect) {
-            if (grade == GradeReady && restoreProtected(original, workspace, path) != 0) {
+            if (!outcome && restoreProtected(original, workspace, path) != 0) {
                 dprintf(log, "couldn't restore %s\n", path.UTF8String);
-                grade = GradeForkdFailed;
+                outcome = @"sandbox-error";
             }
         }
     }
-    if (grade != GradeReady && isDirectory(gradeDir.UTF8String)) removeTree(gradeDir);
+    if (tmp) removeTree(tmp);
+    if (outcome && isDirectory(gradeDir.UTF8String)) removeTree(gradeDir);
     close(log);
-    return grade;
+    return outcome;
 }
 
 // A throwaway copy of the grade sandbox for the test to run in: nothing ever runs in <name>.grade, so what is merged is
@@ -1550,28 +1636,30 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         setAgentVM(dir, NO);
         dispatch_semaphore_signal(agentSlots);
     }
-    NSString *grade = gradeName(r.name), *copy = testName(r.name);
+    NSString *copy = testName(r.name);
     NSMutableArray<NSString *> *changed = [NSMutableArray array];
     dispatch_semaphore_wait(testSlots, DISPATCH_TIME_FOREVER);
-    Grade made = makeGrade(r.name, protect, changed);
+    NSString *outcome = makeGrade(r.name, protect, changed);
+    BOOL graded = !outcome;
     r.protectedChanged = changed;
-    BOOL ready = made == GradeReady && makeTestSandbox(r.name);
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    rc = ready ? forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout) : -1;
-    r.testSeconds = msSince(t) / 1000;
-    r.test = made == GradeAgentFailed           ? @"failed"
-             : !ready || sandboxFailed(rc) ? @"sandbox-error"
-             : rc == -2                    ? @"timeout"
-             : rc == 0                     ? @"passed" : @"failed";
-    raceSay(made == GradeAgentFailed ? [NSString stringWithFormat:@"%@: %@ failed: the changes couldn't be graded (race/grade.log)", r.name, testRole]
-            : !ready                 ? [NSString stringWithFormat:@"%@: %@ sandbox error: couldn't prepare %@", r.name, testRole,
-                                           made == GradeReady ? copy : [grade stringByAppendingString:@" (race/grade.log)"]]
-            : rc == -2 ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
-                       : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(r.test), r.testSeconds]);
-    sock = askDaemon("stop", copy.UTF8String, reply);
-    if (sock >= 0) close(sock);
+    if (graded && !makeTestSandbox(r.name)) outcome = @"sandbox-error";
+    BOOL ran = !outcome;
+    if (ran) {
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout);
+        r.testSeconds = msSince(t) / 1000;
+        outcome = rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : rc == 0 ? @"passed" : @"failed";
+        raceSay(rc == -2 ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
+                         : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(outcome), r.testSeconds]);
+        sock = askDaemon("stop", copy.UTF8String, reply);
+        if (sock >= 0) close(sock);
+    } else {
+        raceSay([NSString stringWithFormat:@"%@: %@ %@: %@", r.name, testRole, outcomeWords(outcome),
+                                           graded ? [@"couldn't make " stringByAppendingString:copy] : @"the changes couldn't be graded (race/grade.log)"]);
+    }
+    r.test = outcome;
     dispatch_semaphore_signal(testSlots);
-    if (ready && removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
+    if (ran && removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
     // protected_changed holds file names the agent chose, so it is the last line
     NSString *result = [NSString stringWithFormat:@"%@test=%@\nprotected_changed=%@\n",
                         agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, [changed componentsJoinedByString:@","]];
@@ -1600,7 +1688,10 @@ static void diffStats(Racer *r) {
     if (out) fclose(out);
     int added = 0, removed = 0;
     NSMutableArray *files = [NSMutableArray array];
-    for (NSString *line in [[NSString stringWithContentsOfFile:patch encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) {
+    // Latin-1 gives every byte a character, so a diff that isn't UTF-8 is counted too
+    NSString *text = [NSString stringWithContentsOfFile:patch encoding:NSUTF8StringEncoding error:nil]
+                         ?: [NSString stringWithContentsOfFile:patch encoding:NSISOLatin1StringEncoding error:nil];
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
         if ([line hasPrefix:@"+++ "] || [line hasPrefix:@"--- "]) continue;
         if ([line hasPrefix:@"diff --git a/"]) [files addObject:[[line substringFromIndex:13] componentsSeparatedByString:@" b/"].firstObject];
         else if ([line hasPrefix:@"+"]) added++;
@@ -1702,6 +1793,7 @@ static int cmdRace(int argc, char *argv[]) {
                       [@[ @"create", @(base), @"--name", r.name ] arrayByAddingObjectsFromArray:createArgs], 900)) return 1;
         }
     }
+    if (!canGrade(originalOf(sandboxDir(racers.firstObject.name)), protect)) return 1;
     raceSay([NSString stringWithFormat:@"%d sandboxes ready in %.1f s; up to %d agents and %d tests at a time", count, msSince(start) / 1000, jobs, testJobs]);
 
     dispatch_semaphore_t agentSlots = dispatch_semaphore_create(jobs), testSlots = dispatch_semaphore_create(testJobs);
@@ -1754,9 +1846,10 @@ static int cmdRace(int argc, char *argv[]) {
         return 1;
     }
     printf("\nwinner: %s. Its diff:\n\n", winner.name.UTF8String);
-    NSString *patch = [NSString stringWithContentsOfFile:[sandboxDir(winner.name) stringByAppendingPathComponent:@"race/diff.patch"]
-                                                encoding:NSUTF8StringEncoding error:nil];
-    printf("%s\n", patch.length ? patch.UTF8String : "(no changes)\n");
+    NSData *patch = [NSData dataWithContentsOfFile:[sandboxDir(winner.name) stringByAppendingPathComponent:@"race/diff.patch"]];
+    if (patch.length) fwrite(patch.bytes, 1, patch.length, stdout);
+    else printf("(no changes)\n");
+    printf("\n");
     printf("merge it with: forkd merge %s\n", gradeName(winner.name).UTF8String);
     printf("remove the rest with: forkd rm %s   (logs and diffs are in each sandbox's race/ folder)\n", rmList(names).UTF8String);
     return 0;
@@ -1895,10 +1988,6 @@ static BOOL nodeOK(TreeNode *n) {
     return n.children.count ? n.passed : [n.run.test isEqualToString:@"passed"];
 }
 
-static NSString *failedWords(Racer *r) {
-    return [r.test isEqualToString:@"sandbox-error"] ? @"test sandbox error" : @"test failed";
-}
-
 // A group whose children are all finished: merge them in, in file order, then test, with the group's own test when its
 // line has one, else --test. A conflict stops it, and so does its own test failing. With --test, a failure stops it
 // only when every child passed its own test (the merge broke something); when a child was already failing, the
@@ -1960,16 +2049,16 @@ static void runGroup(TreeNode *g, TreeRun *t) {
             return;
         }
         if (!ownTest && !childrenOK && g.parent) {
-            g.outcome = [NSString stringWithFormat:@"merged, %@ (a child was already failing; going on up)", failedWords(g.run)];
+            g.outcome = [NSString stringWithFormat:@"merged, %@ (a child was already failing; going on up)", [@"test " stringByAppendingString:outcomeWords(g.run.test)]];
             return;
         }
     }
     NSString *why = conflict ? @"conflict" : @"test";
     if (!t.resolve) {
         g.stopped = YES;
-        g.outcome = ownTest     ? [NSString stringWithFormat:@"stopped: its own %@ after merging", failedWords(g.run)]
-                  : g.parent    ? [NSString stringWithFormat:@"stopped: its children passed, the %@ after merging them", failedWords(g.run)]
-                                : [@"merged, " stringByAppendingString:failedWords(g.run)];
+        g.outcome = ownTest     ? [NSString stringWithFormat:@"stopped: its own %@ after merging", [@"test " stringByAppendingString:outcomeWords(g.run.test)]]
+                  : g.parent    ? [NSString stringWithFormat:@"stopped: its children passed, the %@ after merging them", [@"test " stringByAppendingString:outcomeWords(g.run.test)]]
+                                : [@"merged, " stringByAppendingString:[@"test " stringByAppendingString:outcomeWords(g.run.test)]];
         raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
         return;
     }
@@ -1988,8 +2077,8 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     g.stopped = !g.passed && !goesOn;
     g.outcome = g.passed ? [NSString stringWithFormat:@"resolved (%@), test passed", why]
               : marked.count ? [NSString stringWithFormat:@"stopped: conflict markers left in %@ after --resolve", [marked componentsJoinedByString:@", "]]
-              : goesOn ? [NSString stringWithFormat:@"resolved (%@), %@ (a child was already failing; going on up)", why, failedWords(g.run)]
-                       : [NSString stringWithFormat:@"stopped: %@ after --resolve (%@)", failedWords(g.run), why];
+              : goesOn ? [NSString stringWithFormat:@"resolved (%@), %@ (a child was already failing; going on up)", why, [@"test " stringByAppendingString:outcomeWords(g.run.test)]]
+                       : [NSString stringWithFormat:@"stopped: %@ after --resolve (%@)", [@"test " stringByAppendingString:outcomeWords(g.run.test)], why];
     raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
 }
 
@@ -2102,6 +2191,7 @@ static int cmdTree(int argc, char *argv[]) {
         writeMeta(sandboxDir(@(name)), [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
         raceSay([NSString stringWithFormat:@"setup done in %.0f s", msSince(s) / 1000]);
     }
+    if (!canGrade(originalOf(sandboxDir(@(name))), protect)) return 1;
     for (TreeNode *g in all) {
         if (!g.children.count) continue;
         NSMutableArray *forkArgs = [@[ @"fork", g.run.name, @"-n", [NSString stringWithFormat:@"%lu", (unsigned long)g.children.count] ] mutableCopy];
@@ -2259,8 +2349,12 @@ static int cmdGc(int argc, char *argv[]) {
         removed++;
     }
 
+    BOOL diffing = NO; // a running diff borrows the store's objects
+    for (NSString *entry in listNames(@"tmp")) {
+        if ([entry hasPrefix:@"diff-"] && kill([entry substringFromIndex:5].intValue, 0) == 0) diffing = YES;
+    }
     NSString *gitStore = [forkdHome() stringByAppendingPathComponent:@"git"];
-    if (isDirectory(gitStore.UTF8String) && (dryRun || removeTree(gitStore) == 0)) {
+    if (!diffing && isDirectory(gitStore.UTF8String) && (dryRun || removeTree(gitStore) == 0)) {
         printf("%s create's git objects\n", dryRun ? "would remove" : "removed");
         removed++;
     }

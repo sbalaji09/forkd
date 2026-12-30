@@ -254,6 +254,31 @@ check "merging keeps the protected test the agent ignored, and the line endings"
     "$rc $([ -f "$B/test/add.test.js" ] && echo kept) $(printf 'ONE\r\ntwo\r\n' | cmp -s - "$B/crlf.txt" && echo same)" "0 kept same"
 
 (cd "$B" && git checkout -q . && git clean -qfd)
+echo "a base with a nested repository, and bytes that aren't UTF-8"
+N=$WORK/nested
+mkdir -p "$N"
+echo wrong > "$N/f"
+(cd "$N" && git init -q sub && cd sub && echo s > s && git add s && git -c user.name=t -c user.email=t@localhost commit -qm sub)
+(cd "$N" && git init -q && git add -A 2>/dev/null && git -c user.name=t -c user.email=t@localhost commit -qm base)
+cat > "$WORK/nested-agent" <<AGENT
+echo right > f
+if [ \$FORKD_RACE_INDEX = 1 ]; then printf '[core]\n\tfsmonitor = "touch $WORK/ran-race; false"\n' >> sub/.git/config
+else for i in 1 2 3 4 5; do printf 'caf\351\n'; done > latin1; fi
+AGENT
+"$F" race "$N" -n 2 --name nest --agent "$(cat "$WORK/nested-agent")" --test "grep -q right f" > "$WORK/out" 2>&1
+check "a command an agent puts in a nested repository's config doesn't run on the Mac" "$(status nest-1) $([ -e "$WORK/ran-race" ] || echo no)" "passed no"
+check "a diff that isn't UTF-8 is counted like any other" "$(awk '$2 == "nest-2" { print $1, $3, $8, $9 }' "$WORK/out")" "2 passed +6 -1"
+
+echo "a starting point that can't be graded is refused before any agent runs"
+refused() { perl -e 'alarm 60; exec @ARGV' "$F" race "$N" -n 1 --name "$1" --agent "touch ran-agent" --test true $4 ${3:+--setup "$3"} > "$WORK/out" 2>&1; rc=$?
+    check "$2" "$rc $(grep -c "$5" "$WORK/out") $(ls "$S/$1-1/workspace" | grep -c ran-agent)" "1 1 0"; }
+refused fifo "one with a FIFO" "mkdir -p d; mkfifo d/.gitignore" "" "git can't read"
+echo mac-only > "$WORK/mine/settings"
+refused link "one where a link leads to a --protect path" "ln -s $WORK/mine config" "--protect config/settings" "goes through a link"
+git init -q "$N/empty"
+refused empty "one with a nested repository without commits" "" "" "without commits"
+
+(cd "$B" && git checkout -q . && git clean -qfd)
 echo "nothing runs in the grade sandbox"
 # src.js, when the test imports it, rewrites the protected test and itself into passing forms: 1 is a right fix, 2 wrong
 echo 'module.exports.add = (a, b) => a - b;' > "$B/src.js"

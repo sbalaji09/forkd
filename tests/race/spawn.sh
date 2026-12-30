@@ -18,7 +18,7 @@ cat > "$WORK/order.c" <<'C'
 #include <string.h>
 #include <unistd.h>
 
-static atomic_int piped, spawned;
+static atomic_int started, piped, spawned;
 
 // Only the race process, or forkd create's own git calls would wait for an agent that never comes. The race is
 // started as forkd-core for that: in forkd, this would run and the dylib would never reach forkd-core.
@@ -31,7 +31,8 @@ static void await(atomic_int *flag) {
 
 static int orderedSpawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *actions,
                         const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
-    int agent = argv[1] && argv[2] && !strcmp(argv[1], "run") && !strcmp(argv[2], "race-2");
+    int run = argv[1] && argv[2] && !strcmp(argv[1], "run"), agent = run && !strcmp(argv[2], "race-2");
+    if (run && !strcmp(argv[2], "race-1")) started = 1;
     if (agent) await(&piped);
     int rc = posix_spawn(pid, path, actions, attr, argv, envp);
     if (agent) spawned = 1;
@@ -41,7 +42,8 @@ static int orderedSpawn(pid_t *pid, const char *path, const posix_spawn_file_act
 static int orderedSpawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *actions,
                          const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
     static atomic_int seen;
-    if (argv[1] && !strcmp(argv[1], "write-tree") && !atomic_exchange(&seen, 1)) {
+    // race also reads its starting point with git, before any agent
+    if (started && argv[1] && !strcmp(argv[1], "write-tree") && !atomic_exchange(&seen, 1)) {
         piped = 1;
         await(&spawned);
         if (spawned) close(open(getenv("OVERLAP"), O_WRONLY | O_CREAT, 0644));

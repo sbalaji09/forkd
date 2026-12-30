@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: clean-room grading for race and tree (2026-12-29). All of "Fix first" is done.
+Last updated: nothing runs in the grade sandbox, and git on the Mac ignores your git config (2026-12-30). All of "Fix first" is done.
 
 ## Fix first
 
@@ -241,13 +241,18 @@ These block real use or are already broken:
   | a nested repository without commits; a file or folder without read permission | failed |
   | a FIFO anywhere (git waits forever on one it opens); a path too long for the Mac (git leaves it out with a warning) | failed |
   | `working-tree-encoding` attributes git can't honour; names such as `git~1`, `.git.` or `.g\u200cit` | failed |
+  | a link to a device, such as `/dev/zero` (git would read it without end) | failed |
 
-  `forkd diff` and `merge` refuse the unreadable ones too. Not tried: a huge sparse file, which `git add` would read in full.
+  `forkd diff` and `merge` refuse the unreadable ones too. Not covered: a huge sparse file, which git reads in full, so grading takes as long as that does; as a ref inside a nested `.git` it is read into the Mac's memory.
 - [ ] **A file the agent stopped ignoring, graded, can still be refused by `merge`** when the repo or parent sandbox has its own ignored file of that name, since `git apply` won't overwrite it. In a tree the group then stops.
 - [ ] **A case-only rename** (`Foo.js` to `foo.js`) isn't carried into the grade or a merge; the file's contents are. Git treats the two as one file on a case-insensitive Mac disk.
-- [ ] **A `.gitattributes` with `text` or `eol` rules still changes line endings** in files the diff touches, as git does on any checkout. Your own `core.autocrlf` doesn't.
+- [ ] **A `.gitattributes` with `text` or `eol` rules still changes line endings** in files the diff touches, as git does on any checkout.
+- [x] **Git on the Mac ran under your git config, over files a VM wrote.** Depending on the config it could run a file from the workspace (`core.hooksPath`, `core.fsmonitor`), miss an edit (`core.fsmonitor`, `core.checkStat`) or merge a file as a filter stores it. Fixed 2026-12-30: diffs for grading, and merges, ignore your git config, except your global ignore file (`core.excludesFile`). So files under Git LFS are compared and merged as they are on disk, not as pointers.
+- [x] **An agent could run commands on the Mac when the base holds a nested git repository or submodule with a commit**, through that repository's config, on a grade, `forkd diff` or `forkd merge` (from c02603a, 2026-12-29). Fixed 2026-12-30: git no longer looks inside one.
+- [ ] **A base that can't be graded is refused before any agent runs**: a nested git repository without commits, a FIFO, a folder git can't read, or a link on the way to a `--protect` path. Before 2026-12-30 such a race ran.
 - [ ] **The winner's diff and the file names in the table are printed as the agent wrote them**, so they can hold terminal escape sequences.
-- [ ] **Each racer and tree node keeps a second sandbox** until `rm`; the printed `rm` command includes them. Clones share blocks, so it costs what the diff and the test wrote.
+- [ ] **Each racer and tree node keeps a second sandbox** until `rm`; the printed `rm` command includes them. Clones share blocks, but not the files' metadata: a race of 8 took 63 MB instead of 35 MB on a 5,000-file base (PERF.md).
+- [ ] **Grading reads every tracked file.** From an agent's end to its test's end took 1.2 s instead of 0.03 s on a 5,000-file base, 0.1 s on a small one (PERF.md). After `forkd gc`, which deletes the git objects diffs borrow, it is slower until a `create` stores them again.
 - [ ] **No spending cap.** N agents spend N times, and nothing in forkd limits requests through a secret (M9's `--secret-max-requests` was never built). Bound it in the agent command (`--max-turns`, a budget flag) and with `--agent-timeout`.
 - [ ] **Each test runs once**, so a flaky test makes the ranking noisy.
 - [x] **`--setup` only carried the workspace and `node_modules` into the racers.** Fixed 2026-12-21: what setup installs into the VM's root (`npm i -g`, `apt-get install`) is on the setup sandbox's root image, which every racer's fork clones (checked by hand with a global `npm i -g` in setup and the agent running it).
@@ -329,8 +334,8 @@ These block real use or are already broken:
 - [ ] **Nested git repositories** (a subfolder with its own `.git`) become "Subproject commit" entries instead of their files, which `merge` can't apply meaningfully.
   *Fix:* detect and either recurse into them or skip with a warning.
 - [x] **Not a true three-way merge.** Fixed (M13): `merge` is `git merge-tree` over three snapshots (the sandbox's starting snapshot as base, the target's files as they are, the sandbox's), so edits close together but not overlapping combine, and add/add, modify/delete and content conflicts are named. Only the diff from the target's files to the merged tree is applied, so the target's own uncommitted edits and ignored files stay. Needs git 2.38 or later (checked).
-- [ ] **`merge` fails with `diff.noprefix=true` in your git config** ("applying ... failed"): it writes its patch with `git diff` under your settings. Race and tree grading override them, but the merge afterwards doesn't.
-  *Fix:* pass `--src-prefix=a/ --dst-prefix=b/`.
+- [x] **`merge` failed with `diff.noprefix=true` in your git config.** Fixed 2026-12-30: it no longer reads your git config.
+- [ ] **`forkd diff` and race's table still follow your git config's `diff.*` settings.** With `diff.external` set, `forkd diff` shows that tool's output and exits 0 for a changed sandbox, and the table counts no lines.
 - [ ] **A conflict still refuses the whole merge into your repo.** `--markers` writes git's conflict markers instead, but only into a sandbox (a person or an agent resolves them there, then merges that sandbox); into your repo it is refused, so a half-merged state never lands there.
 - [ ] **Merged changes are left uncommitted** in the target repo. Each applied merge is saved as `~/.forkd/merges/<time>-<sandbox>.patch` and `merge` prints the `git apply -R` that reverses it; there's no `merge --undo`, and reversing fails if the merged files were edited since (as any reverse patch does). The saved patches are never cleaned up.
   *Fix:* optional `--commit`.

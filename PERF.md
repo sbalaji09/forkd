@@ -657,6 +657,20 @@ The same rounds with the load replaced by reading every file in `node_modules` (
 - **Largest clean race N: 32 before and after** on this busier Mac (40 on the quiet Mac of 2026-12-21). 32 was clean in 3 of 4 runs; its one warning was before, with no swap growth. 40 touched warning in all four. The differences in swap growth follow how much swap was already in use, not the build.
 - **Where it helps:** sandboxes that read a lot of `node_modules`, like a full `next build` of a big app, a bundler, or a test run that loads most packages. There the second copy could reach the size of what was read.
 
+### What clean-room grading costs a race (measured 2026-12-30, M4 on battery)
+
+A race of 8 whose agents and test run `true`, ae572e6 (the test ran in the agent's own sandbox) against the build that grades on a clean copy, alternating, medians of 5 rounds, sandboxes kept (`bench/grade_cost.py`, results in `bench/results/grade-cost-2026-12-30/`). The step is from the agent's end to its test's end, in a race of 1. Disk is the change in the volume's free space, so other programs' writes are in it (single rounds came out negative).
+
+| Base | race of 8, before | after | step, before | after | disk, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| one file | 1.49 s | 1.71 s | 0.02 s | 0.09 s | 3 MB | 2 MB |
+| bench repo (5 tracked files, `node_modules` image) | 1.53 s | 1.74 s | 0.03 s | 0.10 s | 5 MB | 4 MB |
+| 5,000 files | 25.2 s | 15.0 s | 0.03 s | 1.19 s | 35 MB | 63 MB |
+
+- **On a small base it adds about 0.2 s**, for one more diff and two more clones per racer.
+- **On 5,000 files it first took the race to 47.1 s** (`5000-files-before-alternates.jsonl`; its step times are too high, because the sandboxes of the race before were still being deleted). Every diff started from an empty git repository, so `git add` wrote all 5,000 files into it as objects: 2.0 s, against 0.3 s when they are there already. The diff's repository now borrows the objects `create` keeps in `~/.forkd/git`. The report's own diffs had the same cost, so the race is faster than before grading.
+- **What's left is hashing.** Both trees are read in full for each diff. Trusting file times instead would skip it, but an agent can set a file's times and hide a change.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.
