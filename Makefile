@@ -30,6 +30,7 @@ deps-test: forkd forkd-core
 
 race-test: forkd forkd-core
 	tests/race/run.sh
+	tests/race/spawn.sh
 
 merge-test:
 	tests/merge/run.sh
