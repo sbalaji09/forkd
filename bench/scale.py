@@ -254,7 +254,7 @@ def one_race(n, jobs, out_dir, trajectory, daemon, daemon_log, race_args):
         logs = os.path.join(HOME, "sandboxes", sandbox, "race")
         if os.path.isdir(logs):
             shutil.copytree(logs, os.path.join(out_dir, f"logs-{n}", sandbox))
-    forkd("rm", "--force", *names, check=False)
+    forkd("rm", "--force", *[f"{s}.grade" for s in names[:-1]], *names, check=False)
     raw = {"n": n, "name": name, "jobs": jobs, "race_exit": proc.returncode, "wall_s": round(wall, 1), "swap_start_mb": swap0,
            "other_apps_mb": other0,
            "race_args": race_args, "samples": sampler.rows}

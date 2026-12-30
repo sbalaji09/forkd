@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: stopping idle kept VMs under memory pressure (PERF candidate 4). All of "Fix first" is done.
+Last updated: clean-room grading for race and tree (2026-12-29). All of "Fix first" is done.
 
 ## Fix first
 
@@ -215,7 +215,17 @@ These block real use or are already broken:
 
 ## `forkd race` (M7)
 
-- [ ] **The ranking can be gamed, and `--protect` isn't airtight.** An agent that deletes or weakens the failing test passes with a small diff and wins (the race test shows it). `--protect <path>` puts those paths back from the sandbox's starting snapshot before the test, but the agent can still change what the test command runs: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), `node_modules` (its own layer), or code the tests import. Read the winner's diff before merging; the table lists files changed.
+- [x] **The test ran in the agent's own sandbox**, so anything the agent left there (a replaced `node`, its `node_modules`, ignored files, its secrets and network) could decide the result, and a dead VM read as a failed test. Fixed 2026-12-29: the test runs on `<name>.grade`, built from the starting snapshot plus the agent's diff, and a dead VM is a sandbox error (M7-RACE.md).
+- [ ] **The agent's code still runs as root during its own test.** Code the test imports can call `process.exit(0)` or patch `assert` and pass. It can also write to the grade workspace, protected paths included, before you merge it: the merge takes the workspace as the test left it.
+  *Fix:* count tests through a reporter the code under test can't reach, and merge from a copy taken before the test.
+- [ ] **`--protect` is a denylist.** An agent that weakens what the test command runs outside those paths still passes: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), or code the tests import. A passing small diff wins, so read it; the table lists files changed and which protected paths were touched.
+- [ ] **A test or agent that itself exits 255 reads as `sandbox-error`**, because `forkd run` uses 255 for its own failures.
+- [ ] **A guest that restarts (rather than powers off) isn't noticed.** `reboot` with the restart code leaves `forkd run` waiting until the agent's or test's timeout, and it is reported as a timeout.
+- [ ] **Changes git doesn't see don't reach grading**: `node_modules` and other ignored files, empty folders, and nested git repositories. An agent that legitimately installed a package without changing `package.json`, or wrote an ignored config file the test reads, fails.
+- [ ] **The test has no network or secrets.** A test that needs a registry, an API or a key fails, even with `--allow-host` and `--secret` on the race.
+- [ ] **Ignored files in the grade come from the starting snapshot**, which a `create` may share with an earlier one, so they can be older than the base's (see the shared-snapshot limits above).
+- [ ] **Some diffs don't apply to their own original**, and are a sandbox error with git's reason in `race/grade.log`: a case-only rename (`Foo.js` to `foo.js`, on a case-insensitive Mac disk) and un-ignoring an ignored file the snapshot already has. `merge` can't apply them either.
+- [ ] **Each racer and tree node keeps a second sandbox** until `rm`; the printed `rm` command includes them. Clones share blocks, so it costs what the diff and the test wrote.
 - [ ] **No spending cap.** N agents spend N times, and nothing in forkd limits requests through a secret (M9's `--secret-max-requests` was never built). Bound it in the agent command (`--max-turns`, a budget flag) and with `--agent-timeout`.
 - [ ] **Each test runs once**, so a flaky test makes the ranking noisy.
 - [x] **`--setup` only carried the workspace and `node_modules` into the racers.** Fixed 2026-12-21: what setup installs into the VM's root (`npm i -g`, `apt-get install`) is on the setup sandbox's root image, which every racer's fork clones (checked by hand with a global `npm i -g` in setup and the agent running it).
@@ -237,7 +247,8 @@ These block real use or are already broken:
 - [x] **One test command for every level.** Fixed 2026-12-18: a task line can carry its own test (`| test: <command>`), and a group whose own test fails stops. A group without one still uses `--test` under the old rule: it stops only when all its children passed their own tests, so there a regression introduced at a level whose child was already failing is only caught higher up.
 - [ ] **The root has no line, so it always runs `--test`**, and `--test` is required even when every line has its own.
 - [ ] **The whole tree is forked before any agent starts**, so subtasks can't build on a sibling's result; order work by putting it in different levels of separate runs.
-- [ ] **`--resolve` gets one attempt per group**, and it's the only conflict handling; a resolver can still game the test the ways `race`'s limits describe (`--protect` covers only the paths given).
+- [ ] **`--resolve` gets one attempt per group**, and it's the only conflict handling; a resolver can still game the test the ways `race`'s limits describe.
+- [ ] **A group whose child couldn't be graded stops**, since there is no `<child>.grade` to merge.
 - [ ] **Conflicts are found one merge at a time, in file order.** Without `--resolve`, the group stops at the first conflicting child, so later children's conflicts aren't listed.
 - [ ] **No beam search.** `race` can't start from a sandbox, and pass/fail ranking can't choose among passing results.
 - [ ] **Spend is every leaf plus every resolver**, bounded only by the agent command's own flags, as in race.
@@ -296,6 +307,8 @@ These block real use or are already broken:
 - [ ] **Nested git repositories** (a subfolder with its own `.git`) become "Subproject commit" entries instead of their files, which `merge` can't apply meaningfully.
   *Fix:* detect and either recurse into them or skip with a warning.
 - [x] **Not a true three-way merge.** Fixed (M13): `merge` is `git merge-tree` over three snapshots (the sandbox's starting snapshot as base, the target's files as they are, the sandbox's), so edits close together but not overlapping combine, and add/add, modify/delete and content conflicts are named. Only the diff from the target's files to the merged tree is applied, so the target's own uncommitted edits and ignored files stay. Needs git 2.38 or later (checked).
+- [ ] **`merge` fails with `diff.noprefix=true` in your git config** ("applying ... failed"): it writes its patch with `git diff` under your settings. Race and tree grading override them, but the merge afterwards doesn't.
+  *Fix:* pass `--src-prefix=a/ --dst-prefix=b/`.
 - [ ] **A conflict still refuses the whole merge into your repo.** `--markers` writes git's conflict markers instead, but only into a sandbox (a person or an agent resolves them there, then merges that sandbox); into your repo it is refused, so a half-merged state never lands there.
 - [ ] **Merged changes are left uncommitted** in the target repo. Each applied merge is saved as `~/.forkd/merges/<time>-<sandbox>.patch` and `merge` prints the `git apply -R` that reverses it; there's no `merge --undo`, and reversing fails if the merged files were edited since (as any reverse patch does). The saved patches are never cleaned up.
   *Fix:* optional `--commit`.

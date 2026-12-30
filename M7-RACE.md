@@ -12,7 +12,7 @@ Today a user can do it by hand (`create` × N, `run` the agent in each, `run` th
 
 1. **Sandboxes.** `race` creates N sandboxes from the base, named `<name>-1` … `<name>-N` (`--name`, default `race`; refused if any of those names exists). Each is an ordinary `create`, so each gets the base's dependency image, the race's `--allow-host` list, and its own `--secret` registration with its own placeholder (the same path `create --secret` and `fork --secret`, b7ace25, already use). `merge <winner>` then merges into the base like any created sandbox.
 2. **Agents.** In each sandbox, `race` runs `sh -c "<agent>"` through the same path as `forkd run` (the daemon when it's up; secrets need it), with `FORKD_RACE_INDEX=k` in the environment so an agent command can vary by index if it wants to (a seed, a model). Output goes to `sandboxes/<name>-k/race/agent.log`, not the terminal.
-3. **Tests.** As soon as a sandbox's agent ends (exit, failure or timeout), `race` runs `sh -c "<test>"` in it, output to `race/test.log`. No barrier: a fast agent is tested while slow ones still work.
+3. **Tests.** As soon as a sandbox's agent ends (exit, failure or timeout), `race` runs `sh -c "<test>"` in a grade sandbox made for it (below), output to `race/test.log`. No barrier: a fast agent is tested while slow ones still work.
 4. **Ranking, the smallest useful rule:**
    1. test passed (exit 0) before test failed or timed out;
    2. then the smaller diff (lines added + removed, from the same tree comparison `forkd diff` uses): a smaller change is less to review and less to break, and among passing results it's the best cheap signal we have;
@@ -20,9 +20,21 @@ Today a user can do it by hand (`create` × N, `run` the agent in each, `run` th
    A sandbox whose agent timed out still has its test run on whatever it left, and ranks by that. No weights, no scores.
 5. **Concurrency.** All N start at once up to `--jobs` (default 8); the rest wait in a queue and start as earlier sandboxes finish their tests. Why 8: agents spend most of their time waiting on a model API, but tests and builds are CPU-heavy, and 8 two-vCPU VMs building at once already keep the M4's 10 cores busy (8 `next build`s: 19.4 s, faster than 8 on the Mac, PERF.md). At N=16 with the default, 8 run, 8 queue; nothing is refused. Memory: each VM's ceiling is 1 GB and it holds what its programs touched (~250 MB after node loads a framework, PERF.md); idle kept VMs are stopped under memory pressure as today.
 6. **Timeouts.** `--agent-timeout` (default 1800 s) and `--test-timeout` (default 600 s). On expiry `race` kills its `forkd run` client; the guest kills the command's process group when its host connection drops (`init.c`, `run_command`), and the daemon stops that sandbox's VM. A timed-out test counts as failed. Status shows which.
-7. **Output.** Plain text. While it runs, one line per event (`race-3: agent done in 92 s (exit 0)`, `race-3: test passed in 4 s`, `race-4: agent timed out after 1800 s`). At the end: a ranked table (rank, sandbox, test, agent time, diff +/−, files changed), the winner's full diff, and two commands: `forkd merge <winner>` and `forkd rm` for the rest. Exit status 0 when at least one test passed, 1 when none did, 2 on a usage error.
+7. **Output.** Plain text. While it runs, one line per event (`race-3: agent done in 92 s (exit 0)`, `race-3: test passed in 4 s`, `race-4: agent timed out after 1800 s`). At the end: a ranked table (rank, sandbox, test, agent time, diff +/−, files changed), the winner's full diff, and two commands: `forkd merge <winner>.grade` and `forkd rm` for the rest. Exit status 0 when at least one test passed, 1 when none did, 2 on a usage error.
 8. **The losers are kept** until the user runs `rm`. Deleting an agent's work is irreversible, and the user may prefer the second-ranked diff or want to read why one failed. `race` prints the `rm` line so cleanup is one paste.
 9. **MCP: left out of M7.** A race runs for minutes; MCP tool calls are synchronous and clients time them out, and an agent that races sub-agents is a work-tree feature (M13). Agents can already `forkd_create`/`forkd_run`/`forkd_diff` sandboxes themselves.
+
+## Clean-room grading (2026-12-29)
+
+The first design ran the test in the agent's own sandbox. `--protect` put named paths back, but everything else stayed: a replaced `node` in the VM's root passed any test. A VM that died during the test was also counted as a failed test.
+
+- The grade sandbox `<name>.grade` is cloned from the snapshot the agent started from (workspace, root image, uppers), as `fork` clones a child.
+- Only the agent's diff is carried over: `race/agent.patch` (`git diff --binary` between the two trees, `.gitignore` respected), applied with `git apply`. Then the `--protect` paths are put back from the snapshot.
+- Its `meta` has no secrets, allowed hosts or agent VM size; it merges into the same target as the agent's sandbox. The merge command names it, so what is merged is what was tested.
+- `race/result` has `agent=` (`exit N`, `timeout`, `sandbox-error`), `test=` (`passed`, `failed`, `timeout`, `sandbox-error`) and, last, `protected_changed=`, the paths under `--protect` the patch touches.
+- If the grade can't be prepared, the reason is in `race/grade.log`, the test is a sandbox error and there is no grade sandbox to merge.
+
+What it doesn't cover is in LIMITS.md, under `forkd race`.
 
 ## Done when (each is a test that fails before the change)
 
@@ -46,6 +58,8 @@ Today a user can do it by hand (`create` × N, `run` the agent in each, `run` th
 6. Docs: README Quickstart and race section, Roadmap, LIMITS.
 
 ## Risks
+
+Written before clean-room grading, above.
 
 - **Ranking can be gamed.** An agent that deletes or weakens the failing test passes with a small diff and wins. `race` doesn't stop that; the table lists files changed per sandbox so a winner that touched test files stands out, and the user reads the diff before merging. (Running the base's own copy of the tests is a later option.)
 - **Flaky tests make the ranking noisy**; `race` runs each test once.

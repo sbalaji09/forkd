@@ -28,7 +28,7 @@ ANTHROPIC_API_KEY=$(cat "$KEYFILE") "$F" race "$OUT/base" -n "$N" \
 
 echo
 printf '%-10s %-14s %-6s %s\n' racer "tests failing" turns cost
-for d in "$FORKD_HOME"/sandboxes/race-*; do
+for d in "$FORKD_HOME"/sandboxes/race-*[0-9]; do
     python3 - "$d" <<'EOF'
 import json, os, re, sys
 d = sys.argv[1]
