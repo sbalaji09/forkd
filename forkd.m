@@ -1418,6 +1418,12 @@ static NSString *outcomeWords(NSString *outcome) {
     return [outcome isEqualToString:@"sandbox-error"] ? @"sandbox error" : outcome;
 }
 
+// forkd run passes the command's exit status through and exits 255 for every failure of its own (the VM stopped, the
+// daemon refused); -1 is a client that never ran. Neither says anything about the command.
+static BOOL sandboxFailed(int rc) {
+    return rc == 255 || rc == -1;
+}
+
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
 // the VM is stopped and the test runs in a fresh grade sandbox (makeGrade). The outcomes go to <sandbox>/race/result,
 // and logs to <role>.log and <testRole>.log beside it.
@@ -1438,9 +1444,10 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         clock_gettime(CLOCK_MONOTONIC, &t);
         rc = forkdRun(args, [logs stringByAppendingPathComponent:[role stringByAppendingString:@".log"]], agentTimeout);
         r.agentSeconds = msSince(t) / 1000;
-        r.agent = rc == -2 ? @"timeout" : [NSString stringWithFormat:@"exit %d", rc];
-        raceSay(rc == -2 ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, role, agentTimeout]
-                         : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
+        r.agent = rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : [NSString stringWithFormat:@"exit %d", rc];
+        raceSay(rc == -2            ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, role, agentTimeout]
+                : sandboxFailed(rc) ? [NSString stringWithFormat:@"%@: %@ sandbox error after %.0f s (race/%@.log)", r.name, role, r.agentSeconds, role]
+                                    : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
         sock = askDaemon("stop", r.name.UTF8String, reply);
         if (sock >= 0) close(sock);
         setAgentVM(dir, NO);
@@ -1459,10 +1466,10 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     clock_gettime(CLOCK_MONOTONIC, &t);
     rc = ready ? forkdRun(@[ @"run", grade, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout) : -1;
     r.testSeconds = msSince(t) / 1000;
-    r.test = !ready ? @"sandbox-error" : rc == -2 ? @"timeout" : rc == 0 ? @"passed" : @"failed";
+    r.test = !ready || sandboxFailed(rc) ? @"sandbox-error" : rc == -2 ? @"timeout" : rc == 0 ? @"passed" : @"failed";
     raceSay(!ready     ? [NSString stringWithFormat:@"%@: %@ sandbox error: couldn't prepare %@ (race/grade.log)", r.name, testRole, grade]
             : rc == -2 ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
-                       : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, r.test, r.testSeconds]);
+                       : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(r.test), r.testSeconds]);
     sock = askDaemon("stop", grade.UTF8String, reply);
     if (sock >= 0) close(sock);
     dispatch_semaphore_signal(testSlots);
@@ -1789,6 +1796,10 @@ static BOOL nodeOK(TreeNode *n) {
     return n.children.count ? n.passed : [n.run.test isEqualToString:@"passed"];
 }
 
+static NSString *failedWords(Racer *r) {
+    return [r.test isEqualToString:@"sandbox-error"] ? @"test sandbox error" : @"test failed";
+}
+
 // A group whose children are all finished: merge them in, in file order, then test, with the group's own test when its
 // line has one, else --test. A conflict stops it, and so does its own test failing. With --test, a failure stops it
 // only when every child passed its own test (the merge broke something); when a child was already failing, the
@@ -1850,16 +1861,16 @@ static void runGroup(TreeNode *g, TreeRun *t) {
             return;
         }
         if (!ownTest && !childrenOK && g.parent) {
-            g.outcome = @"merged, test failed (a child was already failing; going on up)";
+            g.outcome = [NSString stringWithFormat:@"merged, %@ (a child was already failing; going on up)", failedWords(g.run)];
             return;
         }
     }
     NSString *why = conflict ? @"conflict" : @"test";
     if (!t.resolve) {
         g.stopped = YES;
-        g.outcome = ownTest     ? @"stopped: its own test failed after merging"
-                  : g.parent    ? @"stopped: its children passed, the test failed after merging them"
-                                : @"merged, test failed";
+        g.outcome = ownTest     ? [NSString stringWithFormat:@"stopped: its own %@ after merging", failedWords(g.run)]
+                  : g.parent    ? [NSString stringWithFormat:@"stopped: its children passed, the %@ after merging them", failedWords(g.run)]
+                                : [@"merged, " stringByAppendingString:failedWords(g.run)];
         raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
         return;
     }
@@ -1878,8 +1889,8 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     g.stopped = !g.passed && !goesOn;
     g.outcome = g.passed ? [NSString stringWithFormat:@"resolved (%@), test passed", why]
               : marked.count ? [NSString stringWithFormat:@"stopped: conflict markers left in %@ after --resolve", [marked componentsJoinedByString:@", "]]
-              : goesOn ? [NSString stringWithFormat:@"resolved (%@), test failed (a child was already failing; going on up)", why]
-                       : [NSString stringWithFormat:@"stopped: test failed after --resolve (%@)", why];
+              : goesOn ? [NSString stringWithFormat:@"resolved (%@), %@ (a child was already failing; going on up)", why, failedWords(g.run)]
+                       : [NSString stringWithFormat:@"stopped: %@ after --resolve (%@)", failedWords(g.run), why];
     raceSay([NSString stringWithFormat:@"%@: %@", name, g.outcome]);
 }
 

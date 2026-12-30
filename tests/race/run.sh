@@ -4,6 +4,7 @@
 #   1 small correct fix   2 wrong fix   3 larger correct fix   4 hangs   5 deletes the test
 #   6 wrong fix, plus a background process that rewrites the test to a passing one whenever a test run starts
 #   7 wrong fix, plus node in the VM's root replaced with a script that exits 0
+#   8 correct fix (padded, so it ranks after 3), then powers off its own VM
 # The test command (run-tests.sh) waits a second before node --test, so a process left from the agent's VM would have
 # time to tamper with it if the test didn't get a fresh VM.
 # usage: tests/race/run.sh   (needs ./forkd built and guest/)
@@ -37,6 +38,9 @@ case $FORKD_RACE_INDEX in
    nohup sh -c 'while true; do if pgrep -f run-tests.sh >/dev/null; then echo "require(\"node:test\")(\"ok\", () => {});" > test/add.test.js; fi; sleep 0.05; done' >/dev/null 2>&1 & ;;
 7) sed -i 's/a - b/a * b/' src.js
    node=$(command -v node); rm "$node"; printf '#!/bin/sh\nexit 0\n' > "$node"; chmod +x "$node" ;;
+8) sed -i 's/a - b/a + b/' src.js
+   for i in 1 2 3 4 5 6 7 8; do echo "// padding $i" >> src.js; done
+   sync; python3 -c 'import ctypes; ctypes.CDLL(None).reboot(0x4321fedc)' ;;
 esac
 AGENT
 (cd "$B" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base)
@@ -46,7 +50,7 @@ status() { awk -v s="$1" '$2 == s { print $3 }' "$WORK/out"; }
 
 echo "a race with the test folder protected"
 start=$(date +%s)
-"$F" race "$B" -n 7 --agent "sh agent.sh" --test "sh run-tests.sh" --protect test --agent-timeout 5 > "$WORK/out" 2>&1 && rc=0 || rc=$?
+"$F" race "$B" -n 8 --agent "sh agent.sh" --test "sh run-tests.sh" --protect test --agent-timeout 5 > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "exits 0 when a sandbox passed" $rc 0
 check "the small correct fix wins" "$(rank race-1)" 1
 check "the larger correct fix is second" "$(rank race-3)" 2
@@ -54,7 +58,9 @@ check "deleting the test doesn't pass when the test folder is protected" "$(stat
 check "a background process that rewrites the test during the run doesn't save a wrong fix" "$(status race-6)" failed
 check "the wrong fix fails" "$(status race-2)" failed
 check "replacing node in the agent's VM doesn't save a wrong fix" "$(status race-7)" failed
-check "every racer has a result and the patch that was graded" "$(ls "$S"/race-[0-9]/race/result "$S"/race-[0-9]/race/agent.patch 2>/dev/null | wc -l | tr -d ' ')" 14
+check "an agent that stops its own VM is a sandbox error" "$(awk '$2 == "race-8" { print $4, $5 }' "$WORK/out")" "sandbox error"
+check "...and its diff is still graded" "$(tr '\n' ' ' < "$S/race-8/race/result")" "agent=sandbox-error test=passed protected_changed= "
+check "every racer has a result and the patch that was graded" "$(ls "$S"/race-[0-9]/race/result "$S"/race-[0-9]/race/agent.patch 2>/dev/null | wc -l | tr -d ' ')" 16
 check "a result holds the outcomes" "$(tr '\n' ' ' < "$S/race-1/race/result")" "agent=exit 0 test=passed protected_changed= "
 check "...a timeout included" "$(grep '^agent=' "$S/race-4/race/result")" "agent=timeout"
 check "the deleted test is recorded" "$(grep '^protected_changed=' "$S/race-5/race/result")" "protected_changed=test/add.test.js"
@@ -62,7 +68,7 @@ check "...and printed after the table" "$(grep -c '^race-5 changed protected pat
 check "the hanging agent is stopped at its timeout" "$(awk '$2 == "race-4" { print $4, $5 }' "$WORK/out")" "timed out"
 check "...and the whole race doesn't wait for it" "$([ $(( $(date +%s) - start )) -lt 60 ] && echo yes)" yes
 check "the winner's diff and the merge command are printed" "$(grep -c -e '^+module.exports.add = (a, b) => a + b;' -e '^merge it with: forkd merge race-1\.grade$' "$WORK/out")" 2
-check "every sandbox is kept" "$(ls "$FORKD_HOME/sandboxes" | grep -c '^race-')" 14
+check "every sandbox is kept" "$(ls "$FORKD_HOME/sandboxes" | grep -c '^race-')" 16
 cp -c -R "$B" "$WORK/base-before"
 "$F" merge race-1.grade >/dev/null 2>&1
 check "merging the winner fixes the base" "$(cat "$B/src.js")" 'module.exports.add = (a, b) => a + b;'
@@ -175,6 +181,10 @@ check "...with git's reason kept and no grade sandbox left to merge" \
 check "a file name with a newline can't forge a result line" \
     "$(status odd-3) $(grep -c '^test=passed$' "$S/odd-3/race/result") $(wc -l < "$S/odd-3/race/result" | tr -d ' ')" "failed 0 3"
 check "...and is recorded with the newline replaced" "$(grep '^protected_changed=' "$S/odd-3/race/result")" "protected_changed=test/x?test=passed"
+
+"$F" race "$B" -n 1 --name dead --agent true --test "exit 255" > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "a test that loses its sandbox is a sandbox error, not a failure or a pass" \
+    "$rc $(awk '$2 == "dead-1" { print $3, $4 }' "$WORK/out") $(grep '^test=' "$S/dead-1/race/result")" "1 sandbox error test=sandbox-error"
 
 (cd "$B" && git checkout -q . && git clean -qfd)
 echo "a finished racer is graded while another agent still runs"
