@@ -227,7 +227,7 @@ These block real use or are already broken:
 - [ ] **A guest that restarts (rather than powers off) isn't noticed.** `reboot` with the restart code leaves `forkd run` waiting until the agent's or test's timeout, and it is reported as a timeout.
 - [ ] **Changes git doesn't see don't reach grading**: `node_modules` and other ignored files, empty folders, the files of nested git repositories, and commits the agent made in the workspace's own `.git` (their files do, the history doesn't). An agent that legitimately installed a package without changing `package.json`, or wrote an ignored config file the test reads, fails.
 - [ ] **The test has no network or secrets.** A test that needs a registry, an API or a key fails, even with `--allow-host` and `--secret` on the race.
-- [ ] **Ignored files in the grade come from the starting snapshot**, which a `create` may share with an earlier one, so they can be older than the base's (see the shared-snapshot limits above).
+- [ ] **Ignored files, and files in nested git repositories, come from the starting snapshot in a grade**, which a `create` may share with an earlier one, so a test can see older ones than the agent did (see the shared-snapshot limits above).
 - [x] **An agent could turn a failure into an excluded run**: several things it could do to its workspace gave `test=sandbox-error`, and a FIFO hung the race for good. Fixed 2026-12-30: each is now graded or is `test=failed`, with the reason in `race/grade.log` and no `<name>.grade` to merge. Tried one by one:
 
   | What the agent leaves | Outcome |
@@ -241,14 +241,17 @@ These block real use or are already broken:
   | a nested repository without commits; a file or folder without read permission | failed |
   | a FIFO anywhere (git waits forever on one it opens); a path too long for the Mac (git leaves it out with a warning) | failed |
   | `working-tree-encoding` attributes git can't honour; names such as `git~1`, `.git.` or `.g\u200cit` | failed |
-  | a link to a device, such as `/dev/zero` (git would read it without end) | failed |
+  | a nested repository whose files lead to a device such as `/dev/zero` | failed |
 
   `forkd diff` and `merge` refuse the unreadable ones too. Not covered: a huge sparse file, which git reads in full, so grading takes as long as that does; as a ref inside a nested `.git` it is read into the Mac's memory.
 - [ ] **A file the agent stopped ignoring, graded, can still be refused by `merge`** when the repo or parent sandbox has its own ignored file of that name, since `git apply` won't overwrite it. In a tree the group then stops.
 - [ ] **A case-only rename** (`Foo.js` to `foo.js`) isn't carried into the grade or a merge; the file's contents are. Git treats the two as one file on a case-insensitive Mac disk.
 - [ ] **A `.gitattributes` with `text` or `eol` rules still changes line endings** in files the diff touches, as git does on any checkout.
-- [x] **Git on the Mac ran under your git config, over files a VM wrote.** Depending on the config it could run a file from the workspace (`core.hooksPath`, `core.fsmonitor`), miss an edit (`core.fsmonitor`, `core.checkStat`) or merge a file as a filter stores it. Fixed 2026-12-30: diffs for grading, and merges, ignore your git config, except your global ignore file (`core.excludesFile`). So files under Git LFS are compared and merged as they are on disk, not as pointers.
-- [x] **An agent could run commands on the Mac when the base holds a nested git repository or submodule with a commit**, through that repository's config, on a grade, `forkd diff` or `forkd merge` (from c02603a, 2026-12-29). Fixed 2026-12-30: git no longer looks inside one.
+- [x] **Git on the Mac ran under your git config, over files a VM wrote.** Depending on the config it could run a file from the workspace (`core.hooksPath`, `core.fsmonitor`), miss an edit (`core.fsmonitor`, `core.checkStat`) or merge a file as a filter stores it. Fixed 2026-12-30: when it reads or writes a workspace, git gets none of your git config or `GIT_*` variables, except your global ignore file (`core.excludesFile`). So files under Git LFS are compared and merged as they are on disk, not as pointers.
+- [x] **An agent could run commands on the Mac when the base holds a nested git repository or submodule with a commit**, through that repository's config, on a grade, `forkd diff` or `forkd merge` (from c02603a, 2026-12-29). Fixed 2026-12-30: git no longer looks inside one, and it runs in a macOS sandbox (`sandbox-exec`) that keeps it from starting any other program, writing outside forkd's own folders (and the folder a merge writes to), reading devices or using the network.
+- [ ] **`create`, `diff`, `merge`, `race` and `tree` need `sandbox-exec`**, which macOS doesn't allow inside another sandbox: run from an app or agent that is itself sandboxed, git can't read any workspace and they fail. Apple marks `sandbox-exec` deprecated, without a replacement for a command-line tool.
+- [ ] **A nested `.git` file can point at another repository on the Mac** (`gitdir: <path>`), and the diff then shows that repository's current commit hash, nothing else of it.
+- [ ] **Edits inside a nested git repository don't show in a diff**, and merging a new one leaves an empty folder: only the commit it is at is compared.
 - [ ] **A base that can't be graded is refused before any agent runs**: a nested git repository without commits, a FIFO, a folder git can't read, or a link on the way to a `--protect` path. Before 2026-12-30 such a race ran.
 - [ ] **The winner's diff and the file names in the table are printed as the agent wrote them**, so they can hold terminal escape sequences.
 - [ ] **Each racer and tree node keeps a second sandbox** until `rm`; the printed `rm` command includes them. Clones share blocks, but not the files' metadata: a race of 8 took 63 MB instead of 35 MB on a 5,000-file base (PERF.md).

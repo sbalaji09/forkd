@@ -385,6 +385,7 @@ static int cmdInit(int argc, char *argv[]) {
 }
 
 static int removeTree(NSString *path);
+static BOOL initRepo(NSString *gitDir);
 static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index);
 static NSArray<NSString *> *listNames(NSString *subdir);
 
@@ -458,8 +459,7 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
     NSString *gitDir = [forkdHome() stringByAppendingPathComponent:@"git"];
     NSString *index = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/create-%d.index", getpid()]];
     [fm createDirectoryAtPath:index.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-    char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
-    BOOL haveGit = isDirectory(gitDir.UTF8String) || runIn(forkdHome(), init, NULL, YES) == 0;
+    BOOL haveGit = isDirectory(gitDir.UTF8String) || initRepo(gitDir);
 
     NSString *newestIndex = nil;
     NSDate *newest = nil;
@@ -982,14 +982,65 @@ static NSString *runCapture(NSString *dir, char *argv[], char *envp[], int *stat
     return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
-// The environment for git over a workspace: without the user's git config, which could make git run files a VM wrote
-// (core.hooksPath, core.fsmonitor), miss changes (core.checkStat) or carry files over altered (filters, autocrlf).
+// The environment for git over a workspace: without the user's git settings, which could make git miss changes
+// (core.checkStat), carry files over altered (filters, autocrlf) or run files a VM wrote (core.hooksPath).
 static char **quietGitEnv(NSDictionary<NSString *, NSString *> *vars, NSUInteger *count) {
     NSMutableDictionary *all = [vars mutableCopy];
     all[@"GIT_CONFIG_GLOBAL"] = @"/dev/null";
     all[@"GIT_CONFIG_NOSYSTEM"] = @"1";
+    all[@"GIT_LITERAL_PATHSPECS"] = @"1";
     *count = all.count;
-    return envWith(all);
+    char **envp = envWith(all), **keep = envp + all.count;
+    for (char **e = keep; *e; e++) {
+        if (strncmp(*e, "GIT_", 4) != 0) *keep++ = *e;
+    }
+    *keep = NULL;
+    return envp;
+}
+
+// without the user's template, whose hooks and ignore rules would come with it
+static BOOL initRepo(NSString *gitDir) {
+    NSUInteger vars;
+    char **envp = quietGitEnv(@{}, &vars);
+    char *init[] = { "git", "init", "-q", "--bare", "--template=", (char *)gitDir.UTF8String, NULL };
+    BOOL ok = runIn(forkdHome(), init, envp, YES) == 0;
+    freeEnv(envp, vars);
+    return ok;
+}
+
+// Runs git with args in workTree, whose files a VM may have written, and returns its exit status. macOS's own sandbox
+// holds it, so whatever those files get git to do, it can't start another program, write outside forkd's folders (and
+// workTree, for apply), use the network, or read a device such as /dev/zero into memory. Output goes to *text when text
+// isn't NULL, else to log, or nowhere when that is -1.
+static int confinedGit(NSString *workTree, BOOL writes, NSArray<NSString *> *args, char *envp[], int log, NSString **text) {
+    static NSString *program;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char *get[] = { "git", "--exec-path", NULL };
+        char real[PATH_MAX];
+        NSString *found = [runCapture(@"/", get, NULL, NULL) stringByAppendingPathComponent:@"git"];
+        if (found && realpath(found.UTF8String, real)) program = @(real);
+    });
+    char home[PATH_MAX], tree[PATH_MAX];
+    if (!program || !realpath(forkdHomePath(), home) || !realpath(workTree.UTF8String, tree)) return -1;
+    NSString *profile = @"(version 1)(allow default)(deny network*)"
+                         "(deny process-exec*)(allow process-exec* (literal (param \"GIT\")))"
+                         "(deny file-read* (subpath \"/dev\"))(allow file-read* (literal \"/dev/null\"))"
+                         "(deny file-write*)(allow file-write* (literal \"/dev/null\") (subpath (param \"TMP\")) (subpath (param \"STORE\")))";
+    if (writes) profile = [profile stringByAppendingString:@"(allow file-write* (subpath (param \"TREE\")))"];
+    NSArray<NSString *> *all = [@[ @"/usr/bin/sandbox-exec", @"-D", [@"GIT=" stringByAppendingString:program],
+                                   @"-D", [NSString stringWithFormat:@"TMP=%s/tmp", home], @"-D", [NSString stringWithFormat:@"STORE=%s/git", home],
+                                   @"-D", [NSString stringWithFormat:@"TREE=%s", tree], @"-p", profile,
+                                   program ] arrayByAddingObjectsFromArray:args];
+    char **argv = calloc(all.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < all.count; i++) argv[i] = (char *)all[i].UTF8String;
+    int rc = -1;
+    pid_t pid;
+    if (text) *text = runCapture(workTree, argv, envp, &rc);
+    else if (log < 0) rc = runIn(workTree, argv, envp, YES);
+    else if (spawnIn(workTree, argv, envp, log, log, &pid) == 0) rc = waitFor(pid);
+    free(argv);
+    return rc;
 }
 
 // the one user setting that has to count: files their global ignore file names never reach a diff or a merge. nil when
@@ -1005,49 +1056,52 @@ static NSString *userExcludes(void) {
     return setting;
 }
 
+// The tree of workTree's files, by way of index. Nested repositories index already has are taken out of it first: for
+// one that is tracked, git add runs git status inside it, under a config a VM could write. They are then recorded again
+// without a look inside, ignored since or not.
 static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) {
     NSUInteger vars;
     char **envp = quietGitEnv(@{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index }, &vars);
-    NSString *excludes = userExcludes();
-    char *plain[] = { "git", "add", "-A", NULL }, *excluding[] = { "git", "-c", (char *)excludes.UTF8String, "add", "-A", NULL };
-    char **add = excludes ? excluding : plain;
-    char *writeTree[] = { "git", "write-tree", "--missing-ok", NULL };
-    NSString *tree = nil;
-    if (runIn(workTree, add, envp, YES) == 0) {
-        mark("add");
-        tree = runCapture(workTree, writeTree, envp, NULL);
-        mark("writetree");
+    NSMutableArray<NSString *> *nested = [NSMutableArray array];
+    BOOL ok = YES;
+    if (access(index.UTF8String, F_OK) == 0) {
+        NSString *entries; // "<mode> <hash> <stage>\t<path>", NUL-separated
+        ok = confinedGit(workTree, NO, @[ @"ls-files", @"-s", @"-z" ], envp, -1, &entries) == 0 && entries;
+        for (NSString *entry in [entries componentsSeparatedByString:@"\0"]) {
+            // literally: by default a tab before a combining accent isn't found
+            NSRange tab = [entry rangeOfString:@"\t" options:NSLiteralSearch];
+            if (!ok || ![entry hasPrefix:@"160000 "]) continue;
+            NSString *path = [entry substringFromIndex:NSMaxRange(tab)];
+            ok = confinedGit(workTree, NO, @[ @"update-index", @"--force-remove", @"--", path ], envp, -1, NULL) == 0;
+            [nested addObject:path];
+        }
     }
+    NSString *excludes = userExcludes();
+    ok = ok && confinedGit(workTree, NO, [excludes ? @[ @"-c", excludes ] : @[] arrayByAddingObjectsFromArray:@[ @"add", @"-A" ]], envp, -1, NULL) == 0;
+    for (NSString *path in nested) {
+        struct stat st;
+        NSString *repo = [[workTree stringByAppendingPathComponent:path] stringByAppendingPathComponent:@".git"];
+        if (ok && lstat(repo.UTF8String, &st) == 0) ok = confinedGit(workTree, NO, @[ @"add", @"-f", @"--", path ], envp, -1, NULL) == 0;
+    }
+    mark("add");
+    NSString *tree = nil;
+    if (ok && confinedGit(workTree, NO, @[ @"write-tree", @"--missing-ok" ], envp, -1, &tree) != 0) tree = nil;
+    mark("writetree");
     freeEnv(envp, vars);
     if (!tree) fprintf(stderr, "forkd: git couldn't read %s\n", workTree.UTF8String);
     return tree;
 }
 
 // The tree of a folder that started as the one indexed in originalIndex. Starting from that index keeps a file tracked
-// when an ignore rule added since covers it, as in any repository; from an empty one it would look deleted. Nested
-// repositories are taken out of it: for one that is tracked, git add runs git status inside it, under a config a VM
-// could write, which can name commands to run on the Mac. git add then records them again without looking inside.
+// when an ignore rule added since covers it, as in any repository; from an empty one it would look deleted.
 static NSString *gitTreeSince(NSString *gitDir, NSString *originalIndex, NSString *workTree, NSString *index) {
     [NSFileManager.defaultManager removeItemAtPath:index error:nil];
     [NSFileManager.defaultManager copyItemAtPath:originalIndex toPath:index error:nil];
-    NSUInteger vars;
-    char **envp = quietGitEnv(@{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index }, &vars);
-    char *list[] = { "git", "ls-files", "-s", "-z", NULL };
-    NSString *entries = runCapture(workTree, list, envp, NULL); // "<mode> <hash> <stage>\t<path>", NUL-separated
-    BOOL ok = entries != nil;
-    for (NSString *entry in [entries componentsSeparatedByString:@"\0"]) {
-        if (!ok || ![entry hasPrefix:@"160000 "]) continue;
-        NSString *path = [entry substringFromIndex:[entry rangeOfString:@"\t"].location + 1];
-        char *drop[] = { "git", "update-index", "--force-remove", "--", (char *)path.UTF8String, NULL };
-        ok = runIn(workTree, drop, envp, YES) == 0;
-    }
-    freeEnv(envp, vars);
-    return ok ? gitTree(gitDir, workTree, index) : nil;
+    return gitTree(gitDir, workTree, index);
 }
 
 // Whether git can read all of a folder a VM wrote. git add leaves out what's under a folder it can't list or a path too
-// long for the Mac, saying only a warning, waits forever on a FIFO it opens (.gitignore, a nested .git/HEAD), and reads
-// a nested repository's refs whole, so one that is a link to /dev/zero takes all the Mac's memory.
+// long for the Mac, saying only a warning, and waits forever on a FIFO it opens (.gitignore, a nested .git/HEAD).
 static BOOL gitReadable(NSString *folder) {
     char *paths[] = { (char *)folder.UTF8String, NULL };
     FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
@@ -1056,19 +1110,10 @@ static BOOL gitReadable(NSString *folder) {
     FTSENT *entry;
     errno = 0;
     while (ok && (entry = fts_read(fts))) {
-        BOOL fifo = entry->fts_info == FTS_DEFAULT && S_ISFIFO(entry->fts_statp->st_mode), device = NO;
-        if (entry->fts_info == FTS_SL) {
-            char to[PATH_MAX];
-            struct stat st;
-            ssize_t n = readlink(entry->fts_path, to, sizeof to - 1);
-            to[n > 0 ? n : 0] = '\0';
-            // links to these are common in repos that log to a container's output, and reading them ends at once
-            BOOL harmless = !strcmp(to, "/dev/null") || !strcmp(to, "/dev/stdout") || !strcmp(to, "/dev/stderr");
-            device = !harmless && stat(entry->fts_path, &st) == 0 && (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode) || S_ISFIFO(st.st_mode));
-        }
-        if (fifo || device || entry->fts_info == FTS_DNR || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS) {
+        BOOL fifo = entry->fts_info == FTS_DEFAULT && S_ISFIFO(entry->fts_statp->st_mode);
+        if (fifo || entry->fts_info == FTS_DNR || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS) {
             fprintf(stderr, "forkd: git can't read %s: %s\n", printable(@(entry->fts_path) ?: @"?").UTF8String,
-                    fifo ? "a FIFO" : device ? "a link to a device" : strerror(entry->fts_errno));
+                    fifo ? "a FIFO" : strerror(entry->fts_errno));
             ok = NO;
         }
     }
@@ -1077,14 +1122,16 @@ static BOOL gitReadable(NSString *folder) {
     return ok;
 }
 
-// git apply, on files a VM could write: with forkd's own repository as GIT_DIR git doesn't look for one there, whose
-// config can name commands to run on the Mac, and still follows the workspace's .gitattributes, as gitTree did
+// git apply. With forkd's own repository as GIT_DIR git doesn't read one a VM wrote, and still follows the workspace's
+// .gitattributes, as gitTree did. Those go first, since a rule and a file it covers may come in the same patch; the check
+// before keeps a patch that doesn't apply from being half applied.
 static int applyPatch(NSString *gitDir, NSString *workTree, NSString *patch, int log) {
     NSUInteger vars;
     char **envp = quietGitEnv(@{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree }, &vars);
-    char *apply[] = { "git", "apply", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
-    pid_t pid;
-    int rc = spawnIn(workTree, apply, envp, log, log, &pid) == 0 ? waitFor(pid) : -1;
+    int rc = 0;
+    for (NSString *step in @[ @"--check", @"--include=*.gitattributes", @"--exclude=*.gitattributes" ]) {
+        if (rc == 0) rc = confinedGit(workTree, YES, @[ @"apply", @"--whitespace=nowarn", step, patch ], envp, log, NULL);
+    }
     freeEnv(envp, vars);
     return rc;
 }
@@ -1100,8 +1147,7 @@ static NSString *tempRepo(void) {
         return nil;
     }
     NSString *gitDir = [@(unique) stringByAppendingPathComponent:@"repo.git"];
-    char *init[] = { "git", "init", "-q", "--bare", (char *)gitDir.UTF8String, NULL };
-    if (runIn(@(unique), init, NULL, YES) != 0) {
+    if (!initRepo(gitDir)) {
         removeTree(@(unique));
         return nil;
     }
@@ -1267,7 +1313,7 @@ static int cmdMerge(int argc, char *argv[]) {
     NSString *baseTree, *oursTree, *theirsTree, *b, *o, *t, *merged;
     NSString *baseIndex = [tmp stringByAppendingPathComponent:@"base.index"];
     int status = -1;
-    if (!git(@[ @"init", @"-q", @"--bare", gitDir ], NULL) ||
+    if (!initRepo(gitDir) ||
         !(baseTree = gitTree(gitDir, original, baseIndex)) ||
         !(oursTree = gitTreeSince(gitDir, baseIndex, target, [tmp stringByAppendingPathComponent:@"ours.index"])) ||
         !(theirsTree = gitTreeSince(gitDir, baseIndex, workspace, [tmp stringByAppendingPathComponent:@"theirs.index"]))) {

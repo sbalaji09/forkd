@@ -43,7 +43,9 @@ static int orderedSpawnp(pid_t *pid, const char *file, const posix_spawn_file_ac
                          const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
     static atomic_int seen;
     // race also reads its starting point with git, before any agent
-    if (started && argv[1] && !strcmp(argv[1], "write-tree") && !atomic_exchange(&seen, 1)) {
+    int tree = 0;
+    for (int i = 1; argv[i]; i++) tree |= !strcmp(argv[i], "write-tree");
+    if (started && tree && !atomic_exchange(&seen, 1)) {
         piped = 1;
         await(&spawned);
         if (spawned) close(open(getenv("OVERLAP"), O_WRONLY | O_CREAT, 0644));

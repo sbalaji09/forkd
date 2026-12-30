@@ -113,11 +113,47 @@ edit "$S/n-2/workspace/sub/s" 's/s/changed/'
 check "a nested repository turned into plain files shows its edits" "$(grep -c '^+changed$' "$WORK/out")" 1
 "$F" create "$WORK/r1" --name dev >/dev/null 2>&1
 (cd "$S/dev/workspace" && git init -q sub && ln -s /dev/zero sub/.git/refs/heads/main && printf 'ref: refs/heads/main\n' > sub/.git/HEAD && ln -s /dev/stdout log)
-perl -e 'alarm 10; exec @ARGV' sh -c 'ulimit -t 5; exec "$@"' sh "$F" diff dev > "$WORK/out" 2>&1
-check "a link to an endless device is refused, not read" "$(grep -c "git can't read .*sub/.git/refs/heads/main" "$WORK/out")" 1
+perl -e 'alarm 10; exec @ARGV' sh -c 'ulimit -t 1; exec "$@"' sh "$F" diff dev > "$WORK/out" 2>&1
+check "a link to an endless device is refused, not read" "$(grep -c "git couldn't read" "$WORK/out")" 1
+rm -rf "$S/dev/workspace/sub/.git/refs/heads"
+ln -s / "$S/dev/workspace/sub/.git/refs/heads"
+printf 'ref: refs/heads/dev/zero\n' > "$S/dev/workspace/sub/.git/HEAD"
+sh -c 'ulimit -t 1; exec "$@"' sh /usr/bin/time -l "$F" diff dev > "$WORK/out" 2>&1
+check "...nor one reached through a link to a folder" \
+    "$(grep -c "git couldn't read" "$WORK/out") $(awk '/maximum resident/ { print ($1 < 500000000) }' "$WORK/out")" "1 1"
 rm -rf "$S/dev/workspace/sub"
 "$F" diff dev > "$WORK/out" 2>&1; rc=$?
 check "...and a link to /dev/stdout is an ordinary change" "$rc $(grep -c '^+/dev/stdout' "$WORK/out")" "1 1"
+
+repo r6
+nested() { mkdir -p "$1" && (cd "$1" && git init -q && echo s > s && commit nested); }
+combining=$(printf '\314\201c')
+nested "$WORK/r6/sub"
+nested "$WORK/r6/$combining"
+git -C "$WORK/r6/sub" config core.hooksPath .husky
+"$F" create "$WORK/r6" --name i >/dev/null 2>&1
+"$F" fork i -n 1 >/dev/null 2>&1
+printf 'sub/\n' >> "$S/i/workspace/.gitignore"
+"$F" diff i > "$WORK/out" 2>&1; rc=$?
+check "a nested repository the agent ignores isn't deleted, whatever another is called" "$rc $(grep -c '^diff --git' "$WORK/out")" "1 1"
+rm -rf "$S/i-1/workspace/sub"
+mkdir -p "$S/i-1/workspace/sub/.husky"
+printf '#!/bin/sh\ntouch %s/ran-create\n' "$WORK" > "$S/i-1/workspace/sub/.husky/post-index-change"
+chmod +x "$S/i-1/workspace/sub/.husky/post-index-change"
+"$F" merge i-1 >/dev/null 2>&1
+"$F" merge i >/dev/null 2>&1
+cp -R "$S/i-1/workspace/sub/.husky" "$WORK/r6/sub/"
+touch "$WORK/r6/sub/s"
+"$F" create "$WORK/r6" --name i2 >/dev/null 2>&1; rc=$?
+check "create runs no hook of a nested repository in the base" "$rc $([ -e "$WORK/ran-create" ] || echo none)" "0 none"
+repo r7
+"$F" create "$WORK/r7" --name w >/dev/null 2>&1
+printf '*.u working-tree-encoding=UTF-16LE\n*.bat text eol=crlf\n' > "$S/w/workspace/.gitattributes"
+printf 'a\0b\0\n\0' > "$S/w/workspace/b.u"
+printf 'a\r\nb\r\n' > "$S/w/workspace/b.bat"
+"$F" merge w > "$WORK/out" 2>&1; rc=$?
+check "a file merges as it is under a rule that comes with it" \
+    "$rc $(cmp -s "$S/w/workspace/b.u" "$WORK/r7/b.u" && cmp -s "$S/w/workspace/b.bat" "$WORK/r7/b.bat" && echo same)" "0 same"
 
 echo "your git settings"
 repo r5
@@ -160,6 +196,21 @@ check "...the line endings .gitattributes asks for" "$(printf 'a\r\nB\r\n' | cmp
 check "...and files as they are, not as a filter stores them" "$(cat "$WORK/r5/new.x" "$WORK/r5/old.x" | tr '\n' ' ')" "fresh X "
 check "...but not what your global ignore file names" "$([ -e "$WORK/r5/b.mine" ] || echo none)" none
 check "...and runs no hook from the workspace" "$([ -e "$WORK/ran-hook" ] || echo none)" none
+
+repo r8
+"$F" create "$WORK/r8" --name v >/dev/null 2>&1
+W=$S/v/workspace
+edit "$W/f" 's/^4$/FOUR/'
+echo log > "$W/x.log"
+mkdir -p "$W/.hk" "$WORK/template/hooks" "$WORK/template/info"
+printf '#!/bin/sh\ntouch %s/ran-env\n' "$WORK" > "$W/.hk/post-index-change"
+cp "$W/.hk/post-index-change" "$WORK/template/hooks/"
+chmod +x "$W/.hk/post-index-change" "$WORK/template/hooks/post-index-change"
+echo '*.log' > "$WORK/template/info/exclude"
+GIT_EXTERNAL_DIFF=/bin/echo GIT_DIFF_OPTS=-u0 GIT_TEMPLATE_DIR=$WORK/template \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.hk "$F" merge v > "$WORK/out" 2>&1; rc=$?
+check "git's environment variables don't change a merge either" "$rc $(lines "$WORK/r8/f")$(cat "$WORK/r8/x.log")" "0 1 2 3 FOUR 5 6 log"
+check "...or run a hook" "$([ -e "$WORK/ran-env" ] || echo none)" none
 
 echo "gc while a diff runs"
 mkdir -p "$FORKD_HOME/tmp/diff-$$.live" "$FORKD_HOME/git/objects"
