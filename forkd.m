@@ -780,6 +780,23 @@ static int cmdCheckpoint(int argc, char *argv[]) {
     return 0;
 }
 
+// A new sandbox's files as the snapshot has them: the workspace and the disk images. Its meta is the caller's to write.
+static int cloneSnapshot(NSString *snapshot, NSString *dir) {
+    NSString *from = snapshotDir(snapshot);
+    if (cloneInto([from stringByAppendingPathComponent:@"workspace"], dir) != 0) return -1;
+    NSString *root = [from stringByAppendingPathComponent:@"root.img"];
+    if (access(root.UTF8String, F_OK) == 0 && clonefile(root.UTF8String, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
+        fprintf(stderr, "forkd: cloning %s: %s\n", root.UTF8String, strerror(errno));
+        removeTree(dir);
+        return -1;
+    }
+    if (cloneUppers(from, dir, readMeta(from, @"deps") != nil) != 0) {
+        removeTree(dir);
+        return -1;
+    }
+    return 0;
+}
+
 static int cmdFork(int argc, char *argv[]) {
     const char *parent = NULL;
     int count = 1;
@@ -827,7 +844,6 @@ static int cmdFork(int argc, char *argv[]) {
         fprintf(stderr, "forkd: no sandbox or checkpoint named '%s'\n", source);
         return 2;
     }
-    NSString *snapWorkspace = [snapshotDir(snapshot) stringByAppendingPathComponent:@"workspace"];
 
     int next = 1;
     __block int made = 0;
@@ -842,17 +858,7 @@ static int cmdFork(int argc, char *argv[]) {
             child = [NSString stringWithFormat:@"%s-%d", parent, next++];
         } while ([fm fileExistsAtPath:sandboxDir(child)]);
         NSString *childDir = sandboxDir(child);
-        if (cloneInto(snapWorkspace, childDir) != 0) return fail();
-        NSString *snapRoot = [snapshotDir(snapshot) stringByAppendingPathComponent:@"root.img"];
-        if (access(snapRoot.UTF8String, F_OK) == 0 && clonefile(snapRoot.UTF8String, [childDir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
-            fprintf(stderr, "forkd: cloning %s: %s\n", snapRoot.UTF8String, strerror(errno));
-            removeTree(childDir);
-            return fail();
-        }
-        if (cloneUppers(snapshotDir(snapshot), childDir, readMeta(snapshotDir(snapshot), @"deps") != nil) != 0) {
-            removeTree(childDir);
-            return fail();
-        }
+        if (cloneSnapshot(snapshot, childDir) != 0) return fail();
         NSString *vm = vmMeta(snapshotDir(snapshot));
         if (![vm containsString:@"allow="]) {
             NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
