@@ -1468,6 +1468,7 @@ static void raceSay(NSString *line) {
 @interface Racer : NSObject
 @property NSString *name;
 @property NSString *agent, *test; // outcomes, as race/result has them
+@property NSString *passes;       // the test summary's passing count, nil when its log has none
 @property int index, added, removed;
 @property double agentSeconds, testSeconds;
 @property NSArray<NSString *> *files, *protectedChanged;
@@ -1741,10 +1742,11 @@ static NSString *testGrade(NSString *name, NSString *test, NSString *log, int ti
 
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
 // the VM is stopped and the test runs in a throwaway copy of a fresh grade sandbox (gradeAgent, testGrade). The
-// outcomes go to <sandbox>/race/result, and logs to <role>.log and <testRole>.log beside it.
+// outcomes go to <sandbox>/race/result, and logs to <role>.log and <testRole>.log beside it. With expectPasses, a test
+// that exits 0 has passed only when its summary counts that many passes and no failure: code it imports can end it early.
 static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSString *> *env, int agentTimeout,
                           NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect,
-                          dispatch_semaphore_t agentSlots, dispatch_semaphore_t testSlots) {
+                          int expectPasses, dispatch_semaphore_t agentSlots, dispatch_semaphore_t testSlots) {
     NSString *dir = sandboxDir(r.name), *logs = [dir stringByAppendingPathComponent:@"race"];
     [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
     struct timespec t;
@@ -1773,13 +1775,30 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     NSString *outcome = gradeAgent(r.name, protect, changed);
     BOOL graded = !outcome;
     r.protectedChanged = changed;
+    r.passes = nil;
     if (graded) {
         double seconds = 0;
-        outcome = testGrade(r.name, test, [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout, &seconds);
+        NSString *log = [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]];
+        outcome = testGrade(r.name, test, log, testTimeout, &seconds);
         r.testSeconds = seconds;
         if (outcome) {
-            raceSay([outcome isEqualToString:@"timeout"] ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
-                    : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(outcome), seconds]);
+            TestSummary summary = testSummary(log);
+            if (summary.found) r.passes = [NSString stringWithFormat:@"%ld", summary.passed];
+            NSString *line = [outcome isEqualToString:@"timeout"] ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
+                             : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(outcome), seconds];
+            if (expectPasses && [outcome isEqualToString:@"passed"] && !(summary.found && !summary.failed && summary.passed == expectPasses)) {
+                outcome = @"failed";
+                NSString *why = [NSString stringWithFormat:@"%@, not %d passed",
+                                 summary.found ? [NSString stringWithFormat:@"%ld passed and %ld failed", summary.passed, summary.failed]
+                                               : @"no test summary", expectPasses];
+                FILE *grade = fopen([logs stringByAppendingPathComponent:@"grade.log"].UTF8String, "a");
+                if (grade) {
+                    fprintf(grade, "%s: %s\n", testRole.UTF8String, why.UTF8String);
+                    fclose(grade);
+                }
+                line = [NSString stringWithFormat:@"%@: %@ failed: %@ (race/grade.log)", r.name, testRole, why];
+            }
+            raceSay(line);
         }
     }
     if (!graded || !outcome) {
@@ -1790,8 +1809,8 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     r.test = outcome;
     dispatch_semaphore_signal(testSlots);
     // protected_changed holds file names the agent chose, so it is the last line
-    NSString *result = [NSString stringWithFormat:@"%@test=%@\nprotected_changed=%@\n",
-                        agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, [changed componentsJoinedByString:@","]];
+    NSString *result = [NSString stringWithFormat:@"%@test=%@\npasses=%@\nprotected_changed=%@\n",
+                        agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, r.passes ?: @"", [changed componentsJoinedByString:@","]];
     [result writeToFile:[logs stringByAppendingPathComponent:@"result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
@@ -1833,7 +1852,7 @@ static void diffStats(Racer *r) {
 
 static int cmdRace(int argc, char *argv[]) {
     const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
-    int count = 0, jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600;
+    int count = 0, jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600, expect = 0;
     NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -1847,6 +1866,9 @@ static int cmdRace(int argc, char *argv[]) {
         else if (strcmp(a, "--test-jobs") == 0) testJobs = atoi(argv[++i]);
         else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
+        else if (strcmp(a, "--expect-passes") == 0) {
+            if ((expect = atoi(argv[++i])) < 1) return usage();
+        }
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
         else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
         else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
@@ -1931,7 +1953,7 @@ static int cmdRace(int argc, char *argv[]) {
     for (Racer *r in racers) {
         dispatch_group_async(group, queue, ^{
             agentThenTest(r, @"agent", @(agent), @[ [NSString stringWithFormat:@"FORKD_RACE_INDEX=%d", r.index] ], agentTimeout,
-                          @"test", @(test), testTimeout, protect, agentSlots, testSlots);
+                          @"test", @(test), testTimeout, protect, expect, agentSlots, testSlots);
         });
     }
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
@@ -2262,7 +2284,7 @@ static NSString *taskForDisplay(NSString *text) {
 @interface TreeRun : NSObject
 @property NSString *agent, *test, *resolve;
 @property NSArray<NSString *> *protect;
-@property int agentTimeout, testTimeout;
+@property int agentTimeout, testTimeout, expectPasses; // expectPasses is --test's count, not a node's own test's
 @property dispatch_semaphore_t agentSlots, testSlots;
 @end
 @implementation TreeRun
@@ -2332,10 +2354,11 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     raceSay([NSString stringWithFormat:@"%@: merged %lu", name, (unsigned long)g.children.count]);
     BOOL ownTest = g.test != nil;
     NSString *test = g.test ?: t.test;
+    int expect = ownTest ? 0 : t.expectPasses;
     BOOL childrenOK = YES;
     for (TreeNode *c in g.children) childrenOK = childrenOK && nodeOK(c);
     if (!conflict) {
-        agentThenTest(g.run, nil, nil, nil, 0, @"test", test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
+        agentThenTest(g.run, nil, nil, nil, 0, @"test", test, t.testTimeout, t.protect, expect, t.agentSlots, t.testSlots);
         if ([g.run.test isEqualToString:@"passed"]) {
             g.passed = YES;
             g.outcome = @"merged, test passed";
@@ -2357,7 +2380,7 @@ static void runGroup(TreeNode *g, TreeRun *t) {
     }
     agentThenTest(g.run, @"resolve", t.resolve, @[ [@"FORKD_RESOLVE=" stringByAppendingString:why], [@"FORKD_TASK=" stringByAppendingString:g.text],
                                                    [@"FORKD_TASK_PATH=" stringByAppendingString:g.path] ],
-                  t.agentTimeout, @"test-after-resolve", test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
+                  t.agentTimeout, @"test-after-resolve", test, t.testTimeout, t.protect, expect, t.agentSlots, t.testSlots);
     NSString *workspace = [sandboxDir(gradeName(name)) stringByAppendingPathComponent:@"workspace"];
     NSMutableArray<NSString *> *marked = [NSMutableArray array];
     for (NSString *file in conflicted) {
@@ -2406,7 +2429,7 @@ static void printTree(TreeNode *n) {
 
 static int cmdTree(int argc, char *argv[]) {
     const char *base = NULL, *tasks = NULL, *agent = NULL, *test = NULL, *resolve = NULL, *setup = NULL, *name = "tree";
-    int jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600;
+    int jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600, expect = 0;
     NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -2421,6 +2444,9 @@ static int cmdTree(int argc, char *argv[]) {
         else if (strcmp(a, "--test-jobs") == 0) testJobs = atoi(argv[++i]);
         else if (strcmp(a, "--agent-timeout") == 0) agentTimeout = atoi(argv[++i]);
         else if (strcmp(a, "--test-timeout") == 0) testTimeout = atoi(argv[++i]);
+        else if (strcmp(a, "--expect-passes") == 0) {
+            if ((expect = atoi(argv[++i])) < 1) return usage();
+        }
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
         else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
         else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
@@ -2503,13 +2529,15 @@ static int cmdTree(int argc, char *argv[]) {
     t.protect = protect;
     t.agentTimeout = agentTimeout;
     t.testTimeout = testTimeout;
+    t.expectPasses = expect;
     t.agentSlots = dispatch_semaphore_create(jobs);
     t.testSlots = dispatch_semaphore_create(testJobs);
     dispatch_group_t group = dispatch_group_create();
     for (TreeNode *leaf in leaves) {
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             agentThenTest(leaf.run, @"agent", t.agent, @[ [@"FORKD_TASK=" stringByAppendingString:leaf.text], [@"FORKD_TASK_PATH=" stringByAppendingString:leaf.path] ],
-                          t.agentTimeout, @"test", leaf.test ?: t.test, t.testTimeout, t.protect, t.agentSlots, t.testSlots);
+                          t.agentTimeout, @"test", leaf.test ?: t.test, t.testTimeout, t.protect, leaf.test ? 0 : t.expectPasses,
+                          t.agentSlots, t.testSlots);
             treeFinished(leaf, t);
         });
     }

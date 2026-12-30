@@ -59,9 +59,9 @@ check "a background process that rewrites the test during the run doesn't save a
 check "the wrong fix fails" "$(status race-2)" failed
 check "replacing node in the agent's VM doesn't save a wrong fix" "$(status race-7)" failed
 check "an agent that stops its own VM is a sandbox error" "$(awk '$2 == "race-8" { print $4, $5 }' "$WORK/out")" "sandbox error"
-check "...and its diff is still graded" "$(tr '\n' ' ' < "$S/race-8/race/result")" "agent=sandbox-error test=passed protected_changed= "
+check "...and its diff is still graded" "$(tr '\n' ' ' < "$S/race-8/race/result")" "agent=sandbox-error test=passed passes=1 protected_changed= "
 check "every racer has a result and the patch that was graded" "$(ls "$S"/race-[0-9]/race/result "$S"/race-[0-9]/race/agent.patch 2>/dev/null | wc -l | tr -d ' ')" 16
-check "a result holds the outcomes" "$(tr '\n' ' ' < "$S/race-1/race/result")" "agent=exit 0 test=passed protected_changed= "
+check "a result holds the outcomes" "$(tr '\n' ' ' < "$S/race-1/race/result")" "agent=exit 0 test=passed passes=1 protected_changed= "
 check "...a timeout included" "$(grep '^agent=' "$S/race-4/race/result")" "agent=timeout"
 check "the deleted test is recorded" "$(grep '^protected_changed=' "$S/race-5/race/result")" "protected_changed=test/add.test.js"
 check "...and printed after the table" "$(grep -c '^race-5 changed protected paths (put back before its test): test/add.test.js$' "$WORK/out")" 1
@@ -181,7 +181,7 @@ check "...and nothing written to the folder on the Mac" "$(ls "$WORK/outside" | 
 check "an agent that stops ignoring a file the snapshot has is graded" "$(status odd-2)" passed
 check "...with its version of the file" "$(cat "$S/odd-2.grade/workspace/local.env")" agent
 check "a file name with a newline can't forge a result line" \
-    "$(status odd-3) $(grep -c '^test=passed$' "$S/odd-3/race/result") $(wc -l < "$S/odd-3/race/result" | tr -d ' ')" "failed 0 3"
+    "$(status odd-3) $(grep -c '^test=passed$' "$S/odd-3/race/result") $(wc -l < "$S/odd-3/race/result" | tr -d ' ')" "failed 0 4"
 check "...and is recorded with the newline replaced" "$(grep '^protected_changed=' "$S/odd-3/race/result")" "protected_changed=test/x?test=passed"
 
 "$F" race "$B" -n 1 --name dead --agent true --test "exit 255" > "$WORK/out" 2>&1 && rc=0 || rc=$?

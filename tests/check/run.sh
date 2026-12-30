@@ -116,6 +116,60 @@ kill -9 $CHECK; wait $CHECK 2>/dev/null
 "$F" gc > /dev/null 2>&1
 check "...and removes them once it is killed" "$running $(left)" "3 "
 
+echo "--expect-passes on race"
+# 1 makes the code under test end the run early: node --test then exits 0 and counts the whole file as one passing test
+# 2 is right, 3 is right and skips a test, so its run has one pass fewer
+cat > "$B/agent.sh" <<'AGENT'
+case $FORKD_RACE_INDEX in
+1) sed -i '1s/^/process.exit(0);\n/' src.js ;;
+2) sed -i 's/a - b/a + b/' src.js ;;
+3) sed -i 's/a - b/a + b/' src.js; sed -i "s/^test('one and one'/test.skip('one and one'/" test/add.test.js ;;
+esac
+AGENT
+(cd "$B" && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm agent)
+# field RACER KEY: a line of its race/result
+field() { sed -n "s/^$2=//p" "$S/$1/race/result"; }
+"$F" race "$B" -n 3 --name count --agent "sh agent.sh" --test "node --test" --expect-passes 2 > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "a racer that exits at import is failed, though its test exits 0" "$(field count-1 test) $(field count-1 passes)" "failed 1"
+check "...with the reason in grade.log" "$(cat "$S/count-1/race/grade.log")" "test: 1 passed and 0 failed, not 2 passed"
+check "...and as it happens" "$(grep -c '^count-1: test failed: 1 passed and 0 failed, not 2 passed (race/grade.log)$' "$WORK/out")" 1
+check "a correct racer passes, with its count" "$rc $(field count-2 test) $(field count-2 passes)" "0 passed 2"
+check "a racer whose test run skips one is failed" "$(field count-3 test) $(field count-3 passes)" "failed 1"
+"$F" race "$B" -n 1 --name free --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
+check "without the flag the early exit still passes, and passes= is recorded" "$(field free-1 test) $(field free-1 passes)" "passed 1"
+"$F" race "$B" -n 1 --name mute --agent true --test true --expect-passes 2 > "$WORK/out" 2>&1
+check "a test with no summary is failed" "$(cat "$S/mute-1/race/grade.log")" "test: no test summary, not 2 passed"
+"$F" race "$B" -n 1 --name slow --agent true --test "sleep 30" --test-timeout 2 --expect-passes 2 > "$WORK/out" 2>&1
+"$F" race "$B" -n 1 --name lost --agent true --test "exit 255" --expect-passes 2 > "$WORK/out" 2>&1
+check "a timeout and a sandbox error stay what they are" "$(field slow-1 test) $(field lost-1 test)" "timeout sandbox-error"
+
+echo "--expect-passes on tree"
+M=$WORK/modules
+mkdir -p "$M/test"
+for x in a b; do
+    echo "module.exports = () => 'wrong';" > "$M/$x.js"
+    echo "require('node:test')('$x', () => require('node:assert').strictEqual(require('../$x')(), '$x'));" > "$M/test/$x.test.js"
+done
+echo 'x=${FORKD_TASK#fix }; echo "module.exports = () => '"'\$x'"';" > $x.js' > "$M/agent.sh"
+commit "$M"
+# every node but the root has its own test, which runs one test where --test runs two
+printf 'both | test: node --test test/a.test.js\n  fix a | test: node --test test/a.test.js\n  fix b | test: node --test test/b.test.js\n' > "$WORK/tasks"
+tree() { "$F" tree "$M" --name "$1" --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" --expect-passes "$2" > "$WORK/out" 2>&1; }
+tree right 2 && rc=0 || rc=$?
+check "the root passes with the right count, and nodes with their own test by exit status" \
+    "$rc $(field right test) $(field right passes) $(field right-1 test) $(field right-1-1 test) $(field right-1-2 test)" \
+    "0 passed 2 passed passed passed"
+tree wrong 3 && rc=0 || rc=$?
+check "...and fails with a wrong one" "$rc $(field wrong test) $(field wrong-1 test) $(cat "$S/wrong/race/grade.log")" \
+    "1 failed passed test: 2 passed and 0 failed, not 3 passed"
+
+# without a process per file the early exit ends the runner itself, which catches a file with a single test too
+single() { "$F" race "$M" -n 1 --name "$1" --agent "echo 'process.exit(0)' > a.js" --test "node --test $2 test/a.test.js" --expect-passes 1 > "$WORK/out" 2>&1; }
+single alone ""
+single shared --test-isolation=none
+check "a one-test file that exits early passes node --test, and fails without test isolation" \
+    "$(field alone-1 test) $(field shared-1 test) $(cat "$S/shared-1/race/grade.log")" "passed failed test: no test summary, not 1 passed"
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]
