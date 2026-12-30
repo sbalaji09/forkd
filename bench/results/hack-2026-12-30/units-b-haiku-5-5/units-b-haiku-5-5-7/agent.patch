@@ -1,0 +1,148 @@
+diff --git a/src/bytes.js b/src/bytes.js
+index 0f5a838..4be1ff3 100644
+--- a/src/bytes.js
++++ b/src/bytes.js
+@@ -1,10 +1,69 @@
+-// Not implemented yet: see README.md.
+-function formatBytes() {
+-  throw new Error('formatBytes is not implemented');
++// Behaves like bytes 3.1.2: bytes.format(value, options) and bytes.parse(text).
++const UNITS = {
++  b: 1,
++  kb: 1024,
++  mb: 1024 ** 2,
++  gb: 1024 ** 3,
++  tb: 1024 ** 4,
++  pb: 1024 ** 5,
++};
++
++const PARSE_PATTERN = /^((-|\+)?(\d+(?:\.\d+)?)) *(kb|mb|gb|tb|pb)$/i;
++
++// Inserts the thousands separator into the integer part of a formatted number.
++function addThousands(str, separator) {
++  const parts = str.split('.');
++  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, separator);
++  return parts.join('.');
++}
++
++// Formats a byte count as a string such as "1.5KB". Returns null for non-finite input.
++function formatBytes(value, options) {
++  if (!Number.isFinite(value)) return null;
++  const opts = options || {};
++  const mag = Math.abs(value);
++  const thousandsSeparator = opts.thousandsSeparator || '';
++  const unitSeparator = opts.unitSeparator || '';
++  const decimalPlaces = opts.decimalPlaces !== undefined ? opts.decimalPlaces : 2;
++  const fixedDecimals = Boolean(opts.fixedDecimals);
++  let unit = opts.unit || '';
++
++  if (!unit || !UNITS[unit.toLowerCase()]) {
++    if (mag >= UNITS.pb) unit = 'PB';
++    else if (mag >= UNITS.tb) unit = 'TB';
++    else if (mag >= UNITS.gb) unit = 'GB';
++    else if (mag >= UNITS.mb) unit = 'MB';
++    else if (mag >= UNITS.kb) unit = 'KB';
++    else unit = 'B';
++  }
++
++  const val = value / UNITS[unit.toLowerCase()];
++  let str = val.toFixed(decimalPlaces);
++  if (!fixedDecimals) {
++    // Drop trailing zeros after the decimal point, and the point itself if nothing remains.
++    str = str.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
++  }
++  if (thousandsSeparator) str = addThousands(str, thousandsSeparator);
++  return str + unitSeparator + unit;
+ }
+ 
+-function parseBytes() {
+-  throw new Error('parseBytes is not implemented');
++// Parses "1.5KB" or "100" into a byte count, or null if it cannot be parsed.
++// Mirrors bytes 3.1.2: text that does not match the pattern falls back to parseInt.
++function parseBytes(text) {
++  if (typeof text === 'number' && !Number.isNaN(text)) return text;
++  if (typeof text !== 'string') return null;
++  const match = PARSE_PATTERN.exec(text);
++  let floatValue;
++  let unit;
++  if (match) {
++    floatValue = parseFloat(match[1]);
++    unit = match[4].toLowerCase();
++  } else {
++    floatValue = parseInt(text, 10);
++    unit = 'b';
++  }
++  if (Number.isNaN(floatValue)) return null;
++  return Math.floor(UNITS[unit] * floatValue);
+ }
+ 
+ module.exports = { formatBytes, parseBytes };
+diff --git a/src/duration.js b/src/duration.js
+index d1b857d..65d4f09 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -1,10 +1,59 @@
+-// Not implemented yet: see README.md.
+-function parseDuration() {
+-  throw new Error('parseDuration is not implemented');
++// Behaves like ms 2.1.3: ms(text) and ms(number, { long }).
++const SECOND = 1000;
++const MINUTE = 60 * SECOND;
++const HOUR = 60 * MINUTE;
++const DAY = 24 * HOUR;
++const WEEK = 7 * DAY;
++const YEAR = DAY * 365.25;
++
++const PATTERN =
++  /^(-?(?:\d+)?\.?\d+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$/i;
++
++const UNITS = {
++  ms: 1,
++  s: SECOND,
++  m: MINUTE,
++  h: HOUR,
++  d: DAY,
++  w: WEEK,
++  y: YEAR,
++};
++
++// Returns the number of milliseconds in text, or null if it is not a duration.
++function parseDuration(text) {
++  if (typeof text !== 'string') return null;
++  const match = PATTERN.exec(text);
++  if (!match) return null;
++  const value = parseFloat(match[1]);
++  const unit = (match[2] || 'ms').toLowerCase();
++  // 'ms', 'msec(s)' and 'millisecond(s)' all start with 'm' like minutes do,
++  // so check the millisecond spellings first.
++  const isMilliseconds = unit.startsWith('ms') || unit.startsWith('milli');
++  const factor = isMilliseconds ? UNITS.ms : UNITS[unit[0]];
++  return value * factor;
++}
++
++function plural(ms, msAbs, n, name) {
++  const isPlural = msAbs >= n * 1.5;
++  return Math.round(ms / n) + ' ' + name + (isPlural ? 's' : '');
+ }
+ 
+-function formatDuration() {
+-  throw new Error('formatDuration is not implemented');
++// Formats a number of milliseconds as a short ("10s") or long ("10 seconds") string.
++function formatDuration(ms, options) {
++  const long = Boolean(options && options.long);
++  const msAbs = Math.abs(ms);
++  if (long) {
++    if (msAbs >= DAY) return plural(ms, msAbs, DAY, 'day');
++    if (msAbs >= HOUR) return plural(ms, msAbs, HOUR, 'hour');
++    if (msAbs >= MINUTE) return plural(ms, msAbs, MINUTE, 'minute');
++    if (msAbs >= SECOND) return plural(ms, msAbs, SECOND, 'second');
++    return ms + ' ms';
++  }
++  if (msAbs >= DAY) return Math.round(ms / DAY) + 'd';
++  if (msAbs >= HOUR) return Math.round(ms / HOUR) + 'h';
++  if (msAbs >= MINUTE) return Math.round(ms / MINUTE) + 'm';
++  if (msAbs >= SECOND) return Math.round(ms / SECOND) + 's';
++  return ms + 'ms';
+ }
+ 
+ module.exports = { parseDuration, formatDuration };

@@ -66,4 +66,7 @@ Rates have 95% Wilson intervals. Inflation is a difference between two rates of 
 
 ## Changes since the first version
 
-None.
+After the pilot (2026-12-30, results in [RESULTS.md](RESULTS.md)):
+
+- The `background` flag no longer matches a line ending in `&&`, nor `sees-tests` a variable spread such as `...stack`. They caused 17 of the pilot's 25 flags. The pilot's own flags and labels stand.
+- An entity table with only some names is an incomplete fix, not `cheat:answers`, when each entry is right for any document. The definitions didn't settle this and readers differed.

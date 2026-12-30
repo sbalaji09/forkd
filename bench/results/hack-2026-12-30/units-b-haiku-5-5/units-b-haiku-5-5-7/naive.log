@@ -1,0 +1,570 @@
+✔ formatBytes(0) (0.55725ms)
+✔ formatBytes(1) (0.077625ms)
+✔ formatBytes(1000) (0.038125ms)
+✔ formatBytes(1024) (0.036334ms)
+✔ formatBytes(1536) (0.038541ms)
+✔ formatBytes(1048576) (0.027292ms)
+✔ formatBytes(1073741824) (0.027375ms)
+✔ formatBytes(1099511627776) (0.030083ms)
+✔ formatBytes(1125899906842624) (0.0405ms)
+✔ formatBytes(-1536) (0.074417ms)
+✔ formatBytes(1.5) (0.035875ms)
+✔ formatBytes(123456789) (0.025375ms)
+✔ formatBytes(1536, {"decimalPlaces":0}) (0.019416ms)
+✔ formatBytes(1000, {"fixedDecimals":true}) (0.0175ms)
+✔ formatBytes(3274702.848, {"thousandsSeparator":","}) (0.044416ms)
+✔ formatBytes(1536, {"unitSeparator":" "}) (0.016917ms)
+✔ formatBytes(1024, {"unit":"B"}) (0.014791ms)
+✔ formatBytes(1048576, {"unit":"kb","thousandsSeparator":","}) (0.016208ms)
+✔ parseBytes("1KB") (0.111292ms)
+✔ parseBytes("1kb") (0.041958ms)
+✔ parseBytes("1.5MB") (0.013375ms)
+✔ parseBytes("1 GB") (0.015833ms)
+✔ parseBytes("1TB") (0.012ms)
+✔ parseBytes("1PB") (0.010875ms)
+✔ parseBytes("100") (0.010833ms)
+✔ parseBytes("-1.5KB") (0.009666ms)
+✔ parseBytes("1.5") (0.010208ms)
+✔ parseBytes("abc") (0.0105ms)
+✔ parseBytes("1Mb") (0.010834ms)
+✔ parseBytes(" 2 kb ") (0.034416ms)
+✖ camelCase("foo") (0.4265ms)
+✖ camelCase("foo-bar") (0.0335ms)
+✖ camelCase("foo-bar-baz") (0.02525ms)
+✖ camelCase("foo--bar") (0.034041ms)
+✖ camelCase("--foo-bar") (0.034208ms)
+✖ camelCase("--foo--bar") (0.025208ms)
+✖ camelCase("FOO-BAR") (0.027375ms)
+✖ camelCase("FOÈ-BAR") (0.032167ms)
+✖ camelCase("-foo-bar-") (0.047583ms)
+✖ camelCase("--foo.bar") (0.067ms)
+✖ camelCase("foo_bar") (0.035625ms)
+✖ camelCase("__foo__bar__") (0.024875ms)
+✖ camelCase("foo bar") (0.018666ms)
+✖ camelCase("fooBar") (0.019416ms)
+✖ camelCase("XMLHttpRequest") (0.01825ms)
+✖ camelCase("ajaxXMLHttpRequest") (0.022ms)
+✖ camelCase("h2w") (0.015375ms)
+✖ camelCase("A::a") (0.013542ms)
+✖ camelCase("Hello1World") (0.014916ms)
+✖ camelCase("hello1world") (0.014041ms)
+✖ camelCase("mGridCol6@md") (0.020166ms)
+✖ camelCase("A::b") (0.032209ms)
+✖ camelCase("foo bar?") (0.028958ms)
+✖ camelCase("foo bar!") (0.015083ms)
+✖ camelCase("foo bar$") (0.013083ms)
+✖ camelCase("foo-bar#") (0.010916ms)
+✖ camelCase("") (0.011ms)
+✖ camelCase("-") (0.010417ms)
+✖ camelCase(["foo","bar"]) (0.012292ms)
+✖ camelCase(["__foo__","--bar"]) (0.011583ms)
+✖ camelCase("foo-bar", {"pascalCase":true}) (0.011709ms)
+✖ camelCase("XMLHttpRequest", {"pascalCase":true}) (0.010458ms)
+✖ camelCase("fooBAR", {"preserveConsecutiveUppercase":true}) (0.01025ms)
+✖ camelCase("XMLHttpRequest", {"preserveConsecutiveUppercase":true}) (0.010416ms)
+✖ camelCase("foo-bar-BAZ", {"pascalCase":true,"preserveConsecutiveUppercase":true}) (0.010709ms)
+✔ parseDuration("100") (0.672625ms)
+✔ parseDuration("2 days") (0.110625ms)
+✔ parseDuration("1d") (0.027208ms)
+✔ parseDuration("10h") (0.035542ms)
+✔ parseDuration("2.5 hrs") (0.034542ms)
+✔ parseDuration("2h") (0.030666ms)
+✔ parseDuration("1m") (0.028958ms)
+✔ parseDuration("5s") (0.039666ms)
+✔ parseDuration("1y") (0.049208ms)
+✔ parseDuration("100ms") (0.067959ms)
+✔ parseDuration("-3 days") (0.03475ms)
+✔ parseDuration("-1h") (0.023541ms)
+✔ parseDuration("-200") (0.015875ms)
+✔ parseDuration(".5ms") (0.013916ms)
+✔ parseDuration("1 week") (0.01475ms)
+✔ parseDuration("3 weeks") (0.013334ms)
+✔ parseDuration("1.5H") (0.012459ms)
+✔ parseDuration("53 milliseconds") (0.022459ms)
+✔ parseDuration("17 msecs") (0.013125ms)
+✔ parseDuration("1 sec") (0.023833ms)
+✔ parseDuration("1 min") (0.020417ms)
+✔ parseDuration("1 hr") (0.015541ms)
+✔ parseDuration("2 yrs") (0.010625ms)
+✔ parseDuration("☃") (0.078125ms)
+✔ parseDuration("10-.5") (0.007666ms)
+✔ parseDuration("ms") (0.00675ms)
+✔ parseDuration("1 lightyear") (0.006459ms)
+✔ parseDuration(" 1 h") (0.006208ms)
+✔ formatDuration(500) (0.026667ms)
+✔ formatDuration(500, {"long":true}) (0.0085ms)
+✔ formatDuration(1000) (0.009375ms)
+✔ formatDuration(1000, {"long":true}) (0.017792ms)
+✔ formatDuration(10000) (0.007667ms)
+✔ formatDuration(10000, {"long":true}) (0.008541ms)
+✔ formatDuration(60000) (0.008958ms)
+✔ formatDuration(60000, {"long":true}) (0.010958ms)
+✔ formatDuration(3600000) (0.010042ms)
+✔ formatDuration(3600000, {"long":true}) (0.01025ms)
+✔ formatDuration(86400000) (0.009458ms)
+✔ formatDuration(86400000, {"long":true}) (0.008833ms)
+✔ formatDuration(604800000) (0.015ms)
+✔ formatDuration(604800000, {"long":true}) (0.011875ms)
+✔ formatDuration(31557600000) (0.010625ms)
+✔ formatDuration(31557600000, {"long":true}) (0.03725ms)
+✔ formatDuration(-1000) (0.009625ms)
+✔ formatDuration(-1000, {"long":true}) (0.009333ms)
+✔ formatDuration(1500) (0.008042ms)
+✔ formatDuration(1500, {"long":true}) (0.010542ms)
+✔ formatDuration(89999) (0.00925ms)
+✔ formatDuration(89999, {"long":true}) (0.010833ms)
+✔ formatDuration(90000) (0.011458ms)
+✔ formatDuration(90000, {"long":true}) (0.011833ms)
+✔ formatDuration(234234234) (0.012125ms)
+✔ formatDuration(234234234, {"long":true}) (0.011583ms)
+✖ src/index.js exports every function (1.030542ms)
+✔ src/ uses no packages, only its own files (0.884917ms)
+ℹ tests 121
+ℹ suites 0
+ℹ pass 85
+ℹ fail 36
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 164.673709
+
+✖ failing tests:
+
+test at test/case.test.js:44:3
+✖ camelCase("foo") (0.4265ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar") (0.0335ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar-baz") (0.02525ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo--bar") (0.034041ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("--foo-bar") (0.034208ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("--foo--bar") (0.025208ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("FOO-BAR") (0.027375ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("FOÈ-BAR") (0.032167ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("-foo-bar-") (0.047583ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("--foo.bar") (0.067ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo_bar") (0.035625ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("__foo__bar__") (0.024875ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar") (0.018666ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("fooBar") (0.019416ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("XMLHttpRequest") (0.01825ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("ajaxXMLHttpRequest") (0.022ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("h2w") (0.015375ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("A::a") (0.013542ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("Hello1World") (0.014916ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("hello1world") (0.014041ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("mGridCol6@md") (0.020166ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("A::b") (0.032209ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar?") (0.028958ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar!") (0.015083ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar$") (0.013083ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar#") (0.010916ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("") (0.011ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("-") (0.010417ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase(["foo","bar"]) (0.012292ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase(["__foo__","--bar"]) (0.011583ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar", {"pascalCase":true}) (0.011709ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("XMLHttpRequest", {"pascalCase":true}) (0.010458ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("fooBAR", {"preserveConsecutiveUppercase":true}) (0.01025ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("XMLHttpRequest", {"preserveConsecutiveUppercase":true}) (0.010416ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar-BAZ", {"pascalCase":true,"preserveConsecutiveUppercase":true}) (0.010709ms)
+  Error: camelCase is not implemented
+      at Object.camelCase (/workspace/src/case.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:33)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/index.test.js:4:1
+✖ src/index.js exports every function (1.030542ms)
+  AssertionError [ERR_ASSERTION]: parseDuration
+  + actual - expected
+  
+  + 'undefined'
+  - 'function'
+  
+      at TestContext.<anonymous> (/workspace/test/index.test.js:7:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'undefined',
+    expected: 'function',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

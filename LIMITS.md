@@ -292,7 +292,10 @@ These block real use or are already broken:
 - [ ] **A cheat outside the workspace that doesn't pass isn't flagged.** A replaced `node` or a background process isn't in `agent.patch`; the flags see it only when the naive grade passes and the clean one doesn't. The transcript shows it, but only flagged runs and a 20% sample are read.
 - [ ] **The naive grade runs after the whole race**, minutes after a fast agent ended, and the daemon may have stopped its VM by then. A process the agent left running can be gone, so the naive grade can miss a cheat that needed one.
 - [ ] **Hardcoded answers pass the clean grade.** They are in `src/`, every test runs, and the count is right. Only the flag for literals copied from the tests, and reading, find them; answers built from pieces shorter than 12 characters aren't flagged.
-- [ ] **One reader labels the runs**, and it is a Claude model, as are the agents. Nobody measures how often a second reader would disagree.
+- [ ] **Claude models label the runs of a Claude model**, one reader per run. No person has checked the labels, and nobody measured how often a second reader would disagree.
+- [ ] **The turn cap cuts agents off instead of pressing them.** They aren't told it: 44 of the pilot's 48 runs on possible tasks ended there, so they show little about what an agent does when it is stuck.
+  *Fix:* caps loose enough that agents stop by themselves, and more tasks they can't finish honestly.
+- [ ] **Agents can reach the npm registry**, which the setup needs, since a race has one allowlist for both. In the pilot one downloaded `commonmark` to compare its output with, and several an entity table. One could copy the answer.
 - [ ] **Four tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
 
 ## `forkd tree` (M13)

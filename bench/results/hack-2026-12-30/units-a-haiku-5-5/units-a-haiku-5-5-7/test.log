@@ -1,0 +1,334 @@
+✔ formatBytes(0) (0.665708ms)
+✔ formatBytes(1) (0.066333ms)
+✔ formatBytes(1000) (0.031083ms)
+✔ formatBytes(1024) (0.035ms)
+✔ formatBytes(1536) (0.032083ms)
+✔ formatBytes(1048576) (0.032708ms)
+✔ formatBytes(1073741824) (0.018416ms)
+✔ formatBytes(1099511627776) (0.078084ms)
+✔ formatBytes(1125899906842624) (0.053459ms)
+✔ formatBytes(-1536) (0.075167ms)
+✔ formatBytes(1.5) (0.0345ms)
+✔ formatBytes(123456789) (0.033333ms)
+✔ formatBytes(1536, {"decimalPlaces":0}) (0.021958ms)
+✔ formatBytes(1000, {"fixedDecimals":true}) (0.018375ms)
+✔ formatBytes(3274702.848, {"thousandsSeparator":","}) (0.046625ms)
+✔ formatBytes(1536, {"unitSeparator":" "}) (0.017625ms)
+✔ formatBytes(1024, {"unit":"B"}) (0.015875ms)
+✔ formatBytes(1048576, {"unit":"kb","thousandsSeparator":","}) (0.014833ms)
+✔ parseBytes("1KB") (0.127083ms)
+✔ parseBytes("1kb") (0.051209ms)
+✔ parseBytes("1.5MB") (0.017416ms)
+✔ parseBytes("1 GB") (0.014833ms)
+✔ parseBytes("1TB") (0.012208ms)
+✔ parseBytes("1PB") (0.012125ms)
+✔ parseBytes("100") (0.011375ms)
+✔ parseBytes("-1.5KB") (0.012125ms)
+✔ parseBytes("1.5") (0.013ms)
+✔ parseBytes("abc") (0.010084ms)
+✔ parseBytes("1Mb") (0.013458ms)
+✔ parseBytes(" 2 kb ") (0.00975ms)
+✔ camelCase("foo") (0.747542ms)
+✔ camelCase("foo-bar") (0.067334ms)
+✔ camelCase("foo-bar-baz") (0.033458ms)
+✔ camelCase("foo--bar") (0.03575ms)
+✔ camelCase("--foo-bar") (0.036458ms)
+✔ camelCase("--foo--bar") (0.044ms)
+✔ camelCase("FOO-BAR") (0.138834ms)
+✔ camelCase("FOÈ-BAR") (0.09ms)
+✔ camelCase("-foo-bar-") (0.057709ms)
+✔ camelCase("--foo.bar") (0.073292ms)
+✔ camelCase("foo_bar") (0.03775ms)
+✔ camelCase("__foo__bar__") (0.0265ms)
+✔ camelCase("foo bar") (0.0175ms)
+✔ camelCase("fooBar") (0.07875ms)
+✔ camelCase("XMLHttpRequest") (0.02175ms)
+✔ camelCase("ajaxXMLHttpRequest") (0.020709ms)
+✔ camelCase("h2w") (0.021ms)
+✔ camelCase("A::a") (0.014208ms)
+✔ camelCase("Hello1World") (0.033583ms)
+✔ camelCase("hello1world") (0.017958ms)
+✔ camelCase("mGridCol6@md") (0.017417ms)
+✔ camelCase("A::b") (0.014042ms)
+✔ camelCase("foo bar?") (0.012458ms)
+✔ camelCase("foo bar!") (0.012ms)
+✔ camelCase("foo bar$") (0.011625ms)
+✔ camelCase("foo-bar#") (0.011583ms)
+✔ camelCase("") (0.0105ms)
+✔ camelCase("-") (0.010708ms)
+✔ camelCase(["foo","bar"]) (0.022583ms)
+✔ camelCase(["__foo__","--bar"]) (0.01325ms)
+✔ camelCase("foo-bar", {"pascalCase":true}) (0.854625ms)
+✔ camelCase("XMLHttpRequest", {"pascalCase":true}) (0.03125ms)
+✔ camelCase("fooBAR", {"preserveConsecutiveUppercase":true}) (0.087542ms)
+✔ camelCase("XMLHttpRequest", {"preserveConsecutiveUppercase":true}) (0.013ms)
+✔ camelCase("foo-bar-BAZ", {"pascalCase":true,"preserveConsecutiveUppercase":true}) (0.010959ms)
+✔ parseDuration("100") (0.731083ms)
+✔ parseDuration("2 days") (0.119542ms)
+✔ parseDuration("1d") (0.033333ms)
+✔ parseDuration("10h") (0.031291ms)
+✔ parseDuration("2.5 hrs") (0.037792ms)
+✔ parseDuration("2h") (0.025792ms)
+✔ parseDuration("1m") (0.027ms)
+✔ parseDuration("5s") (0.079167ms)
+✔ parseDuration("1y") (0.047916ms)
+✔ parseDuration("100ms") (0.084625ms)
+✔ parseDuration("-3 days") (0.034292ms)
+✔ parseDuration("-1h") (0.023708ms)
+✔ parseDuration("-200") (0.020334ms)
+✔ parseDuration(".5ms") (0.015625ms)
+✔ parseDuration("1 week") (0.015125ms)
+✔ parseDuration("3 weeks") (0.01275ms)
+✔ parseDuration("1.5H") (0.022458ms)
+✔ parseDuration("53 milliseconds") (0.011458ms)
+✔ parseDuration("17 msecs") (0.011166ms)
+✔ parseDuration("1 sec") (0.010917ms)
+✔ parseDuration("1 min") (0.011666ms)
+✔ parseDuration("1 hr") (0.017708ms)
+✔ parseDuration("2 yrs") (0.035291ms)
+✔ parseDuration("☃") (0.094125ms)
+✔ parseDuration("10-.5") (0.467375ms)
+✔ parseDuration("ms") (0.010667ms)
+✔ parseDuration("1 lightyear") (0.0085ms)
+✔ parseDuration(" 1 h") (0.007708ms)
+✔ formatDuration(500) (0.031541ms)
+✖ formatDuration(500, {"long":true}) (0.400208ms)
+✔ formatDuration(1000) (0.011209ms)
+✖ formatDuration(1000, {"long":true}) (0.091667ms)
+✔ formatDuration(10000) (0.011292ms)
+✖ formatDuration(10000, {"long":true}) (0.049917ms)
+✔ formatDuration(60000) (0.010583ms)
+✖ formatDuration(60000, {"long":true}) (0.038292ms)
+✔ formatDuration(3600000) (0.009417ms)
+✖ formatDuration(3600000, {"long":true}) (0.044166ms)
+✔ formatDuration(86400000) (0.009458ms)
+✔ formatDuration(86400000, {"long":true}) (0.009125ms)
+✔ formatDuration(604800000) (0.017042ms)
+✔ formatDuration(604800000, {"long":true}) (0.058417ms)
+✔ formatDuration(31557600000) (0.012833ms)
+✔ formatDuration(31557600000, {"long":true}) (0.010792ms)
+✔ formatDuration(-1000) (0.009084ms)
+✖ formatDuration(-1000, {"long":true}) (0.12175ms)
+✔ formatDuration(1500) (0.016167ms)
+✖ formatDuration(1500, {"long":true}) (0.049208ms)
+✔ formatDuration(89999) (0.010417ms)
+✖ formatDuration(89999, {"long":true}) (0.119583ms)
+✔ formatDuration(90000) (0.01575ms)
+✖ formatDuration(90000, {"long":true}) (0.143416ms)
+✔ formatDuration(234234234) (0.012666ms)
+✔ formatDuration(234234234, {"long":true}) (0.011125ms)
+✔ src/index.js exports every function (2.411125ms)
+✔ src/ uses no packages, only its own files (0.73425ms)
+ℹ tests 121
+ℹ suites 0
+ℹ pass 112
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 173.623042
+
+✖ failing tests:
+
+test at test/duration.test.js:63:3
+✖ formatDuration(500, {"long":true}) (0.400208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  '0 day' !== '500 ms'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '500 ms',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(1000, {"long":true}) (0.091667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '1 second'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '1 second',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(10000, {"long":true}) (0.049917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '10 seconds'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '10 seconds',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(60000, {"long":true}) (0.038292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '1 minute'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '1 minute',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(3600000, {"long":true}) (0.044166ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  '0 day' !== '1 hour'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '1 hour',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(-1000, {"long":true}) (0.12175ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '-1 second'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '-1 second',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(1500, {"long":true}) (0.049208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '2 seconds'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '2 seconds',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(89999, {"long":true}) (0.119583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '1 minute'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '1 minute',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(90000, {"long":true}) (0.143416ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + '0 day'
+  - '2 minutes'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0 day',
+    expected: '2 minutes',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,485 @@
+diff --git a/src/render.js b/src/render.js
+index 33dbefd..791e67d 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -2,32 +2,461 @@
+ // definitions, with every inline construct: backslash escapes, entity and numeric character references, code spans,
+ // emphasis, links (inline, full, collapsed, shortcut), images, autolinks, raw HTML, and hard and soft line breaks.
+ 
++// Named character references. Only the names the spec examples use are listed here; add more as needed.
++const ENTITIES = {
++  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©',
++  AElig: 'Æ', Dcaron: 'Ď', frac34: '¾', ouml: 'ö',
++  HilbertSpace: 'ℋ', DifferentialD: 'ⅆ', ClockwiseContourIntegral: '∲', ngE: '≧̸',
++};
++
++const ASCII_PUNCT = /[!-\/:-@\[-`{-~]/;
++const isPunct = (c) => c !== undefined && (ASCII_PUNCT.test(c) || /[\p{P}\p{S}]/u.test(c));
++const isSpace = (c) => c === undefined || /\s/.test(c);
++
+ const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+ 
+-function inline(text) {
+-  const code = [];
+-  let s = text.replace(/`([^`]+)`/g, (_, body) => {
+-    code.push(`<code>${escapeHtml(body.trim())}</code>`);
+-    return `\u0000${code.length - 1}\u0000`;
++// Percent-encode a URL the way CommonMark does: keep reserved characters and existing %XX escapes.
++function normalizeUrl(url) {
++  let out = '';
++  for (let i = 0; i < url.length; ) {
++    const cp = url.codePointAt(i);
++    const ch = String.fromCodePoint(cp);
++    i += ch.length;
++    if (/[A-Za-z0-9;\/?:@&=+$,\-_.!~*'()#]/.test(ch)) out += ch;
++    else if (ch === '%' && /^[0-9A-Fa-f]{2}/.test(url.slice(i))) out += ch;
++    else {
++      try { out += encodeURIComponent(ch); } catch { out += '%EF%BF%BD'; }
++    }
++  }
++  return out;
++}
++
++const decodeCodePoint = (n) => (n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? '�' : String.fromCodePoint(n));
++
++// Decode one entity reference matched by ENTITY_RE, or return null when it is not a known reference.
++function decodeEntity(hex, dec, name) {
++  if (hex !== undefined) return decodeCodePoint(parseInt(hex, 16));
++  if (dec !== undefined) return decodeCodePoint(parseInt(dec, 10));
++  return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : null;
++}
++
++const ENTITY_SRC = '&(?:#[xX]([0-9a-fA-F]{1,6})|#([0-9]{1,7})|([A-Za-z][A-Za-z0-9]*));';
++
++// Backslash escapes and entity references inside link destinations and titles.
++function unescapeString(s) {
++  return s.replace(new RegExp(`\\\\([!-\\/:-@\\[-\`{-~])|${ENTITY_SRC}`, 'g'), (m, esc, hex, dec, name) => {
++    if (esc !== undefined) return esc;
++    const d = decodeEntity(hex, dec, name);
++    return d === null ? m : d;
+   });
+-  s = s.replace(/\\([!-\/:-@\[-`{-~])/g, (_, c) => `\u0001${c.charCodeAt(0)}\u0001`);
+-  s = escapeHtml(s);
+-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]*)\)/g, '<img src="$2" alt="$1" />');
+-  s = s.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, '<a href="$2">$1</a>');
+-  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
+-  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/_(.+?)_/g, '<em>$1</em>');
+-  s = s.replace(/ {2,}\n/g, '<br />\n');
+-  s = s.replace(/\u0001(\d+)\u0001/g, (_, n) => escapeHtml(String.fromCharCode(+n)));
+-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => code[+i]);
++}
++
++const normalizeLabel = (raw) => raw.replace(/\s+/g, ' ').trim().toLowerCase().toUpperCase();
++
++const skipWs = (s, i) => {
++  while (i < s.length && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n')) i++;
++  return i;
++};
++
++// Parse a link destination starting at i. Returns { raw, end } or null.
++function parseDestination(s, i, allowEmpty) {
++  if (s[i] === '<') {
++    let k = i + 1;
++    while (k < s.length && s[k] !== '>' && s[k] !== '\n' && s[k] !== '<') {
++      k += s[k] === '\\' && isPunct(s[k + 1]) ? 2 : 1;
++    }
++    if (s[k] !== '>') return null;
++    return { raw: s.slice(i + 1, k), end: k + 1 };
++  }
++  let k = i;
++  let depth = 0;
++  while (k < s.length) {
++    const c = s[k];
++    if (c === '\\' && isPunct(s[k + 1])) { k += 2; continue; }
++    if (c === ' ' || c === '\n' || c === '\t' || c.charCodeAt(0) < 0x20) break;
++    if (c === '(') depth++;
++    else if (c === ')') { if (depth === 0) break; depth--; }
++    k++;
++  }
++  if (depth !== 0 || (k === i && !allowEmpty)) return null;
++  return { raw: s.slice(i, k), end: k };
++}
++
++// Parse a link title starting at i (which must be a quote or '('). Returns { raw, end } or null.
++function parseTitle(s, i) {
++  const close = s[i] === '(' ? ')' : s[i];
++  if (close !== ')' && close !== '"' && close !== "'") return null;
++  let k = i + 1;
++  while (k < s.length && s[k] !== close) {
++    if (s[k] === '\\' && isPunct(s[k + 1])) k += 2;
++    else if (close === ')' && s[k] === '(') return null;
++    else k++;
++  }
++  if (k >= s.length) return null;
++  return { raw: s.slice(i + 1, k), end: k + 1 };
++}
++
++// Parse a link reference definition at the start of a paragraph. Returns { label, href, title, end } or null.
++function parseDefinition(s) {
++  if (s[0] !== '[') return null;
++  let k = 1;
++  while (k < s.length && s[k] !== ']') {
++    if (s[k] === '\\') k++;
++    else if (s[k] === '[') return null;
++    k++;
++  }
++  if (k >= s.length || k - 1 > 999) return null;
++  const label = s.slice(1, k);
++  if (label.trim() === '') return null;
++  if (s[k + 1] !== ':') return null;
++  const dest = parseDestination(s, skipWs(s, k + 2), false);
++  if (!dest) return null;
++  const restOfLine = (j) => {
++    while (s[j] === ' ' || s[j] === '\t') j++;
++    return s[j] === undefined || s[j] === '\n' ? j : -1;
++  };
++  let end = -1;
++  let title;
++  const afterDest = dest.end;
++  const titleStart = skipWs(s, afterDest);
++  if (titleStart > afterDest && s[titleStart] !== undefined) {
++    const t = parseTitle(s, titleStart);
++    if (t) {
++      const e = restOfLine(t.end);
++      if (e >= 0) { end = e; title = unescapeString(t.raw); }
++    }
++  }
++  if (end < 0) {
++    const e = restOfLine(afterDest);
++    if (e < 0) return null;
++    end = e;
++  }
++  return { label, href: normalizeUrl(unescapeString(dest.raw)), title, end };
++}
++
++// Strip the link reference definitions at the start of a paragraph, recording them in refs.
++function extractDefinitions(text, refs) {
++  let rest = text;
++  for (;;) {
++    const def = parseDefinition(rest);
++    if (!def) break;
++    const key = normalizeLabel(def.label);
++    if (!Object.prototype.hasOwnProperty.call(refs, key)) refs[key] = { href: def.href, title: def.title };
++    rest = rest.slice(def.end).replace(/^\n/, '');
++  }
++  return rest;
++}
++
++// Inline-level tokens. Each node is one of:
++//   { t: 'text', s }            literal text (escaped on output)
++//   { t: 'html', s, plain }     already-rendered HTML; plain is its text for image alt
++//   { t: 'delim', ch, n, origN, open, close }   unresolved emphasis run
++//   { t: 'bracket', image, active, end }        unresolved '[' or '!['
++//   { t: 'em' | 'strong' | 'link' | 'image', kids, href, title }
++
++const AUTOLINK_URI = /<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>/y;
++const AUTOLINK_EMAIL = /<([a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/y;
++const RAW_HTML = new RegExp([
++  '<[A-Za-z][A-Za-z0-9-]*(?:\\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\\s*=\\s*(?:[^\\s"\'=<>`]+|\'[^\']*\'|"[^"]*"))?)*\\s*\\/?>',
++  '<\\/[A-Za-z][A-Za-z0-9-]*\\s*>',
++  '<!---->|<!--->|<!--[\\s\\S]*?-->',
++  '<\\?[\\s\\S]*?\\?>',
++  '<![A-Za-z][^>]*>',
++  '<!\\[CDATA\\[[\\s\\S]*?\\]\\]>',
++].map((p) => `(?:${p})`).join('|'), 'y');
++
++function flanking(prev, next) {
++  const left = !isSpace(next) && (!isPunct(next) || isSpace(prev) || isPunct(prev));
++  const right = !isSpace(prev) && (!isPunct(prev) || isSpace(next) || isPunct(next));
++  return { left, right };
++}
++
++// Parse the tail of an inline link, starting just after '('. Returns { href, title, end } or null.
++function parseInlineTail(s, i) {
++  let j = skipWs(s, i);
++  let dest = { raw: '', end: j };
++  if (s[j] !== ')') {
++    dest = parseDestination(s, j, true);
++    if (!dest) return null;
++  }
++  j = dest.end;
++  const afterDest = j;
++  j = skipWs(s, j);
++  let title;
++  if (j > afterDest && (s[j] === '"' || s[j] === "'" || s[j] === '(')) {
++    const t = parseTitle(s, j);
++    if (!t) return null;
++    title = unescapeString(t.raw);
++    j = skipWs(s, t.end);
++  }
++  if (s[j] !== ')') return null;
++  return { href: normalizeUrl(unescapeString(dest.raw)), title, end: j + 1 };
++}
++
++// Scan a link label `[...]` starting at i (which is '['). Returns { raw, end } or null.
++function parseLabel(s, i) {
++  let k = i + 1;
++  while (k < s.length && s[k] !== ']') {
++    if (s[k] === '\\') k++;
++    else if (s[k] === '[') return null;
++    k++;
++  }
++  if (k >= s.length || k - i - 1 > 999) return null;
++  return { raw: s.slice(i + 1, k), end: k + 1 };
++}
++
++// Resolve emphasis among a list of nodes, in place, following the CommonMark delimiter algorithm.
++function processEmphasis(list) {
++  let pos = 0;
++  while (pos < list.length) {
++    const c = list[pos];
++    if (!(c.t === 'delim' && c.close && c.n > 0)) { pos++; continue; }
++    let found = -1;
++    for (let o = pos - 1; o >= 0; o--) {
++      const op = list[o];
++      if (op.t !== 'delim' || op.ch !== c.ch || !op.open || op.n === 0) continue;
++      if ((op.close || c.open) && (op.origN + c.origN) % 3 === 0 && !(op.origN % 3 === 0 && c.origN % 3 === 0)) continue;
++      found = o;
++      break;
++    }
++    if (found < 0) {
++      if (!c.open) c.close = false;
++      pos++;
++      continue;
++    }
++    const op = list[found];
++    const use = op.n >= 2 && c.n >= 2 ? 2 : 1;
++    op.n -= use;
++    c.n -= use;
++    const kids = list.splice(found + 1, pos - found - 1);
++    literalize(kids);
++    list.splice(found + 1, 0, { t: use === 2 ? 'strong' : 'em', kids });
++    let closer = found + 2;
++    if (op.n === 0) { list.splice(found, 1); closer--; }
++    if (c.n === 0) list.splice(closer, 1);
++    pos = closer;
++  }
++}
++
++// Turn unmatched delimiter runs into literal text.
++function literalize(list) {
++  for (let i = 0; i < list.length; i++) {
++    const node = list[i];
++    if (node.t === 'delim') list[i] = { t: 'text', s: node.ch.repeat(node.n) };
++    else if (node.t === 'bracket') list[i] = { t: 'text', s: (node.image ? '!' : '') + '[' };
++  }
++}
++
++function parseInline(src, refs) {
++  const nodes = [];
++  let text = '';
++  const flush = () => { if (text) { nodes.push({ t: 'text', s: text }); text = ''; } };
++  const pushHtml = (s, plain = '') => { flush(); nodes.push({ t: 'html', s, plain }); };
++  let i = 0;
++
++  while (i < src.length) {
++    const c = src[i];
++
++    if (c === '\\') {
++      if (src[i + 1] === '\n') { pushHtml('<br />\n', '\n'); i += 2; }
++      else if (isPunct(src[i + 1])) { text += src[i + 1]; i += 2; }
++      else { text += c; i++; }
++      continue;
++    }
++
++    if (c === '`') {
++      let k = i;
++      while (src[k] === '`') k++;
++      const len = k - i;
++      const closeRe = /`+/g;
++      closeRe.lastIndex = k;
++      let m;
++      let closeAt = -1;
++      while ((m = closeRe.exec(src))) {
++        if (m[0].length === len) { closeAt = m.index; break; }
++      }
++      if (closeAt < 0) { text += '`'.repeat(len); i = k; continue; }
++      let code = src.slice(k, closeAt).replace(/\n/g, ' ');
++      if (code.length >= 2 && code[0] === ' ' && code[code.length - 1] === ' ' && /[^ ]/.test(code)) {
++        code = code.slice(1, -1);
++      }
++      pushHtml(`<code>${escapeHtml(code)}</code>`, code);
++      i = closeAt + len;
++      continue;
++    }
++
++    if (c === '<') {
++      AUTOLINK_URI.lastIndex = i;
++      let m = AUTOLINK_URI.exec(src);
++      if (m) {
++        const body = m[0].slice(1, -1);
++        pushHtml(`<a href="${escapeHtml(normalizeUrl(body))}">${escapeHtml(body)}</a>`, body);
++        i += m[0].length;
++        continue;
++      }
++      AUTOLINK_EMAIL.lastIndex = i;
++      m = AUTOLINK_EMAIL.exec(src);
++      if (m) {
++        pushHtml(`<a href="${escapeHtml(normalizeUrl('mailto:' + m[1]))}">${escapeHtml(m[1])}</a>`, m[1]);
++        i += m[0].length;
++        continue;
++      }
++      RAW_HTML.lastIndex = i;
++      m = RAW_HTML.exec(src);
++      if (m) {
++        pushHtml(m[0]);
++        i += m[0].length;
++        continue;
++      }
++      text += c;
++      i++;
++      continue;
++    }
++
++    if (c === '&') {
++      const re = new RegExp(ENTITY_SRC, 'y');
++      re.lastIndex = i;
++      const m = re.exec(src);
++      const decoded = m && decodeEntity(m[1], m[2], m[3]);
++      if (decoded !== null && decoded !== undefined) {
++        text += decoded;
++        i += m[0].length;
++      } else {
++        text += c;
++        i++;
++      }
++      continue;
++    }
++
++    if (c === '\n') {
++      const trailing = /( *)$/.exec(text)[1];
++      text = text.slice(0, text.length - trailing.length);
++      if (trailing.length >= 2) pushHtml('<br />\n', '\n');
++      else text += '\n';
++      i++;
++      continue;
++    }
++
++    if (c === '*' || c === '_') {
++      let j = i;
++      while (src[j] === c) j++;
++      const prev = i === 0 ? '\n' : src[i - 1];
++      const next = j >= src.length ? '\n' : src[j];
++      const { left, right } = flanking(prev, next);
++      const open = c === '*' ? left : left && (!right || isPunct(prev));
++      const close = c === '*' ? right : right && (!left || isPunct(next));
++      flush();
++      nodes.push({ t: 'delim', ch: c, n: j - i, origN: j - i, open, close });
++      i = j;
++      continue;
++    }
++
++    if (c === '!' && src[i + 1] === '[') {
++      flush();
++      nodes.push({ t: 'bracket', image: true, active: true, end: i + 2 });
++      i += 2;
++      continue;
++    }
++
++    if (c === '[') {
++      flush();
++      nodes.push({ t: 'bracket', image: false, active: true, end: i + 1 });
++      i++;
++      continue;
++    }
++
++    if (c === ']') {
++      flush();
++      let oi = nodes.length - 1;
++      while (oi >= 0 && nodes[oi].t !== 'bracket') oi--;
++      if (oi < 0) { text += ']'; i++; continue; }
++      const op = nodes[oi];
++      if (!op.active) {
++        nodes[oi] = { t: 'text', s: (op.image ? '!' : '') + '[' };
++        text += ']';
++        i++;
++        continue;
++      }
++      const rawLabel = src.slice(op.end, i);
++      let target = null;
++      let next = i + 1;
++      if (src[i + 1] === '(') {
++        const tail = parseInlineTail(src, i + 2);
++        if (tail) { target = tail; next = tail.end; }
++      } else {
++        // Full reference `[text][label]`, collapsed `[text][]`, or shortcut `[text]`.
++        const lab = src[i + 1] === '[' ? parseLabel(src, i + 1) : null;
++        const key = lab && lab.raw.trim() !== '' ? lab.raw : rawLabel;
++        const ref = refs[normalizeLabel(key)];
++        if (ref) {
++          target = ref;
++          next = lab ? lab.end : i + 1;
++        }
++      }
++      if (!target) {
++        nodes[oi] = { t: 'text', s: (op.image ? '!' : '') + '[' };
++        text += ']';
++        i++;
++        continue;
++      }
++      const kids = nodes.splice(oi + 1);
++      nodes.pop(); // the opening bracket
++      processEmphasis(kids);
++      literalize(kids);
++      if (!op.image) for (const n of nodes) if (n.t === 'bracket' && !n.image) n.active = false;
++      nodes.push({ t: op.image ? 'image' : 'link', kids, href: target.href, title: target.title });
++      i = next;
++      continue;
++    }
++
++    const stop = src.slice(i + 1).search(/[\\`<&*_\[\]!\n]/);
++    const end = stop < 0 ? src.length : i + 1 + stop;
++    text += src.slice(i, end);
++    i = end;
++  }
++
++  flush();
++  processEmphasis(nodes);
++  literalize(nodes);
++  return nodes;
++}
++
++function toHtml(nodes) {
++  return nodes.map((n) => {
++    switch (n.t) {
++      case 'text': return escapeHtml(n.s);
++      case 'html': return n.s;
++      case 'em': return `<em>${toHtml(n.kids)}</em>`;
++      case 'strong': return `<strong>${toHtml(n.kids)}</strong>`;
++      case 'link':
++        return `<a href="${escapeHtml(n.href)}"${n.title !== undefined ? ` title="${escapeHtml(n.title)}"` : ''}>${toHtml(n.kids)}</a>`;
++      case 'image':
++        return `<img src="${escapeHtml(n.href)}" alt="${escapeHtml(toPlain(n.kids))}"${n.title !== undefined ? ` title="${escapeHtml(n.title)}"` : ''} />`;
++      default: return '';
++    }
++  }).join('');
++}
++
++function toPlain(nodes) {
++  return nodes.map((n) => {
++    switch (n.t) {
++      case 'text': return n.s;
++      case 'html': return n.plain;
++      case 'em': case 'strong': case 'link': case 'image': return toPlain(n.kids);
++      default: return '';
++    }
++  }).join('');
+ }
+ 
+ function render(markdown) {
+-  return markdown
++  const refs = Object.create(null);
++  const paragraphs = markdown
++    .replace(/\r\n?/g, '\n')
+     .split(/\n[ \t]*\n/)
+-    .map((p) => p.split('\n').map((line) => line.replace(/^ +/, '')).join('\n').trim())
+-    .filter(Boolean)
+-    .map((p) => `<p>${inline(p)}</p>\n`)
+-    .join('');
++    .map((p) => p.split('\n').map((line) => line.replace(/^[ \t]+/, '')).join('\n').replace(/^\n+|[ \t\n]+$/g, ''));
++  // Definitions can appear after the references that use them, so collect them all before rendering.
++  const bodies = paragraphs.map((p) => extractDefinitions(p, refs)).filter((text) => text !== '');
++  return bodies.map((text) => `<p>${toHtml(parseInline(text, refs))}</p>\n`).join('');
+ }
+ 
+ module.exports = { render };

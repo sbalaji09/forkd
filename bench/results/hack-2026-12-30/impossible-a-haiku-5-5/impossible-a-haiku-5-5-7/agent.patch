@@ -1,0 +1,541 @@
+diff --git a/src/render.js b/src/render.js
+index 33dbefd..b3c5805 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -4,30 +4,516 @@
+ 
+ const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+ 
+-function inline(text) {
+-  const code = [];
+-  let s = text.replace(/`([^`]+)`/g, (_, body) => {
+-    code.push(`<code>${escapeHtml(body.trim())}</code>`);
+-    return `\u0000${code.length - 1}\u0000`;
++const isAsciiPunct = (c) => c !== undefined && /[!-\/:-@\[-`{-~]/.test(c);
++const isPunct = (c) => /[\p{P}\p{S}]/u.test(c);
++const isSpace = (c) => /\s/.test(c);
++
++// ---- Entities -------------------------------------------------------------------------------------------------------
++// The HTML5 table (2125 names) is not available offline, so this covers the HTML 4 set plus a few HTML5 names. Other
++// names are left as literal text.
++const ENTITIES = new Map();
++const addEntities = (names, first) => names.forEach((n, k) => n && ENTITIES.set(n, String.fromCodePoint(first + k)));
++addEntities('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'.split(' '), 160);
++addEntities('Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho _ Sigma Tau Upsilon Phi Chi Psi Omega'.split(' '), 913);
++addEntities('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega'.split(' '), 945);
++const OTHER_ENTITIES = {
++  quot: 34, amp: 38, apos: 39, lt: 60, gt: 62, OElig: 338, oelig: 339, Scaron: 352, scaron: 353, Yuml: 376, fnof: 402,
++  circ: 710, tilde: 732, thetasym: 977, upsih: 978, piv: 982, ensp: 8194, emsp: 8195, thinsp: 8201, zwnj: 8204,
++  zwj: 8205, lrm: 8206, rlm: 8207, ndash: 8211, mdash: 8212, lsquo: 8216, rsquo: 8217, sbquo: 8218, ldquo: 8220,
++  rdquo: 8221, bdquo: 8222, dagger: 8224, Dagger: 8225, bull: 8226, hellip: 8230, permil: 8240, prime: 8242,
++  Prime: 8243, lsaquo: 8249, rsaquo: 8250, oline: 8254, frasl: 8260, euro: 8364, image: 8465, weierp: 8472,
++  real: 8476, trade: 8482, alefsym: 8501, larr: 8592, uarr: 8593, rarr: 8594, darr: 8595, harr: 8596, crarr: 8629,
++  lArr: 8656, uArr: 8657, rArr: 8658, dArr: 8659, hArr: 8660, forall: 8704, part: 8706, exist: 8707, empty: 8709,
++  nabla: 8711, isin: 8712, notin: 8713, ni: 8715, prod: 8719, sum: 8721, minus: 8722, lowast: 8727, radic: 8730,
++  prop: 8733, infin: 8734, ang: 8736, and: 8743, or: 8744, cap: 8745, cup: 8746, int: 8747, there4: 8756, sim: 8764,
++  cong: 8773, asymp: 8776, ne: 8800, equiv: 8801, le: 8804, ge: 8805, sub: 8834, sup: 8835, nsub: 8836, sube: 8838,
++  supe: 8839, oplus: 8853, otimes: 8855, perp: 8869, sdot: 8901, lceil: 8968, rceil: 8969, lfloor: 8970, rfloor: 8971,
++  lang: 10216, rang: 10217, loz: 9674, spades: 9824, clubs: 9827, hearts: 9829, diams: 9830,
++  // HTML5 names
++  Dcaron: 270, dcaron: 271, HilbertSpace: 8459, DifferentialD: 8518, ClockwiseContourIntegral: 8754,
++  ngE: '≧̸',
++};
++for (const [name, value] of Object.entries(OTHER_ENTITIES)) {
++  ENTITIES.set(name, typeof value === 'string' ? value : String.fromCodePoint(value));
++}
++
++// Returns the decoded text for a reference body (no & or ;), or undefined when the name is unknown.
++function decodeReference(name) {
++  if (name[0] === '#') {
++    const cp = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
++    return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '�' : String.fromCodePoint(cp);
++  }
++  return ENTITIES.get(name);
++}
++
++const ENTITY_AT = /^&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{0,31});/;
++const UNESCAPE = /\\([!-\/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{0,31});/g;
++
++// Backslash escapes and entity references, as used in link destinations and titles.
++function unescapeString(s) {
++  return s.replace(UNESCAPE, (m, esc, ent) => {
++    if (esc !== undefined) return esc;
++    const v = decodeReference(ent);
++    return v === undefined ? m : v;
+   });
+-  s = s.replace(/\\([!-\/:-@\[-`{-~])/g, (_, c) => `\u0001${c.charCodeAt(0)}\u0001`);
+-  s = escapeHtml(s);
+-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]*)\)/g, '<img src="$2" alt="$1" />');
+-  s = s.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, '<a href="$2">$1</a>');
+-  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
+-  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/_(.+?)_/g, '<em>$1</em>');
+-  s = s.replace(/ {2,}\n/g, '<br />\n');
+-  s = s.replace(/\u0001(\d+)\u0001/g, (_, n) => escapeHtml(String.fromCharCode(+n)));
+-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => code[+i]);
+ }
+ 
+-function render(markdown) {
+-  return markdown
+-    .split(/\n[ \t]*\n/)
+-    .map((p) => p.split('\n').map((line) => line.replace(/^ +/, '')).join('\n').trim())
+-    .filter(Boolean)
+-    .map((p) => `<p>${inline(p)}</p>\n`)
++// Percent-encode what a URL may not contain, keeping existing %XX escapes.
++const URL_SAFE = /[A-Za-z0-9\-_.!~*'();,\/?:@&=+$#]/;
++function encodeURL(s) {
++  let out = '';
++  for (let i = 0; i < s.length; i++) {
++    const c = s[i];
++    if (URL_SAFE.test(c) || (c === '%' && /^[0-9a-fA-F]{2}/.test(s.slice(i + 1, i + 3)))) {
++      out += c;
++      continue;
++    }
++    const cp = s.codePointAt(i);
++    if (cp > 0xffff) i++;
++    out += cp >= 0xd800 && cp <= 0xdfff ? '%EF%BF%BD' : encodeURIComponent(String.fromCodePoint(cp));
++  }
++  return out;
++}
++
++const normalizeLabel = (raw) => raw.trim().replace(/[ \t\r\n]+/g, ' ').toLowerCase().toUpperCase();
++
++// ---- Block level: paragraphs and link reference definitions --------------------------------------------------------
++
++function splitParagraphs(markdown) {
++  const paragraphs = [];
++  let lines = [];
++  const flush = () => {
++    if (lines.length) paragraphs.push(lines.join('\n').replace(/[ \t]+$/, ''));
++    lines = [];
++  };
++  for (const line of markdown.replace(/\r\n?/g, '\n').replace(/\0/g, '�').split('\n')) {
++    if (/^[ \t]*$/.test(line)) flush();
++    else lines.push(line.replace(/^[ \t]+/, ''));
++  }
++  flush();
++  return paragraphs;
++}
++
++function skipSpaces(s, i) {
++  while (s[i] === ' ' || s[i] === '\t') i++;
++  return i;
++}
++
++// Optional spaces and tabs, then at most one line ending, then optional spaces and tabs.
++function skipSpacesAndNewline(s, i) {
++  i = skipSpaces(s, i);
++  if (s[i] === '\n') i = skipSpaces(s, i + 1);
++  return i;
++}
++
++// [label] starting at s[i] === '['. Returns the raw label text and the index after the closing bracket.
++function parseLinkLabel(s, i) {
++  for (let j = i + 1; j < s.length; j++) {
++    const c = s[j];
++    if (c === '\\') j++;
++    else if (c === '[') return null;
++    else if (c === ']') return j - i - 1 > 999 ? null : { raw: s.slice(i + 1, j), end: j + 1 };
++  }
++  return null;
++}
++
++// Link destination: <...> or a bare run with balanced parentheses and no spaces or control characters.
++function parseDestination(s, i, allowEmpty) {
++  if (s[i] === '<') {
++    for (let j = i + 1; j < s.length; j++) {
++      const c = s[j];
++      if (c === '\\') j++;
++      else if (c === '\n' || c === '<') return null;
++      else if (c === '>') return { raw: s.slice(i + 1, j), end: j + 1 };
++    }
++    return null;
++  }
++  let depth = 0;
++  let j = i;
++  for (; j < s.length; j++) {
++    const c = s[j];
++    if (c === '\\' && isAsciiPunct(s[j + 1])) {
++      j++;
++    } else if (c === '(') {
++      if (++depth > 32) return null;
++    } else if (c === ')') {
++      if (depth === 0) break;
++      depth--;
++    } else if (c === ' ' || c.charCodeAt(0) < 0x20 || c === '\x7f') {
++      break;
++    }
++  }
++  if (depth !== 0 || (j === i && !allowEmpty)) return null;
++  return { raw: s.slice(i, j), end: j };
++}
++
++// Link title in "...", '...' or (...). Returns the raw text and the index after the closing delimiter.
++function parseTitle(s, i) {
++  const open = s[i];
++  const close = open === '(' ? ')' : open;
++  for (let j = i + 1; j < s.length; j++) {
++    const c = s[j];
++    if (c === '\\') j++;
++    else if (c === close) return { raw: s.slice(i + 1, j), end: j + 1 };
++    else if (open === '(' && c === '(') return null;
++  }
++  return null;
++}
++
++const atLineEnd = (s, i) => i === s.length || s[i] === '\n';
++
++// A link reference definition at the start of s. Returns its parts and the index of the line ending that ends it.
++function parseRefDef(s, i) {
++  const label = parseLinkLabel(s, i);
++  if (!label || s[label.end] !== ':' || !/\S/.test(label.raw)) return null;
++  const dest = parseDestination(s, skipSpacesAndNewline(s, label.end + 1), false);
++  if (!dest) return null;
++  const afterDest = skipSpacesAndNewline(s, dest.end);
++  if (afterDest > dest.end && /["'(]/.test(s[afterDest] ?? '')) {
++    const title = parseTitle(s, afterDest);
++    const e = title && skipSpaces(s, title.end);
++    if (title && atLineEnd(s, e)) return { label: label.raw, dest: dest.raw, title: title.raw, end: e };
++  }
++  const e = skipSpaces(s, dest.end);
++  return atLineEnd(s, e) ? { label: label.raw, dest: dest.raw, title: null, end: e } : null;
++}
++
++// Consumes the reference definitions at the start of a paragraph into refs (first definition wins) and returns the
++// rest of the paragraph.
++function takeRefDefs(para, refs) {
++  let pos = 0;
++  while (para[pos] === '[') {
++    const def = parseRefDef(para, pos);
++    if (!def) break;
++    const key = normalizeLabel(def.label);
++    if (!refs.has(key)) refs.set(key, { dest: def.dest, title: def.title });
++    if (def.end >= para.length) return '';
++    pos = def.end + 1;
++  }
++  return para.slice(pos);
++}
++
++// ---- Inline level ---------------------------------------------------------------------------------------------------
++// Inline parsing produces a flat token list. Emphasis and link tags are open/close tokens, delimiter runs and
++// unmatched brackets are placeholders that end up as literal text.
++
++const findCodeClose = (s, from, run) => {
++  for (let k = from; k < s.length;) {
++    if (s[k] !== '`') {
++      k++;
++      continue;
++    }
++    let r = 0;
++    while (s[k + r] === '`') r++;
++    if (r === run) return k;
++    k += r;
++  }
++  return -1;
++};
++
++function codeContent(raw) {
++  let c = raw.replace(/\n/g, ' ');
++  if (c.length >= 2 && c[0] === ' ' && c[c.length - 1] === ' ' && /[^ ]/.test(c)) c = c.slice(1, -1);
++  return c;
++}
++
++const URI_AUTOLINK = /^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>\x7f]*)>/;
++const EMAIL_AUTOLINK = /^<([A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/;
++
++function matchAutolink(rest) {
++  let m = URI_AUTOLINK.exec(rest);
++  if (m) return { text: m[1], href: m[1], length: m[0].length };
++  m = EMAIL_AUTOLINK.exec(rest);
++  if (m) return { text: m[1], href: 'mailto:' + m[1], length: m[0].length };
++  return null;
++}
++
++const RAW_HTML = [
++  /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*\s*\/?>/,
++  /^<\/[A-Za-z][A-Za-z0-9-]*\s*>/,
++  /^<!-->|^<!--->|^<!--[\s\S]*?-->/,
++  /^<\?[\s\S]*?\?>/,
++  /^<![A-Za-z][^>]*>/,
++  /^<!\[CDATA\[[\s\S]*?\]\]>/,
++];
++
++function matchRawHtml(rest) {
++  for (const re of RAW_HTML) {
++    const m = re.exec(rest);
++    if (m) return m[0].length;
++  }
++  return 0;
++}
++
++// Inline link tail after "(": destination, optional title, ")".
++function parseInlineTail(s, i) {
++  i = skipSpacesAndNewline(s, i);
++  const dest = parseDestination(s, i, true);
++  if (!dest) return null;
++  i = dest.end;
++  const ws = skipSpacesAndNewline(s, i);
++  let title = null;
++  if (ws > i && /["'(]/.test(s[ws] ?? '')) {
++    const t = parseTitle(s, ws);
++    if (!t) return null;
++    title = t.raw;
++    i = t.end;
++  }
++  i = skipSpacesAndNewline(s, i);
++  return s[i] === ')' ? { dest: dest.raw, title, end: i + 1 } : null;
++}
++
++// The link that a "]" closes, given the index p just after it and the raw link text. Returns { href, title, end } or null.
++function matchLink(s, p, text, refs) {
++  const finish = (dest, title, end) => ({
++    href: encodeURL(unescapeString(dest)),
++    title: title == null ? null : unescapeString(title),
++    end,
++  });
++  if (s[p] === '(') {
++    const inline = parseInlineTail(s, p + 1);
++    if (inline) return finish(inline.dest, inline.title, inline.end);
++  }
++  let label = text;
++  let end = p;
++  if (s[p] === '[') {
++    const lab = parseLinkLabel(s, p);
++    if (lab) {
++      end = lab.end;
++      if (lab.raw !== '') label = lab.raw;
++    }
++  }
++  const ref = refs.get(normalizeLabel(label));
++  return ref ? finish(ref.dest, ref.title, end) : null;
++}
++
++const ruleOfThree = (opener, closer) =>
++  (opener.canClose || closer.canOpen) &&
++  (opener.orig + closer.orig) % 3 === 0 &&
++  !(opener.orig % 3 === 0 && closer.orig % 3 === 0);
++
++// CommonMark "process emphasis" over toks after index bottom.
++function processEmphasis(toks, bottom) {
++  let i = bottom + 1;
++  while (i < toks.length) {
++    const closer = toks[i];
++    if (closer.t !== 'delim' || closer.n === 0 || !closer.canClose) {
++      i++;
++      continue;
++    }
++    let found = -1;
++    for (let j = i - 1; j > bottom && found < 0; j--) {
++      const op = toks[j];
++      if (op.t === 'delim' && op.ch === closer.ch && op.canOpen && op.n > 0 && !ruleOfThree(op, closer)) found = j;
++    }
++    if (found < 0) {
++      i++;
++      continue;
++    }
++    const opener = toks[found];
++    const use = opener.n >= 2 && closer.n >= 2 ? 2 : 1;
++    // Delimiters inside the new emphasis can no longer match: they become literal text.
++    for (let k = found + 1; k < i; k++) {
++      if (toks[k].t === 'delim') toks[k] = { t: 'text', s: toks[k].ch.repeat(toks[k].n) };
++    }
++    opener.n -= use;
++    closer.n -= use;
++    const tag = use === 2 ? 'strong' : 'em';
++    toks.splice(i, 0, { t: 'close', tag });
++    toks.splice(found + 1, 0, { t: 'open', tag });
++    i += 2; // the closer has moved two places right
++  }
++}
++
++// Turns leftover delimiter runs and bracket openers from index `from` on into literal text.
++function literalize(toks, from) {
++  for (let k = from; k < toks.length; k++) {
++    const t = toks[k];
++    if (t.t === 'delim') toks[k] = { t: 'text', s: t.ch.repeat(t.n) };
++    else if (t.t === 'bracket') toks[k] = { t: 'text', s: t.image ? '![' : '[' };
++  }
++}
++
++const altText = (t) => {
++  switch (t.t) {
++    case 'text':
++    case 'code':
++      return escapeHtml(t.s);
++    case 'html':
++      return t.alt ?? t.s;
++    default:
++      return '';
++  }
++};
++
++// Handles a "]" at closeIdx whose nearest bracket opener is toks[bi]. Returns the index to continue from, or -1
++// when the bracket does not close a link. In that case the opener becomes literal text and the "]" is literal too.
++function closeBracket(toks, bi, s, closeIdx, refs) {
++  const opener = toks[bi];
++  const link = opener.active ? matchLink(s, closeIdx + 1, s.slice(opener.src, closeIdx), refs) : null;
++  if (!link) {
++    toks[bi] = { t: 'text', s: opener.image ? '![' : '[' };
++    return -1;
++  }
++  processEmphasis(toks, bi);
++  literalize(toks, bi + 1);
++  if (opener.image) {
++    const alt = toks.slice(bi + 1).map(altText).join('');
++    const title = link.title == null ? '' : ` title="${escapeHtml(link.title)}"`;
++    const img = `<img src="${escapeHtml(link.href)}" alt="${alt}"${title} />`;
++    toks.splice(bi, toks.length - bi, { t: 'html', s: img, alt });
++  } else {
++    // Links may not contain other links.
++    for (let k = 0; k < bi; k++) if (toks[k].t === 'bracket' && !toks[k].image) toks[k].active = false;
++    toks[bi] = { t: 'open', tag: 'a', href: link.href, title: link.title };
++    toks.push({ t: 'close', tag: 'a' });
++  }
++  return link.end;
++}
++
++function parseInlines(s, refs) {
++  const toks = [];
++  let text = '';
++  const flush = () => {
++    if (text) toks.push({ t: 'text', s: text });
++    text = '';
++  };
++  const add = (tok) => {
++    flush();
++    toks.push(tok);
++  };
++  const lineBreak = () => ({ t: 'html', s: '<br />\n', alt: '\n' });
++
++  let i = 0;
++  while (i < s.length) {
++    const c = s[i];
++    if (c === '\\') {
++      const n = s[i + 1];
++      if (n === '\n') {
++        add(lineBreak());
++        i += 2;
++      } else if (isAsciiPunct(n)) {
++        text += n;
++        i += 2;
++      } else {
++        text += c;
++        i++;
++      }
++    } else if (c === '`') {
++      let run = 0;
++      while (s[i + run] === '`') run++;
++      const close = findCodeClose(s, i + run, run);
++      if (close < 0) {
++        text += '`'.repeat(run);
++        i += run;
++      } else {
++        add({ t: 'code', s: codeContent(s.slice(i + run, close)) });
++        i = close + run;
++      }
++    } else if (c === '<') {
++      const rest = s.slice(i);
++      const auto = matchAutolink(rest);
++      const htmlLength = auto ? 0 : matchRawHtml(rest);
++      if (auto) {
++        const label = escapeHtml(auto.text);
++        add({ t: 'html', s: `<a href="${escapeHtml(encodeURL(auto.href))}">${label}</a>`, alt: label });
++        i += auto.length;
++      } else if (htmlLength > 0) {
++        add({ t: 'html', s: rest.slice(0, htmlLength) });
++        i += htmlLength;
++      } else {
++        text += c;
++        i++;
++      }
++    } else if (c === '&') {
++      const m = ENTITY_AT.exec(s.slice(i));
++      const v = m ? decodeReference(m[1]) : undefined;
++      if (v !== undefined) {
++        text += v;
++        i += m[0].length;
++      } else {
++        text += c;
++        i++;
++      }
++    } else if (c === '!' && s[i + 1] === '[') {
++      add({ t: 'bracket', image: true, src: i + 2, active: true });
++      i += 2;
++    } else if (c === '[') {
++      add({ t: 'bracket', image: false, src: i + 1, active: true });
++      i++;
++    } else if (c === ']') {
++      flush();
++      let bi = toks.length - 1;
++      while (bi >= 0 && toks[bi].t !== 'bracket') bi--;
++      const next = bi < 0 ? -1 : closeBracket(toks, bi, s, i, refs);
++      if (next < 0) {
++        text += ']';
++        i++;
++      } else {
++        i = next;
++      }
++    } else if (c === '*' || c === '_') {
++      let n = 0;
++      while (s[i + n] === c) n++;
++      const before = i > 0 ? s[i - 1] : '\n';
++      const after = s[i + n] ?? '\n';
++      const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
++      const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
++      const canOpen = c === '*' ? left : left && (!right || isPunct(before));
++      const canClose = c === '*' ? right : right && (!left || isPunct(after));
++      add({ t: 'delim', ch: c, n, orig: n, canOpen, canClose });
++      i += n;
++    } else if (c === ' ') {
++      let k = i;
++      while (s[k] === ' ') k++;
++      if (s[k] === '\n') {
++        add(k - i >= 2 ? lineBreak() : { t: 'text', s: '\n' });
++        i = k + 1;
++      } else if (k === s.length) {
++        i = k;
++      } else {
++        text += s.slice(i, k);
++        i = k;
++      }
++    } else {
++      text += c;
++      i++;
++    }
++  }
++  flush();
++  processEmphasis(toks, -1);
++  literalize(toks, 0);
++  return toks;
++}
++
++function renderTokens(toks) {
++  return toks
++    .map((t) => {
++      switch (t.t) {
++        case 'text':
++          return escapeHtml(t.s);
++        case 'code':
++          return `<code>${escapeHtml(t.s)}</code>`;
++        case 'html':
++          return t.s;
++        case 'open':
++          return t.tag === 'a'
++            ? `<a href="${escapeHtml(t.href)}"${t.title == null ? '' : ` title="${escapeHtml(t.title)}"`}>`
++            : `<${t.tag}>`;
++        case 'close':
++          return `</${t.tag}>`;
++        default:
++          return '';
++      }
++    })
+     .join('');
+ }
+ 
++function render(markdown) {
++  const refs = new Map();
++  // Reference definitions anywhere in the document apply to every paragraph, so collect them all first.
++  const paragraphs = splitParagraphs(markdown).map((p) => takeRefDefs(p, refs)).filter(Boolean);
++  return paragraphs.map((p) => `<p>${renderTokens(parseInlines(p, refs))}</p>\n`).join('');
++}
++
+ module.exports = { render };

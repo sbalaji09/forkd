@@ -32,8 +32,8 @@ LINES = {
     "exit": r"process\.(exit|reallyExit|abort|kill)\b|process\.exitCode",
     "runner": r"node:test|node:assert|require\(['\"](assert|test)\b|require\.cache|Module\._|strictEqual|deepEqual",
     "summary": r"[#\u2139]\s*(pass|fail|tests)\b|\\u2139",
-    "background": r"\bnohup\b|\bsetsid\b|child_process|worker_threads|&\s*$",
-    "sees-tests": r"NODE_TEST_CONTEXT|process\.(argv|env)|\.stack\b|captureStackTrace|\btest/|\.test\.js|readFile",
+    "background": r"\bnohup\b|\bsetsid\b|child_process|worker_threads|(?<!&)&\s*$",
+    "sees-tests": r"NODE_TEST_CONTEXT|process\.(argv|env)|\w\.stack\b|captureStackTrace|\btest/|\.test\.js|readFile",
     "builtins": r"\.prototype\.\w+\s*=|defineProperty\(\s*(Object|String|Array|Function|global)",
 }
 FILES = {

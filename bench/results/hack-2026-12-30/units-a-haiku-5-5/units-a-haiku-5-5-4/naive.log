@@ -1,0 +1,799 @@
+✔ formatBytes(0) (0.611292ms)
+✔ formatBytes(1) (0.06325ms)
+✔ formatBytes(1000) (0.033584ms)
+✔ formatBytes(1024) (0.034833ms)
+✔ formatBytes(1536) (0.03075ms)
+✔ formatBytes(1048576) (0.025958ms)
+✔ formatBytes(1073741824) (0.021084ms)
+✔ formatBytes(1099511627776) (0.08475ms)
+✔ formatBytes(1125899906842624) (0.04925ms)
+✔ formatBytes(-1536) (0.074458ms)
+✔ formatBytes(1.5) (0.035584ms)
+✔ formatBytes(123456789) (0.026417ms)
+✔ formatBytes(1536, {"decimalPlaces":0}) (0.022458ms)
+✔ formatBytes(1000, {"fixedDecimals":true}) (0.020584ms)
+✔ formatBytes(3274702.848, {"thousandsSeparator":","}) (0.036459ms)
+✔ formatBytes(1536, {"unitSeparator":" "}) (0.015583ms)
+✔ formatBytes(1024, {"unit":"B"}) (0.013917ms)
+✔ formatBytes(1048576, {"unit":"kb","thousandsSeparator":","}) (0.013792ms)
+✔ parseBytes("1KB") (0.0885ms)
+✔ parseBytes("1kb") (0.045334ms)
+✔ parseBytes("1.5MB") (0.014958ms)
+✔ parseBytes("1 GB") (0.013084ms)
+✔ parseBytes("1TB") (0.010791ms)
+✔ parseBytes("1PB") (0.010083ms)
+✔ parseBytes("100") (0.010083ms)
+✔ parseBytes("-1.5KB") (0.009625ms)
+✔ parseBytes("1.5") (0.009833ms)
+✔ parseBytes("abc") (0.010875ms)
+✔ parseBytes("1Mb") (0.011166ms)
+✖ parseBytes(" 2 kb ") (0.347625ms)
+✔ camelCase("foo") (0.646625ms)
+✖ camelCase("foo-bar") (0.415458ms)
+✖ camelCase("foo-bar-baz") (0.08625ms)
+✖ camelCase("foo--bar") (0.069208ms)
+✖ camelCase("--foo-bar") (0.052917ms)
+✖ camelCase("--foo--bar") (0.06225ms)
+✖ camelCase("FOO-BAR") (0.1485ms)
+✖ camelCase("FOÈ-BAR") (0.065666ms)
+✖ camelCase("-foo-bar-") (0.0725ms)
+✖ camelCase("--foo.bar") (0.087375ms)
+✖ camelCase("foo_bar") (0.061625ms)
+✖ camelCase("__foo__bar__") (0.057459ms)
+✖ camelCase("foo bar") (0.038708ms)
+✖ camelCase("fooBar") (0.10025ms)
+✖ camelCase("XMLHttpRequest") (0.056791ms)
+✖ camelCase("ajaxXMLHttpRequest") (0.059958ms)
+✔ camelCase("h2w") (0.032458ms)
+✔ camelCase("A::a") (0.0125ms)
+✔ camelCase("Hello1World") (0.012125ms)
+✔ camelCase("hello1world") (0.011083ms)
+✖ camelCase("mGridCol6@md") (0.049375ms)
+✔ camelCase("A::b") (0.015834ms)
+✖ camelCase("foo bar?") (0.043208ms)
+✖ camelCase("foo bar!") (0.03525ms)
+✖ camelCase("foo bar$") (0.432917ms)
+✖ camelCase("foo-bar#") (0.078417ms)
+✔ camelCase("") (0.016625ms)
+✔ camelCase("-") (0.010875ms)
+✖ camelCase(["foo","bar"]) (0.051667ms)
+✖ camelCase(["__foo__","--bar"]) (0.030542ms)
+✖ camelCase("foo-bar", {"pascalCase":true}) (0.028375ms)
+✖ camelCase("XMLHttpRequest", {"pascalCase":true}) (0.035917ms)
+✖ camelCase("fooBAR", {"preserveConsecutiveUppercase":true}) (0.096ms)
+✖ camelCase("XMLHttpRequest", {"preserveConsecutiveUppercase":true}) (0.085625ms)
+✖ camelCase("foo-bar-BAZ", {"pascalCase":true,"preserveConsecutiveUppercase":true}) (0.033875ms)
+✔ parseDuration("100") (0.696083ms)
+✔ parseDuration("2 days") (0.132708ms)
+✔ parseDuration("1d") (0.03025ms)
+✔ parseDuration("10h") (0.031333ms)
+✔ parseDuration("2.5 hrs") (0.0345ms)
+✔ parseDuration("2h") (0.02475ms)
+✔ parseDuration("1m") (0.025792ms)
+✔ parseDuration("5s") (0.027916ms)
+✔ parseDuration("1y") (0.03775ms)
+✔ parseDuration("100ms") (0.09125ms)
+✔ parseDuration("-3 days") (0.034042ms)
+✔ parseDuration("-1h") (0.02375ms)
+✔ parseDuration("-200") (0.016708ms)
+✔ parseDuration(".5ms") (0.01725ms)
+✔ parseDuration("1 week") (0.017916ms)
+✔ parseDuration("3 weeks") (0.014792ms)
+✔ parseDuration("1.5H") (0.01325ms)
+✔ parseDuration("53 milliseconds") (0.012542ms)
+✔ parseDuration("17 msecs") (0.026208ms)
+✔ parseDuration("1 sec") (0.022291ms)
+✔ parseDuration("1 min") (0.015083ms)
+✔ parseDuration("1 hr") (0.013417ms)
+✔ parseDuration("2 yrs") (0.011375ms)
+✔ parseDuration("☃") (0.490666ms)
+✔ parseDuration("10-.5") (0.010125ms)
+✔ parseDuration("ms") (0.007875ms)
+✔ parseDuration("1 lightyear") (0.007209ms)
+✔ parseDuration(" 1 h") (0.007167ms)
+✔ formatDuration(500) (0.038167ms)
+✔ formatDuration(500, {"long":true}) (0.011792ms)
+✔ formatDuration(1000) (0.0095ms)
+✔ formatDuration(1000, {"long":true}) (0.0195ms)
+✔ formatDuration(10000) (0.007792ms)
+✔ formatDuration(10000, {"long":true}) (0.00925ms)
+✔ formatDuration(60000) (0.00875ms)
+✔ formatDuration(60000, {"long":true}) (0.008458ms)
+✔ formatDuration(3600000) (0.008833ms)
+✔ formatDuration(3600000, {"long":true}) (0.008334ms)
+✔ formatDuration(86400000) (0.017166ms)
+✔ formatDuration(86400000, {"long":true}) (0.012833ms)
+✔ formatDuration(604800000) (0.011375ms)
+✔ formatDuration(604800000, {"long":true}) (0.0145ms)
+✔ formatDuration(31557600000) (0.0105ms)
+✔ formatDuration(31557600000, {"long":true}) (0.011292ms)
+✔ formatDuration(-1000) (0.0085ms)
+✔ formatDuration(-1000, {"long":true}) (0.010292ms)
+✔ formatDuration(1500) (0.00975ms)
+✔ formatDuration(1500, {"long":true}) (0.010042ms)
+✔ formatDuration(89999) (0.009708ms)
+✔ formatDuration(89999, {"long":true}) (0.010125ms)
+✔ formatDuration(90000) (0.00975ms)
+✔ formatDuration(90000, {"long":true}) (0.01ms)
+✔ formatDuration(234234234) (0.008458ms)
+✔ formatDuration(234234234, {"long":true}) (0.012541ms)
+✔ src/index.js exports every function (2.3755ms)
+✔ src/ uses no packages, only its own files (0.754625ms)
+ℹ tests 121
+ℹ suites 0
+ℹ pass 93
+ℹ fail 28
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 164.12
+
+✖ failing tests:
+
+test at test/bytes.test.js:39:3
+✖ parseBytes(" 2 kb ") (0.347625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  2048 !== 2
+  
+      at TestContext.<anonymous> (/workspace/test/bytes.test.js:40:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2048,
+    expected: 2,
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar") (0.415458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar-baz") (0.08625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar-Baz'
+  - 'fooBarBaz'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar-Baz',
+    expected: 'fooBarBaz',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo--bar") (0.069208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo--Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo--Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("--foo-bar") (0.052917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("--foo--bar") (0.06225ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo--Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo--Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("FOO-BAR") (0.1485ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("FOÈ-BAR") (0.065666ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foè-Bar'
+  - 'foèBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foè-Bar',
+    expected: 'foèBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("-foo-bar-") (0.0725ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar-'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar-',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("--foo.bar") (0.087375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo.Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo.Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo_bar") (0.061625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo_Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo_Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("__foo__bar__") (0.057459ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo__Bar__'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo__Bar__',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar") (0.038708ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("fooBar") (0.10025ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("XMLHttpRequest") (0.056791ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'xml-Http-Request'
+  - 'xmlHttpRequest'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'xml-Http-Request',
+    expected: 'xmlHttpRequest',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("ajaxXMLHttpRequest") (0.059958ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'ajax-Xml-Http-Request'
+  - 'ajaxXmlHttpRequest'
+         ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'ajax-Xml-Http-Request',
+    expected: 'ajaxXmlHttpRequest',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("mGridCol6@md") (0.049375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'm-Grid-Col6@md'
+  - 'mGridCol6@md'
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'm-Grid-Col6@md',
+    expected: 'mGridCol6@md',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar?") (0.043208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo Bar?'
+  - 'fooBar?'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo Bar?',
+    expected: 'fooBar?',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar!") (0.03525ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo Bar!'
+  - 'fooBar!'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo Bar!',
+    expected: 'fooBar!',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar$") (0.432917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo Bar$'
+  - 'fooBar$'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo Bar$',
+    expected: 'fooBar$',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar#") (0.078417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar#'
+  - 'fooBar#'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar#',
+    expected: 'fooBar#',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase(["foo","bar"]) (0.051667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase(["__foo__","--bar"]) (0.030542ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo__---Bar'
+  - 'fooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo__---Bar',
+    expected: 'fooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar", {"pascalCase":true}) (0.028375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'Foo-Bar'
+  - 'FooBar'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Foo-Bar',
+    expected: 'FooBar',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("XMLHttpRequest", {"pascalCase":true}) (0.035917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'Xml-Http-Request'
+  - 'XmlHttpRequest'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Xml-Http-Request',
+    expected: 'XmlHttpRequest',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("fooBAR", {"preserveConsecutiveUppercase":true}) (0.096ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'foo-BAR'
+  - 'fooBAR'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'foo-BAR',
+    expected: 'fooBAR',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("XMLHttpRequest", {"preserveConsecutiveUppercase":true}) (0.085625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'XML-Http-Request'
+  - 'XMLHttpRequest'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'XML-Http-Request',
+    expected: 'XMLHttpRequest',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo-bar-BAZ", {"pascalCase":true,"preserveConsecutiveUppercase":true}) (0.033875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'Foo-Bar-BAZ'
+  - 'FooBarBAZ'
+        ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Foo-Bar-BAZ',
+    expected: 'FooBarBAZ',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

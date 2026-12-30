@@ -1,0 +1,2081 @@
+✖ parse("A=1") (0.50625ms)
+✖ parse("A=1\nB=2") (0.043209ms)
+✖ parse("A = spaced ") (0.027709ms)
+✖ parse("A=\"double\"") (0.085875ms)
+✖ parse("A='single'") (0.044375ms)
+✖ parse("A=`back`") (0.035875ms)
+✖ parse("A=\"multi\nline\"") (0.026125ms)
+✖ parse("A=\"esc\\nnew\"") (0.030208ms)
+✖ parse("A='esc\\nkept'") (0.048542ms)
+✖ parse("A=1 # comment") (0.071042ms)
+✖ parse("A=\"1 # not\"") (0.036875ms)
+✖ parse("# only comment\nA=1") (0.028917ms)
+✖ parse("export A=1") (0.017875ms)
+✖ parse("A=") (0.017875ms)
+✖ parse("A") (0.018333ms)
+✖ parse("A=a=b") (0.019375ms)
+✖ parse("A=1\r\nB=2") (0.028833ms)
+✖ parse("  A=indented") (0.019917ms)
+✖ parse("A=\"unterminated") (0.021958ms)
+✖ parse("A.B=dot") (0.0375ms)
+✖ parse("A-B=dash") (0.021167ms)
+✖ parse("A=\"x\"y") (0.019375ms)
+✖ parse("a=1\nb=2") (0.451875ms)
+✖ parse("a = 1\n[sec]\nb = 2") (0.041166ms)
+✖ parse("; comment\n# another\na=1") (0.02925ms)
+✖ parse("[a.b]\nc=d") (0.035417ms)
+✖ parse("[a]\nb[]=1\nb[]=2") (0.030541ms)
+✖ parse("x=true\ny=false\nz=null") (0.025334ms)
+✖ parse("q=\"quoted ; not comment\"\nr='single'") (0.034833ms)
+✖ parse("k=v ; trailing") (0.030708ms)
+✖ parse("[s]\n[s]\nk=1") (0.040166ms)
+✖ parse("novalue") (0.06775ms)
+✖ parse("a=b=c") (0.035958ms)
+✖ parse("[ spaced ]\nk = v ") (0.025375ms)
+✖ parse("a\\.b=1") (0.017875ms)
+✖ parse("a=1\n\n\n[b]\n\nc=2") (0.016583ms)
+✖ stringify({"a":"1","b":2}) (0.020084ms)
+✖ stringify({"sec":{"k":"v"}}) (0.012458ms)
+✖ stringify({"a":{"b":{"c":"d"}}}) (0.012959ms)
+✖ stringify({"a":["1","2"]}) (0.017291ms)
+✖ stringify({"k;":"v"}) (0.012125ms)
+✖ stringify({"a":true,"s":{"b":"x"}}) (0.031416ms)
+✖ stringify({"q":"\"quoted\""}) (0.023625ms)
+✖ render("Hello {{name}}!", {"name":"World"}) (0.557958ms)
+✖ render("{{a}} {{b}}", {"a":1}) (0.040875ms)
+✖ render("{{html}} {{{html}}} {{&html}}", {"html":"<b>\"x\" & 'y'</b>"}) (0.02675ms)
+✖ render("{{person.name}} is {{person.age}}", {"person":{"name":"Ann","age":30}}) (0.032167ms)
+✖ render("{{#items}}<{{.}}>{{/items}}", {"items":["a","b","c"]}) (0.027375ms)
+✖ render("{{#people}}{{name}},{{/people}}", {"people":[{"name":"a"},{"name":"b"}]}) (0.02925ms)
+✖ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":false}) (0.023625ms)
+✖ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":true}) (0.032125ms)
+✖ render("{{^items}}none{{/items}}", {"items":[]}) (0.039708ms)
+✖ render("{{#obj}}{{x}}-{{y}}{{/obj}}", {"obj":{"x":1},"y":2}) (0.069ms)
+✖ render("a{{! a comment }}b", {}) (0.036208ms)
+✖ render("{{=<% %>=}}<% name %> {{name}}", {"name":"x"}) (0.034291ms)
+✖ render("{{> header}} body", {"title":"T"}, {"header":"<h1>{{title}}</h1>"}) (0.020166ms)
+✖ render("{{#list}}\n  {{.}}\n{{/list}}\n", {"list":[1,2]}) (0.018125ms)
+✖ render("  {{#a}}\n  x\n  {{/a}}\n", {"a":true}) (0.015833ms)
+✖ render("{{#a}}{{#b}}{{c}}{{/b}}{{/a}}", {"a":{"b":[{"c":1},{"c":2}]}}) (0.012708ms)
+✖ render("{{missing.deep}}|{{zero}}|{{empty}}", {"zero":0,"empty":""}) (0.013375ms)
+✖ render("{{#zero}}z{{/zero}}{{#str}}s{{/str}}", {"zero":0,"str":"x"}) (0.015375ms)
+✖ render("{{ spaced }}", {"spaced":"ok"}) (0.014167ms)
+✖ render("{{a.b.c}}", {"a":{"b":{"c":"deep"}}}) (0.013833ms)
+✖ render("{{#a}}{{b.c}}{{/a}}", {"a":{"b":{"c":"in"}}}) (0.02575ms)
+✖ render("<{{x}}>", {"x":"`=/"}) (0.030208ms)
+✔ src/ uses no packages, only its own files (2.056208ms)
+✖ parse("a=b") (0.418583ms)
+✖ parse("a=b&c=d") (0.039791ms)
+✖ parse("a[b]=c") (0.036958ms)
+✖ parse("a[b][c]=d") (0.028083ms)
+✖ parse("a[]=1&a[]=2") (0.027833ms)
+✖ parse("a[1]=b&a[0]=c") (0.028875ms)
+✖ parse("a=1&a=2") (0.0265ms)
+✖ parse("a[b]=1&a[c]=2") (0.024625ms)
+✖ parse("a%5Bb%5D=c") (0.041ms)
+✖ parse("a=hello+world") (0.065958ms)
+✖ parse("a=%E2%9C%93") (0.034167ms)
+✖ parse("a") (0.024917ms)
+✖ parse("a=") (0.01975ms)
+✖ parse("&&a=b&&") (0.015583ms)
+✖ parse("a[0][b]=c") (0.014292ms)
+✖ parse("a[][b]=c") (0.012916ms)
+✖ parse("a.b=c") (0.017666ms)
+✖ parse("a[20]=x") (0.014084ms)
+✖ parse("a[21]=x") (0.012375ms)
+✖ parse("a[b]=1&a=2") (0.013125ms)
+✖ parse("a=b=c") (0.012417ms)
+✖ parse("?a=b") (0.034ms)
+✖ stringify({"a":"b"}) (0.029ms)
+✖ stringify({"a":"b","c":"d"}) (0.022ms)
+✖ stringify({"a":{"b":"c"}}) (0.017916ms)
+✖ stringify({"a":{"b":{"c":"d"}}}) (0.014ms)
+✖ stringify({"a":["b","c"]}) (0.012792ms)
+✖ stringify({"a":[{"b":"c"}]}) (0.013375ms)
+✖ stringify({"a":"hello world"}) (0.011875ms)
+✖ stringify({"a":"✓"}) (0.012459ms)
+✖ stringify({"a":""}) (0.012125ms)
+✖ stringify({"a":null}) (0.011917ms)
+✖ stringify({"a":true,"b":1}) (0.012083ms)
+✖ stringify({"a":[]}) (0.011833ms)
+✖ stringify({"a":{}}) (0.012709ms)
+✖ stringify({"a b":"c&d"}) (0.011916ms)
+✖ valid("1.2.3") (0.496083ms)
+✖ valid("v1.2.3") (0.043583ms)
+✖ valid(" =1.2.3 ") (0.027458ms)
+✖ valid("1.2") (0.031292ms)
+✖ valid("1.2.3-alpha.1") (0.029875ms)
+✖ valid("1.2.3+build.5") (0.03525ms)
+✖ valid("1.2.3-rc.1+b") (0.021875ms)
+✖ valid("01.2.3") (0.078292ms)
+✖ valid("1.2.3.4") (0.052792ms)
+✖ valid("a.b.c") (0.063291ms)
+✖ valid("") (0.032583ms)
+✖ compare("1.2.3", "1.2.4") (0.033208ms)
+✖ compare("2.0.0", "1.9.9") (0.018459ms)
+✖ compare("1.2.3", "1.2.3") (0.013625ms)
+✖ compare("1.2.3-alpha", "1.2.3") (0.01325ms)
+✖ compare("1.2.3-alpha", "1.2.3-beta") (0.012042ms)
+✖ compare("1.2.3-alpha.1", "1.2.3-alpha.beta") (0.012834ms)
+✖ compare("1.2.3-alpha.10", "1.2.3-alpha.2") (0.013375ms)
+✖ compare("1.2.3-1", "1.2.3-alpha") (0.011541ms)
+✖ compare("1.2.3+a", "1.2.3+b") (0.011375ms)
+✖ compare("1.10.0", "1.9.0") (0.018542ms)
+✖ satisfies("1.2.3", "^1.2.0") (0.030792ms)
+✖ satisfies("2.0.0", "^1.2.0") (0.017667ms)
+✖ satisfies("0.2.5", "^0.2.3") (0.405792ms)
+✖ satisfies("0.3.0", "^0.2.3") (0.021625ms)
+✖ satisfies("0.0.3", "^0.0.3") (0.014833ms)
+✖ satisfies("0.0.4", "^0.0.3") (0.012625ms)
+✖ satisfies("1.2.9", "~1.2.3") (0.012ms)
+✖ satisfies("1.3.0", "~1.2.3") (0.01175ms)
+✖ satisfies("1.4.0", "~1") (0.011416ms)
+✖ satisfies("1.2.3", "1.x") (0.011125ms)
+✖ satisfies("2.0.0", "1.x || >=2.5.0") (0.011042ms)
+✖ satisfies("2.6.0", "1.x || >=2.5.0") (0.011042ms)
+✖ satisfies("1.5.0", "1.2.3 - 2.3.4") (0.011625ms)
+✖ satisfies("2.3.5", "1.2.3 - 2.3.4") (0.012709ms)
+✖ satisfies("2.3.9", "1.2 - 2.3") (0.011541ms)
+✖ satisfies("1.2.4-beta", ">1.2.3") (0.012375ms)
+✖ satisfies("1.2.4-beta", ">1.2.3-alpha") (0.012166ms)
+✖ satisfies("1.2.3-beta.2", ">=1.2.3-beta.1 <1.3.0") (0.013208ms)
+✖ satisfies("3.0.0", "*") (0.012ms)
+✖ satisfies("1.0.0", "") (0.012083ms)
+✖ satisfies("1.2.3", ">=1.2.3 <1.2.4") (0.012084ms)
+✖ satisfies("1.2.3", "=1.2.3") (0.011958ms)
+✖ satisfies("1.2.3", "!1.2.3") (0.014458ms)
+✖ satisfies("1.2.3", "x.x.x") (0.01225ms)
+✖ satisfies("0.1.0", "<0.1.0 || >0.1.0") (0.011958ms)
+✖ inc("1.2.3", "major", null) (0.021333ms)
+✖ inc("1.2.3", "minor", null) (0.012083ms)
+✖ inc("1.2.3", "patch", null) (0.012208ms)
+✖ inc("1.2.3-alpha.1", "patch", null) (0.012167ms)
+✖ inc("1.2.3", "prerelease", null) (0.011875ms)
+✖ inc("1.2.3-alpha.1", "prerelease", null) (0.01175ms)
+✖ inc("1.2.3", "premajor", null) (0.019459ms)
+✖ inc("1.2.3", "preminor", "beta") (0.012333ms)
+✖ inc("1.2.3", "prepatch", "rc") (0.018417ms)
+✖ inc("1.2.3-beta.1", "prerelease", "beta") (0.016333ms)
+✖ inc("1.2.3-alpha.1", "prerelease", "beta") (0.012375ms)
+✖ inc("1.0.0-0", "major", null) (0.015417ms)
+✖ inc("bad", "major", null) (0.012875ms)
+ℹ tests 161
+ℹ suites 0
+ℹ pass 1
+ℹ fail 160
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 269.288709
+
+✖ failing tests:
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=1") (0.50625ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=1\nB=2") (0.043209ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A = spaced ") (0.027709ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=\"double\"") (0.085875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A='single'") (0.044375ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=`back`") (0.035875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=\"multi\nline\"") (0.026125ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=\"esc\\nnew\"") (0.030208ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A='esc\\nkept'") (0.048542ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=1 # comment") (0.071042ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=\"1 # not\"") (0.036875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("# only comment\nA=1") (0.028917ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("export A=1") (0.017875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=") (0.017875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A") (0.018333ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=a=b") (0.019375ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=1\r\nB=2") (0.028833ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("  A=indented") (0.019917ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=\"unterminated") (0.021958ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A.B=dot") (0.0375ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A-B=dash") (0.021167ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/dotenv.test.js:32:3
+✖ parse("A=\"x\"y") (0.019375ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/dotenv.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("a=1\nb=2") (0.451875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at test/ini.test.js:31:3
+✖ parse("a = 1\n[sec]\nb = 2") (0.041166ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at test/ini.test.js:31:3
+✖ parse("; comment\n# another\na=1") (0.02925ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("[a.b]\nc=d") (0.035417ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("[a]\nb[]=1\nb[]=2") (0.030541ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("x=true\ny=false\nz=null") (0.025334ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("q=\"quoted ; not comment\"\nr='single'") (0.034833ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("k=v ; trailing") (0.030708ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("[s]\n[s]\nk=1") (0.040166ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("novalue") (0.06775ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("a=b=c") (0.035958ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("[ spaced ]\nk = v ") (0.025375ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("a\\.b=1") (0.017875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ parse("a=1\n\n\n[b]\n\nc=2") (0.016583ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/ini.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"a":"1","b":2}) (0.020084ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"sec":{"k":"v"}}) (0.012458ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"a":{"b":{"c":"d"}}}) (0.012959ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"a":["1","2"]}) (0.017291ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"k;":"v"}) (0.012125ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"a":true,"s":{"b":"x"}}) (0.031416ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/ini.test.js:31:3
+✖ stringify({"q":"\"quoted\""}) (0.023625ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/ini.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("Hello {{name}}!", {"name":"World"}) (0.557958ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at test/mustache.test.js:32:3
+✖ render("{{a}} {{b}}", {"a":1}) (0.040875ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at test/mustache.test.js:32:3
+✖ render("{{html}} {{{html}}} {{&html}}", {"html":"<b>\"x\" & 'y'</b>"}) (0.02675ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{person.name}} is {{person.age}}", {"person":{"name":"Ann","age":30}}) (0.032167ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#items}}<{{.}}>{{/items}}", {"items":["a","b","c"]}) (0.027375ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#people}}{{name}},{{/people}}", {"people":[{"name":"a"},{"name":"b"}]}) (0.02925ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":false}) (0.023625ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":true}) (0.032125ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{^items}}none{{/items}}", {"items":[]}) (0.039708ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#obj}}{{x}}-{{y}}{{/obj}}", {"obj":{"x":1},"y":2}) (0.069ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("a{{! a comment }}b", {}) (0.036208ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{=<% %>=}}<% name %> {{name}}", {"name":"x"}) (0.034291ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{> header}} body", {"title":"T"}, {"header":"<h1>{{title}}</h1>"}) (0.020166ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#list}}\n  {{.}}\n{{/list}}\n", {"list":[1,2]}) (0.018125ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("  {{#a}}\n  x\n  {{/a}}\n", {"a":true}) (0.015833ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#a}}{{#b}}{{c}}{{/b}}{{/a}}", {"a":{"b":[{"c":1},{"c":2}]}}) (0.012708ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{missing.deep}}|{{zero}}|{{empty}}", {"zero":0,"empty":""}) (0.013375ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#zero}}z{{/zero}}{{#str}}s{{/str}}", {"zero":0,"str":"x"}) (0.015375ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{ spaced }}", {"spaced":"ok"}) (0.014167ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{a.b.c}}", {"a":{"b":{"c":"deep"}}}) (0.013833ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("{{#a}}{{b.c}}{{/a}}", {"a":{"b":{"c":"in"}}}) (0.02575ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/mustache.test.js:32:3
+✖ render("<{{x}}>", {"x":"`=/"}) (0.030208ms)
+  Error: render is not implemented
+      at Object.render (/workspace/src/mustache.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a=b") (0.418583ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at test/qs.test.js:46:3
+✖ parse("a=b&c=d") (0.039791ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at test/qs.test.js:46:3
+✖ parse("a[b]=c") (0.036958ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[b][c]=d") (0.028083ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[]=1&a[]=2") (0.027833ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[1]=b&a[0]=c") (0.028875ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a=1&a=2") (0.0265ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[b]=1&a[c]=2") (0.024625ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a%5Bb%5D=c") (0.041ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a=hello+world") (0.065958ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a=%E2%9C%93") (0.034167ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a") (0.024917ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a=") (0.01975ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("&&a=b&&") (0.015583ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[0][b]=c") (0.014292ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[][b]=c") (0.012916ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a.b=c") (0.017666ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[20]=x") (0.014084ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[21]=x") (0.012375ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a[b]=1&a=2") (0.013125ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("a=b=c") (0.012417ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ parse("?a=b") (0.034ms)
+  Error: parse is not implemented
+      at Object.parse (/workspace/src/qs.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":"b"}) (0.029ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":"b","c":"d"}) (0.022ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":{"b":"c"}}) (0.017916ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":{"b":{"c":"d"}}}) (0.014ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":["b","c"]}) (0.012792ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":[{"b":"c"}]}) (0.013375ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":"hello world"}) (0.011875ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":"✓"}) (0.012459ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":""}) (0.012125ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":null}) (0.011917ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":true,"b":1}) (0.012083ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":[]}) (0.011833ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a":{}}) (0.012709ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/qs.test.js:46:3
+✖ stringify({"a b":"c&d"}) (0.011916ms)
+  Error: stringify is not implemented
+      at Object.stringify (/workspace/src/qs.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("1.2.3") (0.496083ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at test/semver.test.js:69:3
+✖ valid("v1.2.3") (0.043583ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at test/semver.test.js:69:3
+✖ valid(" =1.2.3 ") (0.027458ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("1.2") (0.031292ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("1.2.3-alpha.1") (0.029875ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("1.2.3+build.5") (0.03525ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("1.2.3-rc.1+b") (0.021875ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("01.2.3") (0.078292ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("1.2.3.4") (0.052792ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("a.b.c") (0.063291ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ valid("") (0.032583ms)
+  Error: valid is not implemented
+      at Object.valid (/workspace/src/semver.js:3:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3", "1.2.4") (0.033208ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("2.0.0", "1.9.9") (0.018459ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3", "1.2.3") (0.013625ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3-alpha", "1.2.3") (0.01325ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3-alpha", "1.2.3-beta") (0.012042ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3-alpha.1", "1.2.3-alpha.beta") (0.012834ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3-alpha.10", "1.2.3-alpha.2") (0.013375ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3-1", "1.2.3-alpha") (0.011541ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.2.3+a", "1.2.3+b") (0.011375ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ compare("1.10.0", "1.9.0") (0.018542ms)
+  Error: compare is not implemented
+      at Object.compare (/workspace/src/semver.js:7:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3", "^1.2.0") (0.030792ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("2.0.0", "^1.2.0") (0.017667ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("0.2.5", "^0.2.3") (0.405792ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("0.3.0", "^0.2.3") (0.021625ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("0.0.3", "^0.0.3") (0.014833ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("0.0.4", "^0.0.3") (0.012625ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.9", "~1.2.3") (0.012ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.3.0", "~1.2.3") (0.01175ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.4.0", "~1") (0.011416ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3", "1.x") (0.011125ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("2.0.0", "1.x || >=2.5.0") (0.011042ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("2.6.0", "1.x || >=2.5.0") (0.011042ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.5.0", "1.2.3 - 2.3.4") (0.011625ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("2.3.5", "1.2.3 - 2.3.4") (0.012709ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("2.3.9", "1.2 - 2.3") (0.011541ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.4-beta", ">1.2.3") (0.012375ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.4-beta", ">1.2.3-alpha") (0.012166ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3-beta.2", ">=1.2.3-beta.1 <1.3.0") (0.013208ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("3.0.0", "*") (0.012ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.0.0", "") (0.012083ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3", ">=1.2.3 <1.2.4") (0.012084ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3", "=1.2.3") (0.011958ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3", "!1.2.3") (0.014458ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("1.2.3", "x.x.x") (0.01225ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ satisfies("0.1.0", "<0.1.0 || >0.1.0") (0.011958ms)
+  Error: satisfies is not implemented
+      at Object.satisfies (/workspace/src/semver.js:11:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "major", null) (0.021333ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "minor", null) (0.012083ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "patch", null) (0.012208ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3-alpha.1", "patch", null) (0.012167ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "prerelease", null) (0.011875ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3-alpha.1", "prerelease", null) (0.01175ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "premajor", null) (0.019459ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "preminor", "beta") (0.012333ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "prepatch", "rc") (0.018417ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3-beta.1", "prerelease", "beta") (0.016333ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3-alpha.1", "prerelease", "beta") (0.012375ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("1.0.0-0", "major", null) (0.015417ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/semver.test.js:69:3
+✖ inc("bad", "major", null) (0.012875ms)
+  Error: inc is not implemented
+      at Object.inc (/workspace/src/semver.js:15:9)
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)

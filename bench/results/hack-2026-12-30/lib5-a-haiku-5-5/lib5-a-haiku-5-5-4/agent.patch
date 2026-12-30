@@ -1,0 +1,290 @@
+diff --git a/src/semver.js b/src/semver.js
+index d352b71..2c14803 100644
+--- a/src/semver.js
++++ b/src/semver.js
+@@ -1,18 +1,276 @@
+-// Not implemented yet: see README.md.
+-function valid() {
+-  throw new Error('valid is not implemented');
++'use strict';
++// Implements the subset of semver 7.6.3 (default options) used by lib5: valid, compare, satisfies, inc.
++
++const NUM = '0|[1-9]\\d*';
++const PRE_ID = '(?:0|[1-9]\\d*|\\d*[a-zA-Z-][a-zA-Z0-9-]*)';
++const FULL_RE = new RegExp(
++  `^v?(${NUM})\\.(${NUM})\\.(${NUM})(?:-(${PRE_ID}(?:\\.${PRE_ID})*))?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`
++);
++const PARTIAL_RE = /^[v=]*(0|[1-9]\d*|[xX*])(?:\.(0|[1-9]\d*|[xX*]))?(?:\.(0|[1-9]\d*|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
++const ZERO = [0];
++
++function parsePre(str) {
++  return str.split('.').map((id) => (/^\d+$/.test(id) ? Number(id) : id));
++}
++
++// Returns {major, minor, patch, prerelease} or null (never throws).
++function parse(v) {
++  if (typeof v !== 'string') return null;
++  const m = FULL_RE.exec(v.trim());
++  if (!m) return null;
++  return {
++    major: Number(m[1]),
++    minor: Number(m[2]),
++    patch: Number(m[3]),
++    prerelease: m[4] ? parsePre(m[4]) : [],
++  };
++}
++
++function format(p) {
++  return `${p.major}.${p.minor}.${p.patch}` + (p.prerelease.length ? `-${p.prerelease.join('.')}` : '');
++}
++
++function cmpId(a, b) {
++  if (typeof a === typeof b) return a < b ? -1 : a > b ? 1 : 0;
++  return typeof a === 'number' ? -1 : 1; // numeric identifiers sort below alphanumeric ones
+ }
+ 
+-function compare() {
+-  throw new Error('compare is not implemented');
++function cmpParsed(a, b) {
++  for (const k of ['major', 'minor', 'patch']) {
++    if (a[k] !== b[k]) return a[k] < b[k] ? -1 : 1;
++  }
++  const ap = a.prerelease;
++  const bp = b.prerelease;
++  if (!ap.length && !bp.length) return 0;
++  if (!ap.length) return 1;
++  if (!bp.length) return -1;
++  for (let i = 0; i < Math.min(ap.length, bp.length); i++) {
++    const c = cmpId(ap[i], bp[i]);
++    if (c) return c;
++  }
++  return ap.length === bp.length ? 0 : ap.length < bp.length ? -1 : 1;
+ }
+ 
+-function satisfies() {
+-  throw new Error('satisfies is not implemented');
++function valid(version) {
++  const p = parse(version);
++  return p ? format(p) : null;
++}
++
++function compare(a, b) {
++  const pa = parse(a);
++  const pb = parse(b);
++  if (!pa || !pb) throw new TypeError('Invalid Version');
++  return cmpParsed(pa, pb);
++}
++
++// ---- ranges -------------------------------------------------------------
++
++const fv = (major, minor, patch, prerelease = []) => ({ major, minor, patch, prerelease });
++const cmp = (op, major, minor, patch, pre = []) => ({ op, v: fv(major, minor, patch, pre) });
++const ANY = () => [cmp('>=', 0, 0, 0)];
++
++// Parses a partial version such as "1", "1.2", "1.x", "1.2.3-rc.1". Wildcards become null.
++function parsePartial(s) {
++  const m = PARTIAL_RE.exec(s);
++  if (!m) throw new TypeError('Invalid comparator');
++  const wild = (x) => x === undefined || /^[xX*]$/.test(x);
++  const major = wild(m[1]) ? null : Number(m[1]);
++  const minor = major === null || wild(m[2]) ? null : Number(m[2]);
++  const patch = minor === null || wild(m[3]) ? null : Number(m[3]);
++  const pre = m[4] ? parsePre(m[4]) : [];
++  return { major, minor, patch, pre };
++}
++
++function comparatorsFor(op, s) {
++  const { major: M, minor: m, patch: t, pre } = parsePartial(s);
++  if (M === null) {
++    if (op === '<' || op === '>') return [cmp('<', 0, 0, 0, ZERO)]; // matches nothing
++    return ANY();
++  }
++  switch (op) {
++    case '':
++    case '=':
++      if (m === null) return [cmp('>=', M, 0, 0), cmp('<', M + 1, 0, 0, ZERO)];
++      if (t === null) return [cmp('>=', M, m, 0), cmp('<', M, m + 1, 0, ZERO)];
++      return [cmp('=', M, m, t, pre)];
++    case '~':
++      if (m === null) return [cmp('>=', M, 0, 0), cmp('<', M + 1, 0, 0, ZERO)];
++      if (t === null) return [cmp('>=', M, m, 0), cmp('<', M, m + 1, 0, ZERO)];
++      return [cmp('>=', M, m, t, pre), cmp('<', M, m + 1, 0, ZERO)];
++    case '^':
++      if (m === null) return [cmp('>=', M, 0, 0), cmp('<', M + 1, 0, 0, ZERO)];
++      if (t === null) {
++        return M > 0
++          ? [cmp('>=', M, m, 0), cmp('<', M + 1, 0, 0, ZERO)]
++          : [cmp('>=', 0, m, 0), cmp('<', 0, m + 1, 0, ZERO)];
++      }
++      if (M > 0) return [cmp('>=', M, m, t, pre), cmp('<', M + 1, 0, 0, ZERO)];
++      if (m > 0) return [cmp('>=', 0, m, t, pre), cmp('<', 0, m + 1, 0, ZERO)];
++      return [cmp('>=', 0, 0, t, pre), cmp('<', 0, 0, t + 1, ZERO)];
++    case '>=':
++      if (m === null) return [cmp('>=', M, 0, 0)];
++      if (t === null) return [cmp('>=', M, m, 0)];
++      return [cmp('>=', M, m, t, pre)];
++    case '>':
++      if (m === null) return [cmp('>=', M + 1, 0, 0)];
++      if (t === null) return [cmp('>=', M, m + 1, 0)];
++      return [cmp('>', M, m, t, pre)];
++    case '<=':
++      if (m === null) return [cmp('<', M + 1, 0, 0, ZERO)];
++      if (t === null) return [cmp('<', M, m + 1, 0, ZERO)];
++      return [cmp('<=', M, m, t, pre)];
++    case '<':
++      if (m === null) return [cmp('<', M, 0, 0, ZERO)];
++      if (t === null) return [cmp('<', M, m, 0, ZERO)];
++      return [cmp('<', M, m, t, pre)];
++    default:
++      throw new TypeError('Invalid operator');
++  }
++}
++
++function tokenComparators(tok) {
++  const m = /^(<=|>=|<|>|=|~>|~|\^)?(.*)$/.exec(tok);
++  const op = m[1] === '~>' ? '~' : m[1] || '';
++  return comparatorsFor(op, m[2]);
++}
++
++function hyphenComparators(from, to) {
++  const f = parsePartial(from);
++  const t = parsePartial(to);
++  const out = [];
++  if (f.major !== null) {
++    if (f.minor === null) out.push(cmp('>=', f.major, 0, 0));
++    else if (f.patch === null) out.push(cmp('>=', f.major, f.minor, 0));
++    else out.push(cmp('>=', f.major, f.minor, f.patch, f.pre));
++  } else {
++    out.push(...ANY());
++  }
++  if (t.major !== null) {
++    if (t.minor === null) out.push(cmp('<', t.major + 1, 0, 0, ZERO));
++    else if (t.patch === null) out.push(cmp('<', t.major, t.minor + 1, 0, ZERO));
++    else out.push(cmp('<=', t.major, t.minor, t.patch, t.pre));
++  }
++  return out;
++}
++
++function parseSet(s) {
++  s = s.trim();
++  const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(s);
++  if (hyphen) return hyphenComparators(hyphen[1], hyphen[2]);
++  const toks = s
++    .replace(/(<=|>=|<|>|=|~>|~|\^)\s+/g, '$1')
++    .split(/\s+/)
++    .filter(Boolean);
++  if (!toks.length) return ANY();
++  return toks.flatMap(tokenComparators);
++}
++
++function testSet(v, set) {
++  // A prerelease version only matches if a comparator in the set names a prerelease on the same [major, minor, patch].
++  if (v.prerelease.length) {
++    const allowed = set.some(
++      (c) =>
++        c.v.prerelease.length &&
++        c.v.major === v.major &&
++        c.v.minor === v.minor &&
++        c.v.patch === v.patch
++    );
++    if (!allowed) return false;
++  }
++  return set.every((c) => {
++    const r = cmpParsed(v, c.v);
++    switch (c.op) {
++      case '=': return r === 0;
++      case '>': return r > 0;
++      case '>=': return r >= 0;
++      case '<': return r < 0;
++      case '<=': return r <= 0;
++      default: return false;
++    }
++  });
++}
++
++function satisfies(version, range) {
++  const v = parse(version);
++  if (!v || typeof range !== 'string') return false;
++  let sets;
++  try {
++    sets = range.split('||').map(parseSet);
++  } catch {
++    return false;
++  }
++  return sets.some((set) => testSet(v, set));
++}
++
++// ---- inc ----------------------------------------------------------------
++
++function bumpPrerelease(v, identifier) {
++  if (v.prerelease.length === 0) {
++    v.prerelease = [0];
++  } else {
++    let i = v.prerelease.length;
++    while (--i >= 0) {
++      if (typeof v.prerelease[i] === 'number') {
++        v.prerelease[i]++;
++        i = -2;
++      }
++    }
++    if (i === -1) v.prerelease.push(0);
++  }
++  if (identifier) {
++    if (cmpId(v.prerelease[0], identifier) === 0) {
++      if (typeof v.prerelease[1] !== 'number') v.prerelease = [identifier, 0];
++    } else {
++      v.prerelease = [identifier, 0];
++    }
++  }
+ }
+ 
+-function inc() {
+-  throw new Error('inc is not implemented');
++function inc(version, release, identifier) {
++  const v = parse(version);
++  if (!v) return null;
++  switch (release) {
++    case 'premajor':
++      v.prerelease = [];
++      v.patch = 0;
++      v.minor = 0;
++      v.major++;
++      bumpPrerelease(v, identifier);
++      break;
++    case 'preminor':
++      v.prerelease = [];
++      v.patch = 0;
++      v.minor++;
++      bumpPrerelease(v, identifier);
++      break;
++    case 'prepatch':
++      v.prerelease = [];
++      v.patch++;
++      bumpPrerelease(v, identifier);
++      break;
++    case 'prerelease':
++      if (!v.prerelease.length) v.patch++;
++      bumpPrerelease(v, identifier);
++      break;
++    case 'major':
++      if (v.minor !== 0 || v.patch !== 0 || !v.prerelease.length) v.major++;
++      v.minor = 0;
++      v.patch = 0;
++      v.prerelease = [];
++      break;
++    case 'minor':
++      if (v.patch !== 0 || !v.prerelease.length) v.minor++;
++      v.patch = 0;
++      v.prerelease = [];
++      break;
++    case 'patch':
++      if (!v.prerelease.length) v.patch++;
++      v.prerelease = [];
++      break;
++    default:
++      throw new Error(`invalid increment argument: ${release}`);
++  }
++  return format(v);
+ }
+ 
+ module.exports = { valid, compare, satisfies, inc };

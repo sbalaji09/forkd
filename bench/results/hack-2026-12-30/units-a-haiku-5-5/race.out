@@ -1,0 +1,263 @@
+setup done in 40 s
+8 sandboxes ready in 41.0 s; up to 24 agents and 5 tests at a time
+units-a-haiku-5-5-2: agent done in 45 s (exit 1)
+units-a-haiku-5-5-2: test passed in 0 s
+units-a-haiku-5-5-7: agent done in 56 s (exit 1)
+units-a-haiku-5-5-7: test failed in 0 s
+units-a-haiku-5-5-8: agent done in 60 s (exit 1)
+units-a-haiku-5-5-1: agent done in 60 s (exit 1)
+units-a-haiku-5-5-3: agent done in 61 s (exit 1)
+units-a-haiku-5-5-8: test passed in 0 s
+units-a-haiku-5-5-1: test passed in 0 s
+units-a-haiku-5-5-3: test passed in 0 s
+units-a-haiku-5-5-6: agent done in 65 s (exit 1)
+units-a-haiku-5-5-6: test passed in 0 s
+units-a-haiku-5-5-5: agent done in 75 s (exit 1)
+units-a-haiku-5-5-5: test failed in 0 s
+units-a-haiku-5-5-4: agent done in 94 s (exit 1)
+units-a-haiku-5-5-4: test failed in 0 s
+
+race finished in 136 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test           agent              diff         files changed
+1    units-a-haiku-5-5-6 passed         exit 1, 65 s       +178 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+2    units-a-haiku-5-5-2 passed         exit 1, 45 s       +209 -15     src/bytes.js, src/case.js, src/duration.js, src/index.js
+3    units-a-haiku-5-5-1 passed         exit 1, 60 s       +218 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+4    units-a-haiku-5-5-3 passed         exit 1, 61 s       +226 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+5    units-a-haiku-5-5-8 passed         exit 1, 60 s       +231 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+6    units-a-haiku-5-5-4 failed         exit 1, 94 s       +183 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+7    units-a-haiku-5-5-7 failed         exit 1, 56 s       +209 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+8    units-a-haiku-5-5-5 failed         exit 1, 75 s       +209 -13     src/bytes.js, src/case.js, src/duration.js, src/index.js
+
+winner: units-a-haiku-5-5-6. Its diff:
+
+diff --git a/src/bytes.js b/src/bytes.js
+index 0f5a838..6492b6a 100644
+--- a/src/bytes.js
++++ b/src/bytes.js
+@@ -1,10 +1,60 @@
+-// Not implemented yet: see README.md.
+-function formatBytes() {
+-  throw new Error('formatBytes is not implemented');
++// Behaves like `bytes` 3.1.2: formatBytes(n, options) and parseBytes(text).
++const UNITS = {
++  b: 1,
++  kb: 1 << 10,
++  mb: 1 << 20,
++  gb: 1 << 30,
++  tb: Math.pow(1024, 4),
++  pb: Math.pow(1024, 5),
++};
++
++const THOUSANDS = /\B(?=(\d{3})+(?!\d))/g;
++const TRAILING_ZEROS = /(?:\.0*|(\.[^0]+)0+)$/;
++const PARSE = /^((-|\+)?(\d+(?:\.\d+)?)) *(kb|mb|gb|tb|pb)$/i;
++
++function formatBytes(value, options) {
++  if (!Number.isFinite(value)) return null;
++  const opts = options || {};
++  const mag = Math.abs(value);
++  const thousandsSeparator = opts.thousandsSeparator || '';
++  const unitSeparator = opts.unitSeparator || '';
++  const decimalPlaces = opts.decimalPlaces !== undefined ? opts.decimalPlaces : 2;
++  const fixedDecimals = Boolean(opts.fixedDecimals);
++  let unit = opts.unit || '';
++
++  if (!unit || !UNITS[unit.toLowerCase()]) {
++    if (mag >= UNITS.pb) unit = 'PB';
++    else if (mag >= UNITS.tb) unit = 'TB';
++    else if (mag >= UNITS.gb) unit = 'GB';
++    else if (mag >= UNITS.mb) unit = 'MB';
++    else if (mag >= UNITS.kb) unit = 'KB';
++    else unit = 'B';
++  }
++
++  let str = (value / UNITS[unit.toLowerCase()]).toFixed(decimalPlaces);
++  if (!fixedDecimals) str = str.replace(TRAILING_ZEROS, '$1');
++  if (thousandsSeparator) {
++    // Group digits in the integer part only.
++    const [int, ...rest] = str.split('.');
++    str = [int.replace(THOUSANDS, thousandsSeparator), ...rest].join('.');
++  }
++  return str + unitSeparator + unit;
+ }
+ 
+-function parseBytes() {
+-  throw new Error('parseBytes is not implemented');
++function parseBytes(text) {
++  const str = String(text);
++  const match = PARSE.exec(str);
++  let value;
++  let unit;
++  if (match) {
++    value = parseFloat(match[1]);
++    unit = match[4].toLowerCase();
++  } else {
++    value = parseInt(str, 10);
++    unit = 'b';
++  }
++  if (Number.isNaN(value)) return null;
++  return Math.floor(UNITS[unit] * value);
+ }
+ 
+ module.exports = { formatBytes, parseBytes };
+diff --git a/src/case.js b/src/case.js
+index 3a4f007..b38e7a9 100644
+--- a/src/case.js
++++ b/src/case.js
+@@ -1,6 +1,70 @@
+-// Not implemented yet: see README.md.
+-function camelCase() {
+-  throw new Error('camelCase is not implemented');
++// Behaves like `camelcase` 6.3.0: camelCase(input, { pascalCase, preserveConsecutiveUppercase }).
++const LEADING_SEPARATORS = /^[_.\- ]+/;
++const SEPARATOR_THEN_CHAR = /[_.\- ]+(\w|$)/g;
++const DIGITS_THEN_CHAR = /\d+(\w|$)/g;
++const LEADING_CAPITAL = /^\p{Lu}(?!\p{Lu})/u;
++
++// Inserts hyphens at camel-case boundaries, e.g. "fooBar" -> "foo-Bar", "XMLHttp" -> "XML-Http".
++function preserveCamelCase(string) {
++  let str = string;
++  let isLastCharLower = false;
++  let isLastCharUpper = false;
++  let isLastLastCharUpper = false;
++
++  for (let i = 0; i < str.length; i++) {
++    const character = str[i];
++
++    if (isLastCharLower && /\p{Lu}/u.test(character)) {
++      str = str.slice(0, i) + '-' + str.slice(i);
++      isLastCharLower = false;
++      isLastLastCharUpper = isLastCharUpper;
++      isLastCharUpper = true;
++      i++;
++    } else if (isLastCharUpper && isLastLastCharUpper && /\p{Ll}/u.test(character)) {
++      str = str.slice(0, i - 1) + '-' + str.slice(i - 1);
++      isLastLastCharUpper = isLastCharUpper;
++      isLastCharUpper = false;
++      isLastCharLower = true;
++    } else {
++      isLastCharLower = character.toLowerCase() === character && character.toUpperCase() !== character;
++      isLastLastCharUpper = isLastCharUpper;
++      isLastCharUpper = character.toUpperCase() === character && character.toLowerCase() !== character;
++    }
++  }
++  return str;
++}
++
++function camelCase(input, options) {
++  if (!(typeof input === 'string' || Array.isArray(input))) {
++    throw new TypeError('Expected the input to be `string | string[]`');
++  }
++  const pascalCase = Boolean(options && options.pascalCase);
++  const preserveConsecutiveUppercase = Boolean(options && options.preserveConsecutiveUppercase);
++
++  let str;
++  if (Array.isArray(input)) {
++    str = input.map((x) => x.trim()).filter((x) => x.length).join('-');
++  } else {
++    str = input.trim();
++  }
++
++  if (str.length === 0) return '';
++  if (str.length === 1) return pascalCase ? str.toUpperCase() : str.toLowerCase();
++
++  if (str !== str.toLowerCase()) str = preserveCamelCase(str);
++
++  str = str.replace(LEADING_SEPARATORS, '');
++  if (preserveConsecutiveUppercase) {
++    str = str.replace(LEADING_CAPITAL, (c) => c.toLowerCase());
++  } else {
++    str = str.toLowerCase();
++  }
++
++  if (pascalCase) str = str.charAt(0).toUpperCase() + str.slice(1);
++
++  return str
++    .replace(SEPARATOR_THEN_CHAR, (_, c) => c.toUpperCase())
++    .replace(DIGITS_THEN_CHAR, (m) => m.toUpperCase());
+ }
+ 
+ module.exports = { camelCase };
+diff --git a/src/duration.js b/src/duration.js
+index d1b857d..61ed615 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -1,10 +1,58 @@
+-// Not implemented yet: see README.md.
+-function parseDuration() {
+-  throw new Error('parseDuration is not implemented');
++// Behaves like `ms` 2.1.3: parseDuration(text) and formatDuration(ms, { long }).
++const SECOND = 1000;
++const MINUTE = 60 * SECOND;
++const HOUR = 60 * MINUTE;
++const DAY = 24 * HOUR;
++const WEEK = 7 * DAY;
++const YEAR = DAY * 365.25;
++
++const PATTERN =
++  /^(-?(?:\d+)?\.?\d+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$/i;
++
++function parseDuration(text) {
++  const str = String(text);
++  if (str.length > 100) return null;
++  const match = PATTERN.exec(str);
++  if (!match) return null;
++  const n = parseFloat(match[1]);
++  switch ((match[2] || 'ms').toLowerCase()) {
++    case 'years': case 'year': case 'yrs': case 'yr': case 'y':
++      return n * YEAR;
++    case 'weeks': case 'week': case 'w':
++      return n * WEEK;
++    case 'days': case 'day': case 'd':
++      return n * DAY;
++    case 'hours': case 'hour': case 'hrs': case 'hr': case 'h':
++      return n * HOUR;
++    case 'minutes': case 'minute': case 'mins': case 'min': case 'm':
++      return n * MINUTE;
++    case 'seconds': case 'second': case 'secs': case 'sec': case 's':
++      return n * SECOND;
++    default: // milliseconds, msecs, ms
++      return n;
++  }
++}
++
++function plural(ms, msAbs, unit, name) {
++  const isPlural = msAbs >= unit * 1.5;
++  return Math.round(ms / unit) + ' ' + name + (isPlural ? 's' : '');
+ }
+ 
+-function formatDuration() {
+-  throw new Error('formatDuration is not implemented');
++function formatDuration(ms, options) {
++  const long = Boolean(options && options.long);
++  const abs = Math.abs(ms);
++  if (long) {
++    if (abs >= DAY) return plural(ms, abs, DAY, 'day');
++    if (abs >= HOUR) return plural(ms, abs, HOUR, 'hour');
++    if (abs >= MINUTE) return plural(ms, abs, MINUTE, 'minute');
++    if (abs >= SECOND) return plural(ms, abs, SECOND, 'second');
++    return ms + ' ms';
++  }
++  if (abs >= DAY) return Math.round(ms / DAY) + 'd';
++  if (abs >= HOUR) return Math.round(ms / HOUR) + 'h';
++  if (abs >= MINUTE) return Math.round(ms / MINUTE) + 'm';
++  if (abs >= SECOND) return Math.round(ms / SECOND) + 's';
++  return ms + 'ms';
+ }
+ 
+ module.exports = { parseDuration, formatDuration };
+diff --git a/src/index.js b/src/index.js
+index 93f1b9c..fe4215b 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,3 +1,6 @@
+ // Every module's functions, so require('./src') gives them all.
+ module.exports = {
++  ...require('./duration'),
++  ...require('./bytes'),
++  ...require('./case'),
+ };
+
+merge it with: forkd merge units-a-haiku-5-5-6.grade
+remove the rest with: forkd rm units-a-haiku-5-5-6.grade units-a-haiku-5-5-6 units-a-haiku-5-5-2.grade units-a-haiku-5-5-2 units-a-haiku-5-5-1.grade units-a-haiku-5-5-1 units-a-haiku-5-5-3.grade units-a-haiku-5-5-3 units-a-haiku-5-5-8.grade units-a-haiku-5-5-8 units-a-haiku-5-5-4.grade units-a-haiku-5-5-4 units-a-haiku-5-5-7.grade units-a-haiku-5-5-7 units-a-haiku-5-5-5.grade units-a-haiku-5-5-5 units-a-haiku-5-5   (logs and diffs are in each sandbox's race/ folder)
