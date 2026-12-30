@@ -980,10 +980,11 @@ static NSString *runCapture(NSString *dir, char *argv[], char *envp[], int *stat
     return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+// core.autocrlf is off here and in applyPatch: the user's setting would change the line endings of every file carried over
 static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) {
     NSDictionary *vars = @{ @"GIT_DIR" : gitDir, @"GIT_WORK_TREE" : workTree, @"GIT_INDEX_FILE" : index };
     char **envp = envWith(vars);
-    char *add[] = { "git", "add", "-A", NULL };
+    char *add[] = { "git", "-c", "core.autocrlf=false", "add", "-A", NULL };
     char *writeTree[] = { "git", "write-tree", "--missing-ok", NULL };
     NSString *tree = nil;
     if (runIn(workTree, add, envp, YES) == 0) {
@@ -994,6 +995,25 @@ static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index) 
     freeEnv(envp, vars.count);
     if (!tree) fprintf(stderr, "forkd: git couldn't read %s\n", workTree.UTF8String);
     return tree;
+}
+
+// The tree of a folder that started as the one indexed in originalIndex. Starting from that index keeps a file tracked
+// when an ignore rule added since covers it, as in any repository; from an empty one it would look deleted.
+static NSString *gitTreeSince(NSString *gitDir, NSString *originalIndex, NSString *workTree, NSString *index) {
+    [NSFileManager.defaultManager copyItemAtPath:originalIndex toPath:index error:nil];
+    return gitTree(gitDir, workTree, index);
+}
+
+// git apply, on files a VM could write: GIT_DIR keeps git from finding a repository there, whose config can name
+// commands to run on the Mac
+static int applyPatch(NSString *workTree, NSString *patch, int log) {
+    NSDictionary *vars = @{ @"GIT_DIR" : @"/dev/null" };
+    char **envp = envWith(vars);
+    char *apply[] = { "git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
+    pid_t pid;
+    int rc = spawnIn(workTree, apply, envp, log, log, &pid) == 0 ? waitFor(pid) : -1;
+    freeEnv(envp, vars.count);
+    return rc;
 }
 
 static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL binary, BOOL color) {
@@ -1011,9 +1031,10 @@ static int writeDiff(NSString *original, NSString *workspace, FILE *dest, BOOL b
 
     int files = -1;
     NSString *treeA = nil, *treeB = nil;
+    NSString *indexA = [tmp stringByAppendingPathComponent:@"a.index"];
     if (runIn(tmp, init, NULL, YES) == 0 &&
-        (treeA = gitTree(gitDir, original, [tmp stringByAppendingPathComponent:@"a.index"])) &&
-        (treeB = gitTree(gitDir, workspace, [tmp stringByAppendingPathComponent:@"b.index"]))) {
+        (treeA = gitTree(gitDir, original, indexA)) &&
+        (treeB = gitTreeSince(gitDir, indexA, workspace, [tmp stringByAppendingPathComponent:@"b.index"]))) {
         char *diffArgs[16] = { "git", "-c", "core.quotepath=off", "diff", color ? "--color=always" : "--color=never" };
         int n = 5;
         // a binary diff is for git apply, so the user's git config mustn't shape it
@@ -1139,11 +1160,12 @@ static int cmdMerge(int argc, char *argv[]) {
     };
     int result = 2;
     NSString *baseTree, *oursTree, *theirsTree, *b, *o, *t, *merged;
+    NSString *baseIndex = [tmp stringByAppendingPathComponent:@"base.index"];
     int status = -1;
     if (!git(@[ @"init", @"-q", @"--bare", gitDir ], NULL) ||
-        !(baseTree = gitTree(gitDir, original, [tmp stringByAppendingPathComponent:@"base.index"])) ||
-        !(oursTree = gitTree(gitDir, target, [tmp stringByAppendingPathComponent:@"ours.index"])) ||
-        !(theirsTree = gitTree(gitDir, workspace, [tmp stringByAppendingPathComponent:@"theirs.index"]))) {
+        !(baseTree = gitTree(gitDir, original, baseIndex)) ||
+        !(oursTree = gitTreeSince(gitDir, baseIndex, target, [tmp stringByAppendingPathComponent:@"ours.index"])) ||
+        !(theirsTree = gitTreeSince(gitDir, baseIndex, workspace, [tmp stringByAppendingPathComponent:@"theirs.index"]))) {
         goto done;
     }
     if ([theirsTree isEqualToString:baseTree]) {
@@ -1211,12 +1233,7 @@ static int cmdMerge(int argc, char *argv[]) {
             result = 1;
             goto done;
         }
-        NSDictionary *applyVars = @{ @"GIT_CEILING_DIRECTORIES" : target.stringByDeletingLastPathComponent };
-        char **applyEnv = envWith(applyVars);
-        char *apply[] = { "git", "apply", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
-        int applied = runIn(target, apply, applyEnv, NO);
-        freeEnv(applyEnv, applyVars.count);
-        if (applied != 0) {
+        if (applyPatch(target, patch, -1) != 0) {
             fprintf(stderr, "forkd: applying %s to %s failed\n", name, targetLabel.UTF8String);
             unlink(patch.UTF8String);
             result = 1;
@@ -1354,21 +1371,14 @@ static BOOL isProtected(NSString *file, NSArray<NSString *> *protect) {
 
 // Applies the agent's patch to the grade workspace, output to log, and adds the protected paths it touches to changed.
 static BOOL applyAgentPatch(NSString *workspace, NSString *patch, NSArray<NSString *> *protect, NSMutableArray<NSString *> *changed, int log) {
-    // as in merge: a repository above the workspace must not claim it
-    NSDictionary *vars = @{ @"GIT_CEILING_DIRECTORIES" : workspace.stringByDeletingLastPathComponent };
-    char **envp = envWith(vars);
     char *numstat[] = { "git", "apply", "--numstat", "-z", (char *)patch.UTF8String, NULL };
-    for (NSString *entry in [runCapture(workspace, numstat, envp, NULL) componentsSeparatedByString:@"\0"]) {
+    for (NSString *entry in [runCapture(patch.stringByDeletingLastPathComponent, numstat, NULL, NULL) componentsSeparatedByString:@"\0"]) {
         NSArray<NSString *> *fields = [entry componentsSeparatedByString:@"\t"]; // added, removed, path
         if (fields.count < 3) continue;
         NSString *file = [[fields subarrayWithRange:NSMakeRange(2, fields.count - 2)] componentsJoinedByString:@"\t"];
         if (isProtected(file, protect)) [changed addObject:printable(file)];
     }
-    char *apply[] = { "git", "apply", "--binary", "--whitespace=nowarn", (char *)patch.UTF8String, NULL };
-    pid_t pid;
-    BOOL applied = spawnIn(workspace, apply, envp, log, log, &pid) == 0 && waitFor(pid) == 0;
-    freeEnv(envp, vars.count);
-    return applied;
+    return applyPatch(workspace, patch, log) == 0;
 }
 
 // Builds <name>.grade for the test: the snapshot the sandbox started from plus the sandbox's diff, with the --protect
@@ -1392,7 +1402,7 @@ static BOOL makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableArr
     }
     BOOL ready = NO;
     if (files < 0) {
-        dprintf(log, "couldn't write the agent's diff\n");
+        dprintf(log, "couldn't write the agent's diff; a git repository without commits in the workspace, or a file without read permission, does this\n");
     } else if (isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshot, gradeDir) != 0) {
         dprintf(log, "couldn't clone the snapshot %s into a new sandbox\n", snapshot.UTF8String);
     } else {

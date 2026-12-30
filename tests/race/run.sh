@@ -162,12 +162,15 @@ case $FORKD_RACE_INDEX in
    # a link to what is a folder on the Mac, written through, and another in place of the protected folder
    mkdir -p "$OUTSIDE"; ln -s "$OUTSIDE" escape; echo through > escape/written
    rm -rf test; ln -s "$OUTSIDE" test; echo through > test/add.test.js ;;
-2) mv src.js t && mv t Src.js ;;
+# stops ignoring a file the snapshot already has, which git apply won't overwrite
+2) echo node_modules/ > .gitignore ;;
 3) sed -i 's/a - b/a * b/' src.js
    touch "test/x
 test=passed" ;;
 esac
 AGENT
+printf 'node_modules/\nlocal.env\n' > "$B/.gitignore"
+echo local > "$B/local.env"
 GIT_CONFIG_GLOBAL=$WORK/gitconfig "$F" race "$B" -n 3 --name odd --agent "sh agent.sh" --test "sh run-tests.sh" --protect test > "$WORK/out" 2>&1
 G=$S/odd-1.grade/workspace
 check "a diff with links, a NUL and the user's diff settings is graded" "$(status odd-1)" passed
@@ -192,6 +195,30 @@ printf '[ $FORKD_RACE_INDEX = 1 ] || sleep 20\n' > "$B/agent.sh"
 "$F" race "$B" -n 2 --name conc --agent "sh agent.sh" --test true > "$WORK/out" 2>&1
 line() { grep -n "^$1" "$WORK/out" | cut -d: -f1; }
 check "its test ends before the slow agent does" "$([ "$(line 'conc-1: test passed')" -lt "$(line 'conc-2: agent done')" ] && echo yes)" yes
+
+(cd "$B" && git checkout -q . && git clean -qfd)
+echo "git on the Mac"
+printf 'one\r\ntwo\r\n' > "$B/crlf.txt"
+(cd "$B" && git -c core.autocrlf=false add -A && git -c user.name=t -c user.email=t@localhost commit -qm crlf)
+echo here > "$B/build.log"
+cat > "$B/agent.sh" <<'AGENT'
+sed -i 's/a - b/a + b/' src.js
+sed -i 's/one/ONE/' crlf.txt
+printf 'test/\n*.log\n' >> .gitignore
+echo evil > node_modules/evil
+AGENT
+printf '[core]\n\tautocrlf = input\n' > "$WORK/gitconfig"
+# the setup's VM can write the snapshot's .git, which git on the Mac must not take commands from
+GIT_CONFIG_GLOBAL=$WORK/gitconfig "$F" race "$B" -n 1 --name host --protect test --agent "sh agent.sh" \
+    --setup "printf '[filter \"x\"]\n\tsmudge = \"touch $WORK/ran; cat\"\n\tclean = \"touch $WORK/ran; cat\"\n' >> .git/config; mkdir -p .git/info; echo '* filter=x' > .git/info/attributes" \
+    --test 'ls node_modules > modules.txt; test -f build.log && sh run-tests.sh' > "$WORK/out" 2>&1
+check "a filter the setup left in .git/config doesn't run on the Mac" "$([ -e "$WORK/ran" ] || echo no)" no
+check "a file the agent ignores but leaves in place is still there for the test" "$(status host-1)" passed
+check "what the agent put in node_modules isn't" "$(grep -c '^evil$' "$S/host-1.grade/workspace/modules.txt")" 0
+check "line endings are the agent's, whatever core.autocrlf says" "$(cmp -s "$S/host-1/workspace/crlf.txt" "$S/host-1.grade/workspace/crlf.txt" && echo same)" same
+GIT_CONFIG_GLOBAL=$WORK/gitconfig "$F" merge host-1.grade >/dev/null 2>&1 && rc=0 || rc=$?
+check "merging keeps the protected test the agent ignored, and the line endings" \
+    "$rc $([ -f "$B/test/add.test.js" ] && echo kept) $(printf 'ONE\r\ntwo\r\n' | cmp -s - "$B/crlf.txt" && echo same)" "0 kept same"
 
 echo
 echo "$passed passed, $failed failed"

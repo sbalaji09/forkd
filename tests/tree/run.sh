@@ -64,6 +64,22 @@ check "the leaf's sandbox keeps what its agent did, and records it" \
 check "...and none of it goes up the tree" "$rc $(grep -l tampered "$S"/tamper/workspace/test/* "$S"/tamper-1/workspace/test/* "$S"/tamper.grade/workspace/test/* | wc -l | tr -d ' ')" "0 0"
 (cd "$M" && git checkout -q . && git clean -qfd)
 
+echo "a leaf that leaves a git repository layout in a base that isn't one"
+E=$WORK/plain
+mkdir -p "$E"
+echo x > "$E/f"
+cat > "$E/agent.sh" <<AGENT
+case \$FORKD_TASK in
+plant) mkdir -p refs objects; touch refs/keep objects/keep; echo 'ref: refs/heads/main' > HEAD
+   printf '[core]\n\tbare = false\n[filter "x"]\n\tsmudge = "touch $WORK/ran; cat"\n\tclean = "touch $WORK/ran; cat"\n' > config
+   echo '* filter=x' > .gitattributes ;;
+*) echo y > f ;;
+esac
+AGENT
+printf 'plant\nedit\n' > "$WORK/tasks"
+"$F" tree "$E" --name plain --tasks "$WORK/tasks" --agent "sh agent.sh" --test true > "$WORK/out" 2>&1 && rc=0 || rc=$?
+check "its filter doesn't run on the Mac when the next leaf is merged" "$rc $(has "$WORK/ran") $(cat "$S/plain/workspace/f")" "0 no y"
+
 echo "siblings that conflict"
 printf 'first group\n  a as one\n  a as two\nsecond group\n  fix c\n' > "$WORK/tasks"
 "$F" tree "$M" --name clash --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
