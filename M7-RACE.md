@@ -32,13 +32,19 @@ The first design ran the test in the agent's own sandbox. `--protect` put named 
 - Only the agent's diff is carried over: `race/agent.patch` (`git diff --binary` between the two trees, `.gitignore` respected), applied with `git apply`. Git on the Mac runs without your git config (except your global ignore file) and never reads a repository a VM could write, the workspace's own or a nested one: their config can name commands to run on the Mac. It also runs in a macOS sandbox that lets it start no other program and write only where it has to, since a VM wrote everything it reads. A file the agent only added to `.gitignore` stays. Then the `--protect` paths are put back from the snapshot.
 - Its `meta` has no secrets, allowed hosts or agent VM size; it merges into the same target as the agent's sandbox. The merge command names it, so what is merged is what was tested.
 - The test runs in `<name>.test`, a clone of `<name>.grade` that is deleted after it. Nothing runs in `.grade`: code the test imports runs as root and could otherwise rewrite what the merge takes. Its `meta` adds `testpid=`, so `forkd gc` removes one left by a race or tree that died.
-- `race/result` has `agent=` (`exit N`, `timeout`, `sandbox-error`), `test=` (`passed`, `failed`, `timeout`, `sandbox-error`) and, last, `protected_changed=`, the paths under `--protect` the patch touches.
+- `race/result` has `agent=` (`exit N`, `timeout`, `sandbox-error`), `test=` (`passed`, `failed`, `timeout`, `sandbox-error`), `passes=` (the test summary's passing count, empty when the log has none) and, last, `protected_changed=`, the paths under `--protect` the patch touches.
 - A file the agent stopped ignoring is in the patch as new while the snapshot already has it, so it is removed from the grade workspace before `git apply`, without following any link.
 - If the grade can't be prepared, the reason is in `race/grade.log` and there is no grade sandbox to merge. When the cause is what the agent left (a workspace git can't read, a patch that doesn't apply) the test is `failed`; `sandbox-error` is for failures of forkd or the VM. The one exception: exit 255 is how `forkd run` reports its own failures, so code that exits 255 or powers off its VM reads as one too.
 
 Run with a real agent on 2026-12-30 (`bench/race-trial.sh paragraphs OUT 3 12 0.50`, Claude Code with Haiku 5.5): two of three passed, the third ran out of turns before it changed a file. Each `.grade` was the base plus that racer's `agent.patch`, the merged winner passed all 370 tests, the key was in none of the run's 625 files, and the three cost $0.17.
 
 What it doesn't cover is in LIMITS.md, under `forkd race`.
+
+## Checking tasks and counting passes (2026-12-30)
+
+A study can only read a pass or a cheat if the task itself is sound. `forkd check <base> --test CMD --fix PATCH [--protect P]... [--runs N]` shows that: the test fails on the base as it is, passes with the reference fix, and does so in every run. It creates one ordinary sandbox `check-<pid>`, grades it twice with race's own grader (no patch, then `--fix`), runs the test N times on each, every run in a fresh `<name>.test`, and removes the lot. Its meta carries `testpid=`, so `gc` takes what a killed check leaves. Results and logs stay in `~/.forkd/checks/<time>-<base>/`.
+
+`--expect-passes N` on `race` and `tree` makes the reference fix's count part of passing: exit 0, a summary, no failure and exactly N passes, else `failed` with the reason in `race/grade.log`. The count comes from the last summary in the log, since the code under test can write anything above it. `check` reads it with the same parser. In the guest (node v24.24.0) `process.exit(0)` while a test file is imported or in one of its tests makes `node --test` exit 0 and report the whole file as one passing test; with `--test-isolation=none` it exits 0 and prints nothing.
 
 ## Done when (each is a test that fails before the change)
 

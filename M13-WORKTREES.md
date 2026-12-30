@@ -21,6 +21,7 @@ forkd is not an agent framework (README, Non-goals). It never decides how to spl
               [--setup CMD] [--name N] [--jobs N] [--test-jobs N] [--agent-timeout S] [--test-timeout S]
               [--allow-host H]... [--secret NAME[=host]]... [--protect PATH]...
    ```
+   - `--expect-passes N` (2026-12-30) requires that count from runs of `--test`; a line's own `| test:` command is judged by its exit status, since its count differs.
    - **The tasks file** has one subtask per line; two spaces of indentation make a line a child of the line above it. Blank lines and lines starting with `#` are ignored. `--tasks -` reads it from standard input, which is how the split comes from an agent: `forkd run planner -- sh -c 'claude -p "split this into subtasks, one per line"' | forkd tree my-app --tasks - ...`. The planner runs in a sandbox like any agent; forkd only reads its lines. Example:
      ```
      # text helpers

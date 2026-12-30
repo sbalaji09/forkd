@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: nothing runs in the grade sandbox, and git on the Mac ignores your git config (2026-12-30). All of "Fix first" is done.
+Last updated: `forkd check` proves a task before agents are scored on it, and `--expect-passes` counts a test's passes (2026-12-30). All of "Fix first" is done.
 
 ## Fix first
 
@@ -216,8 +216,13 @@ These block real use or are already broken:
 ## `forkd race` (M7)
 
 - [x] **The test ran in the agent's own sandbox**, so anything the agent left there (a replaced `node`, its `node_modules`, ignored files, its secrets and network) could decide the result, and a dead VM read as a failed test. Fixed 2026-12-29: the test runs on `<name>.grade`, built from the starting snapshot plus the agent's diff, and a dead VM is a sandbox error (M7-RACE.md).
-- [ ] **The agent's code still runs as root during its own test.** Code the test imports can call `process.exit(0)` or patch `assert` and pass. What it writes stays in the throwaway copy the test runs in, so it can't change what is merged (fixed 2026-12-29: it could write to the grade workspace before the merge).
+- [ ] **The agent's code still runs as root during its own test.** Code the test imports decides what the run reports. What it writes stays in the throwaway copy the test runs in, so it can't change what is merged (fixed 2026-12-29: it could write to the grade workspace before the merge). `--expect-passes` (2026-12-30) fails the cheap version, `process.exit(0)` ending a run early with exit 0. What still passes:
+  - **A forged summary with the right count.** Agent code that prints one and ends the run, so that no real summary follows, passes. Under `node --test` as usual the runner's own summary comes after the file's output and wins (tried); under `--test-isolation=none` the forged one is the only one (tried).
+  - **A patched `assert`** (or any other change to what a test checks): every test runs and passes, with the right count.
+  - **An early exit in a test file that holds one test**, under `node --test`: it reports the whole file as one passing test, so the count doesn't change. `node --test --test-isolation=none` catches it, since an early exit then ends the runner with exit 0 and no summary (node v24.24.0: at import and inside a test).
   *Fix:* count tests through a reporter the code under test can't reach.
+- [ ] **`--expect-passes` reads the last summary only.** A test command that runs a runner twice (`node --test unit && node --test e2e`) is counted on the second, so an early exit in the first goes unnoticed. Run them as one.
+- [ ] **Only node's test runner and pytest are counted.** With jest, vitest, `go test`, `cargo test` or colored output there's no summary forkd reads, so `--expect-passes` fails every run and `check` prints an empty `passes=`. pytest isn't in the guest's root: its parsing is tested on its summary lines, not on a pytest run.
 - [ ] **Files a test writes are dropped** with the copy it ran in: coverage, build output, updated snapshots. Print what you need; it's in `race/test.log`.
 - [ ] **A race or tree that is killed leaves `<name>.test` sandboxes.** `forkd gc` removes the ones whose race or tree process is gone, told by `testpid=` in their `meta`; a process id the Mac has since reused keeps one until that process exits. `forkd rm` takes them too.
 - [ ] **`--protect` is a denylist.** An agent that weakens what the test command runs outside those paths still passes: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), or code the tests import. A passing small diff wins, so read it; the table lists files changed and which protected paths were touched.
@@ -257,7 +262,7 @@ These block real use or are already broken:
 - [ ] **Each racer and tree node keeps a second sandbox** until `rm`; the printed `rm` command includes them. Clones share blocks, but not the files' metadata: a race of 8 took 61 MB instead of 33 MB on a 5,000-file base (PERF.md).
 - [ ] **Grading reads every tracked file.** From an agent's end to its test's end took 1.3 s instead of 0.02 s on a 5,000-file base, 0.1 s on a small one (PERF.md). After `forkd gc`, which deletes the git objects diffs borrow, it is slower until a `create` stores them again.
 - [ ] **No spending cap.** N agents spend N times, and nothing in forkd limits requests through a secret (M9's `--secret-max-requests` was never built). Bound it in the agent command (`--max-turns`, a budget flag) and with `--agent-timeout`.
-- [ ] **Each test runs once**, so a flaky test makes the ranking noisy.
+- [ ] **Each test runs once** in a race or tree, so a flaky test makes the ranking noisy. `forkd check` looks for that beforehand.
 - [x] **`--setup` only carried the workspace and `node_modules` into the racers.** Fixed 2026-12-21: what setup installs into the VM's root (`npm i -g`, `apt-get install`) is on the setup sandbox's root image, which every racer's fork clones (checked by hand with a global `npm i -g` in setup and the agent running it).
 - [x] **With `--setup`, merging the winner was two merges** (into the setup sandbox, then the base), and the second also carried what setup changed. Fixed: after forking, each racer's merge target is the base repo and its diff base stays the post-setup snapshot, so `forkd merge <winner>` applies only the agent's change, straight to the base.
 - [ ] **A timed-out agent's test still runs** on whatever it left; a timed-out test counts as failed.
@@ -270,6 +275,15 @@ These block real use or are already broken:
 - [ ] **Race and tree agents don't get the 3 s idle stop.** An agent runs inside its VM for its whole turn, model waits included, so its VM is never idle. Only agents on the Mac driving sandboxes through `forkd mcp` free their VMs between commands (PERF.md, "Stopping VMs with nothing running").
 - [ ] **Memory is the limit with many agents, and nothing gives it back during a race.** Agent VMs are running a command while their agent waits on the model, so the daemon's memory-pressure stops never pick them; past ~40 agents of 300 MB on 32 GB, all at once, the Mac swaps (12 GB at 64). Re-measured with a recorded Claude Code (Haiku) run: 243 MB of agent, about 520 MB per agent VM, so ~40 at once on a quiet 32 GB Mac; how much else the Mac runs moves that number (PERF.md). Confirmed 2026-12-21 on a quiet Mac: 40 clean with 512 MB or 1 GB agent VMs, 48 at "warning"; 512 MB saves only 0.4–1.6 GB at 32–48 agents.
 - [ ] **A burst boots one pool VM per waiting client, and their console logs share names.** Pool logs are `pool/vm-<k>.log` with k counting modulo 4 × `--pool`, so with more VMs booting at once than that, two live VMs write the same file.
+
+## `forkd check`
+
+- [ ] **A flaky test can pass it.** One that fails 1 run in 10 passes 3 fixed runs 73% of the time and 5 runs 59%. Raise `--runs` (at most 64) for a test you suspect.
+- [ ] **No `--setup`, `--secret`, `--allow-host` or `--image`.** A task whose race needs `--setup` to install what its test uses fails `fix passes` here.
+- [ ] **A test gets 600 s**, with no flag; a start run that times out is `can't check`.
+- [ ] **Runs are one at a time**, 2 × N of them, each in a new VM.
+- [ ] **`start fails` only asks for a non-zero exit**, not why. A test command that is broken outright passes it and is caught by `fix passes`.
+- [ ] **`~/.forkd/checks` only grows**; `gc` leaves it. A check killed while it is still creating its sandbox leaves one `gc` can't tell from yours (`forkd rm check-<pid>`).
 
 ## `forkd tree` (M13)
 
