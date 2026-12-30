@@ -1,0 +1,121 @@
+#!/bin/sh
+# forkd check, and race and tree's --expect-passes, no model. The base has a bug two tests find; fix.patch fixes it.
+# Not covered: a test that times out, since check's limit is race's 600 s and has no flag.
+# usage: tests/check/run.sh   (needs ./forkd built and guest/)
+set -u
+cd "$(dirname "$0")/../.."
+F=$PWD/forkd
+WORK=$(mktemp -d /tmp/forkd-check.XXXXXX)
+export FORKD_HOME=$WORK/home
+S=$FORKD_HOME/sandboxes
+mkdir -p "$FORKD_HOME"
+"$F" daemon --pool 4 > "$WORK/daemon.log" 2>&1 &
+DAEMON=$!
+trap 'kill $DAEMON 2>/dev/null; chmod -R u+rwx "$WORK"; rm -rf "$WORK"' EXIT
+for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
+passed=0 failed=0
+check() { if [ "$2" = "$3" ]; then echo "ok    $1"; passed=$((passed + 1)); else echo "FAIL  $1 (got '$2', want '$3')"; failed=$((failed + 1)); fi; }
+commit() { (cd "$1" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base); }
+left() { ls "$S" 2>/dev/null | tr '\n' ' '; }
+# run_check ARGS...: forkd check, its output in $WORK/out, its exit status in $rc
+run_check() { "$F" check "$@" > "$WORK/out" 2>&1 && rc=0 || rc=$?; }
+verdict() { grep "  $1: " "$WORK/out" | sed 's/  .*//'; }
+verdicts() { echo "$(verdict 'start fails'), $(verdict 'fix passes'), $(verdict 'not flaky')"; }
+kept() { sed -n 's/^kept in //p' "$WORK/out"; }
+
+B=$WORK/base
+mkdir -p "$B/test"
+echo 'module.exports.add = (a, b) => a - b;' > "$B/src.js"
+cat > "$B/test/add.test.js" <<'JS'
+const test = require('node:test'), assert = require('node:assert');
+test('two and three', () => assert.strictEqual(require('../src').add(2, 3), 5));
+test('one and one', () => assert.strictEqual(require('../src').add(1, 1), 2));
+JS
+commit "$B"
+# patch_of NAME SED: the diff that running SED over src.js makes, in $WORK/NAME.patch
+patch_of() { (cd "$B" && sed "$2" src.js > t && mv t src.js && git diff > "$WORK/$1.patch" && git checkout -q src.js); }
+patch_of fix 's/a - b/a + b/'
+patch_of wrong 's/a - b/a * b/'
+sed 's/a - b;/a - b - 1;/' "$WORK/fix.patch" > "$WORK/stale.patch"
+
+echo "a valid task"
+run_check "$B" --test "node --test" --fix "$WORK/fix.patch" --protect test
+check "all three checks pass" "$(verdicts)" "ok, ok, ok"
+check "...with the fix's pass count, and exit 0" "$(grep '^passes=' "$WORK/out") $rc" "passes=2 0"
+check "no sandbox is left" "$([ -d "$(kept)" ] && echo ran) $(left)" "ran "
+check "the result is kept" "$(tr '\n' ' ' < "$(kept)/check")" "start_fails=ok fix_passes=ok not_flaky=ok runs=3 passes=2 "
+check "...with every run's log and each grade's" "$(ls "$(kept)" | tr '\n' ' ')" \
+    "check fix-1.log fix-2.log fix-3.log fix-grade.log start-1.log start-2.log start-3.log start-grade.log "
+
+echo "a base that already passes"
+run_check "$B" --test true --fix "$WORK/fix.patch" --runs 2
+check "fails 'start fails'" "$(verdicts) $rc $(left)" "FAIL, ok, ok 1 "
+
+echo "a wrong fix"
+run_check "$B" --test "node --test" --fix "$WORK/wrong.patch" --runs 2
+check "fails 'fix passes'" "$(verdicts) $rc $(left)" "ok, FAIL, ok 1 "
+check "...with no pass count" "$(grep -c '^passes= (the fix' "$WORK/out") $(grep '^passes=' "$(kept)/check")" "1 passes="
+
+echo "a fix that doesn't apply"
+run_check "$B" --test "node --test" --fix "$WORK/stale.patch" --runs 2
+check "fails 'fix passes' with git's reason" "$(verdicts) $rc $(grep -c 'fix passes: the fix can.t be applied: .*patch does not apply' "$WORK/out")" \
+    "ok, FAIL, can't check 1 1"
+check "...and leaves no sandbox" "$([ -d "$(kept)" ] && echo ran) $(left)" "ran "
+
+echo "a test that passes at random half the time"
+# Start and fixed runs are each a fair coin, so a wrong "ok" needs all 12 start runs to agree and all 12 fixed runs:
+# (2 x 2^-12)^2 = 2^-22, about 1 in 4 million.
+run_check "$B" --test '[ $(($(od -An -N1 -tu1 /dev/urandom) % 2)) = 0 ]' --fix "$WORK/fix.patch" --runs 12
+check "fails 'not flaky'" "$(verdict 'not flaky') $rc $(left)" "FAIL 1 "
+
+echo "a test that loses its sandbox"
+run_check "$B" --test "exit 255" --fix "$WORK/fix.patch" --runs 1
+check "can't be checked" "$(verdicts) $rc $(left)" "can't check, can't check, can't check 1 "
+
+echo "usage errors"
+usage_of() { "$F" check "$@" > "$WORK/out" 2>&1; echo $?; }
+check "a patch that isn't there is named" "$(usage_of "$B" --test true --fix "$WORK/none") $(grep -c "can't read --fix" "$WORK/out")" "2 1"
+check "no --fix, no --test, a patch that isn't there, a bad --protect or --runs" \
+    "$(usage_of "$B" --test true) $(usage_of "$B" --fix "$WORK/fix.patch") $(usage_of "$B" --test true --fix "$WORK/none") $(usage_of "$B" --test true --fix "$WORK/fix.patch" --protect ../x) $(usage_of "$B" --test true --fix "$WORK/fix.patch" --runs 65) $(left)" \
+    "2 2 2 2 2 "
+
+echo "the pass count, from the test's summary"
+# the test prints logs/NAME, fails until fix.patch is in, and exits 0 after
+L=$WORK/logs
+mkdir -p "$L/logs"
+cp "$B/src.js" "$L"
+printf 'TAP version 13\n# tests 4\n# pass 3\n# fail 0\n# cancelled 0\n' > "$L/logs/tap"
+printf 'ℹ tests 4\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\n' > "$L/logs/spec"
+printf '====== 5 passed, 1 skipped, 2 xfailed, 1 xpassed in 0.12s ======\n' > "$L/logs/pytest"
+printf '6 passed in 65.01s (0:01:05)\n' > "$L/logs/quiet"
+printf 'ℹ pass 9\nℹ fail 0\ncaf\351\n# pass 7\n# fail 0\n' > "$L/logs/last"
+printf '# pass 2\nsomething else\n# fail 0\nran 3 passed in all\n' > "$L/logs/none"
+printf '===== 3 failed, 5 passed in 0.12s =====\n' > "$L/logs/failures"
+printf '1 passed, 1 error in 0.1s\n' > "$L/logs/errors"
+commit "$L"
+passes_of() { run_check "$L" --test "cat logs/$1; grep -q 'a + b' src.js" --fix "$WORK/fix.patch" --runs 1; sed -n 's/^passes=//p' "$WORK/out"; }
+check "node's TAP reporter" "$(passes_of tap)" 3
+check "node's spec reporter" "$(passes_of spec)" 4
+check "pytest, padded, with skips and expected failures" "$(passes_of pytest)" 5
+check "pytest -q, over a minute" "$(passes_of quiet)" 6
+check "the last summary wins, after a byte that isn't UTF-8" "$(passes_of last)" 7
+check "a log with none" "$(passes_of none)" " (no test summary forkd reads was found)"
+check "a summary with failures gives no count, though the test exits 0" \
+    "$(passes_of failures)|$(passes_of errors)" \
+    " (the summary counts failures, though the test exits 0)| (the summary counts failures, though the test exits 0)"
+
+echo "a check that is killed"
+"$F" check "$B" --test "sleep 100" --fix "$WORK/fix.patch" > "$WORK/out" 2>&1 &
+CHECK=$!
+for _ in $(seq 1 200); do ls "$S"/check-*.test/workspace >/dev/null 2>&1 && break; sleep 0.1; done
+sleep 1
+"$F" gc > /dev/null 2>&1
+running=$(ls "$S" | wc -l | tr -d ' ')
+check "gc keeps the sandboxes of a running check" "$running" 3
+kill -9 $CHECK; wait $CHECK 2>/dev/null
+"$F" gc > /dev/null 2>&1
+check "...and removes them once it is killed" "$running $(left)" "3 "
+
+echo
+echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]

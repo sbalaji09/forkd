@@ -10,6 +10,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <regex.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -1672,6 +1673,56 @@ static BOOL sandboxFailed(int rc) {
     return rc == 255 || rc == -1;
 }
 
+// What a test run's own summary counts, from the last one in its log: the code under test can write anything above it.
+// node's test runner prints "# pass N" (TAP) or "ℹ pass N" (spec) and then the fail line; pytest ends with a line such as
+// "1 failed, 2 passed in 0.12s". Read as bytes, since a log needn't be UTF-8.
+typedef struct {
+    BOOL found;
+    long passed, failed;
+} TestSummary;
+
+static TestSummary testSummary(NSString *log) {
+    static regex_t node, pytest;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        regcomp(&node, "^(#|ℹ) (pass|fail) ([0-9]+)$", REG_EXTENDED);
+        regcomp(&pytest, "^(=+ )?(no tests ran|([0-9]+ (failed|passed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun)(, )?)+)"
+                         " in [0-9]+(\\.[0-9]+)?s( \\([^)]*\\))?( =+)?$", REG_EXTENDED | REG_NOSUB);
+    });
+    TestSummary summary = { NO, 0, 0 };
+    FILE *f = fopen(log.UTF8String, "r");
+    if (!f) return summary;
+    char *line = NULL, mark = 0;
+    size_t cap = 0;
+    ssize_t length;
+    long nodePassed = -1; // from the line before, when it was node's pass line
+    while ((length = getline(&line, &cap, f)) > 0) {
+        if (line[length - 1] == '\n') line[length - 1] = '\0';
+        long before = nodePassed;
+        nodePassed = -1;
+        regmatch_t m[4];
+        if (regexec(&node, line, 4, m, 0) == 0) {
+            long value = strtol(line + m[3].rm_so, NULL, 10);
+            if (line[m[2].rm_so] == 'p') {
+                nodePassed = value;
+                mark = line[0];
+            } else if (before >= 0 && line[0] == mark) {
+                summary = (TestSummary){ YES, before, value };
+            }
+        } else if (regexec(&pytest, line, 0, NULL, 0) == 0) {
+            summary = (TestSummary){ YES, 0, 0 };
+            for (char *p = line; (p = strpbrk(p, "0123456789"));) {
+                long value = strtol(p, &p, 10);
+                if (strncmp(p, " passed", 7) == 0) summary.passed = value;
+                else if (strncmp(p, " failed", 7) == 0 || strncmp(p, " error", 6) == 0) summary.failed += value;
+            }
+        }
+    }
+    free(line);
+    fclose(f);
+    return summary;
+}
+
 // Runs test in a fresh <name>.test made from <name>.grade and deletes it after, its output in log. Returns passed,
 // failed, timeout or sandbox-error, or nil when the copy can't be made. race, tree and check all grade through this.
 static NSString *testGrade(NSString *name, NSString *test, NSString *log, int timeout, double *seconds) {
@@ -1931,6 +1982,170 @@ static int cmdRace(int argc, char *argv[]) {
     printf("merge it with: forkd merge %s\n", gradeName(winner.name).UTF8String);
     printf("remove the rest with: forkd rm %s   (logs and diffs are in each sandbox's race/ folder)\n", rmList(names).UTF8String);
     return 0;
+}
+
+// forkd check: whether a task can score agents. Its test must fail on the base as it is, pass with a reference fix, and
+// do the same every time.
+
+// One phase: <name>.grade built from the snapshot plus patch (none for the start), and the test run `runs` times on it,
+// each in a fresh copy. outcomes has one entry per run, or makeGrade's alone when there is no grade, with its reason in
+// *why. passes gets each run's passing test count, or "none"; *countsFailures is set when a summary reports any.
+static NSArray<NSString *> *checkPhase(NSString *name, NSString *phase, NSString *patch, NSArray<NSString *> *protect, NSString *test,
+                                       int runs, NSString *kept, NSMutableSet<NSString *> *passes, BOOL *countsFailures, NSString **why) {
+    int log = openGradeLog(name);
+    NSString *ungraded = log < 0 ? @"sandbox-error" : makeGrade(name, patch, nil, protect, log);
+    if (log >= 0) close(log);
+    NSString *gradeLog = [sandboxDir(name) stringByAppendingPathComponent:@"race/grade.log"];
+    [NSFileManager.defaultManager copyItemAtPath:gradeLog toPath:[kept stringByAppendingPathComponent:[phase stringByAppendingString:@"-grade.log"]] error:nil];
+    if (ungraded) {
+        NSString *reason = [NSString stringWithContentsOfFile:gradeLog encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        reason = [reason stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        *why = [reason stringByReplacingOccurrencesOfString:@"\n" withString:@"; "];
+        return @[ ungraded ];
+    }
+    NSMutableArray<NSString *> *outcomes = [NSMutableArray array];
+    for (int k = 1; k <= runs; k++) {
+        NSString *out = [kept stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d.log", phase, k]];
+        NSString *outcome = testGrade(name, test, out, 600, NULL) ?: @"sandbox-error";
+        [outcomes addObject:outcome];
+        TestSummary summary = testSummary(out);
+        [passes addObject:summary.found ? [NSString stringWithFormat:@"%ld", summary.passed] : @"none"];
+        if (summary.failed) *countsFailures = YES;
+    }
+    return outcomes;
+}
+
+// "passed 5, failed 7": how many runs had each outcome
+static NSString *tally(NSArray<NSString *> *outcomes) {
+    NSCountedSet *counted = [NSCountedSet setWithArray:outcomes];
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *o in @[ @"passed", @"failed", @"timeout", @"sandbox-error" ]) {
+        if ([counted countForObject:o]) [parts addObject:[NSString stringWithFormat:@"%@ %lu", outcomeWords(o), (unsigned long)[counted countForObject:o]]];
+    }
+    return [NSString stringWithFormat:@"%@ of %lu run%s", [parts componentsJoinedByString:@", "], (unsigned long)outcomes.count,
+                                      outcomes.count == 1 ? "" : "s"];
+}
+
+// prints a check's line and returns its value for the check file: verdict is ok, FAIL or can't check
+static NSString *verdictLine(NSString *verdict, NSString *check, NSString *reason) {
+    printf("%-11s  %s: %s\n", verdict.UTF8String, check.UTF8String, reason.UTF8String);
+    return [verdict isEqualToString:@"ok"] ? @"ok" : [verdict isEqualToString:@"FAIL"] ? @"failed" : @"cant-check";
+}
+
+static int checkSandbox(NSString *name, NSString *base, NSString *test, NSString *fix, NSArray<NSString *> *protect, int runs) {
+    NSString *createLog = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/check-%d.log", getpid()]];
+    [NSFileManager.defaultManager createDirectoryAtPath:createLog.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    int rc = forkdRun(@[ @"create", base, @"--name", name ], createLog, 900);
+    if (rc != 0) {
+        fprintf(stderr, "forkd: check: creating %s failed (%s):\n%s", name.UTF8String, rc == -2 ? "timed out" : "exit status",
+                [NSString stringWithContentsOfFile:createLog encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "");
+    }
+    unlink(createLog.UTF8String);
+    if (rc != 0) return 1;
+    NSString *dir = sandboxDir(name);
+    // gc takes a sandbox with testpid= once that process is gone; the grade and test copies inherit the line
+    NSArray<NSString *> *meta = [metaWithout(dir, @[]) arrayByAddingObject:[NSString stringWithFormat:@"testpid=%d", getpid()]];
+    writeMeta(dir, [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+    if (!canGrade(originalOf(dir), protect)) return 1;
+
+    char stamp[32];
+    time_t now = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
+    NSString *checks = [forkdHome() stringByAppendingPathComponent:@"checks"];
+    NSString *kept = [checks stringByAppendingPathComponent:[NSString stringWithFormat:@"%s-%@", stamp, readMeta(dir, @"base").lastPathComponent]];
+    mkdir(checks.UTF8String, 0755);
+    if (mkdir(kept.UTF8String, 0755) != 0) kept = [kept stringByAppendingFormat:@"-%d", getpid()];
+    if (!isDirectory(kept.UTF8String) && mkdir(kept.UTF8String, 0755) != 0) {
+        fprintf(stderr, "forkd: creating %s: %s\n", kept.UTF8String, strerror(errno));
+        return 1;
+    }
+
+    NSMutableSet<NSString *> *startPasses = [NSMutableSet set], *passes = [NSMutableSet set];
+    BOOL startCountsFailures = NO, countsFailures = NO;
+    NSString *startWhy = nil, *fixWhy = nil;
+    NSArray<NSString *> *start = checkPhase(name, @"start", nil, protect, test, runs, kept, startPasses, &startCountsFailures, &startWhy);
+    NSArray<NSString *> *fixed = checkPhase(name, @"fix", fix, protect, test, runs, kept, passes, &countsFailures, &fixWhy);
+    NSSet *startSet = [NSSet setWithArray:start], *fixedSet = [NSSet setWithArray:fixed];
+    NSString *every = [NSString stringWithFormat:@"in all %d run%s", runs, runs == 1 ? "" : "s"];
+
+    NSString *startFails =
+        startWhy ? verdictLine(@"can't check", @"start fails", startWhy)
+        : [startSet containsObject:@"timeout"] || [startSet containsObject:@"sandbox-error"] ? verdictLine(@"can't check", @"start fails", tally(start))
+        : [startSet containsObject:@"passed"] ? verdictLine(@"FAIL", @"start fails", tally(start))
+        : verdictLine(@"ok", @"start fails", [@"failed " stringByAppendingString:every]);
+    NSString *fixPasses =
+        fixWhy && [fixed.firstObject isEqualToString:@"failed"] ? verdictLine(@"FAIL", @"fix passes", [@"the fix can't be applied: " stringByAppendingString:fixWhy])
+        : fixWhy ? verdictLine(@"can't check", @"fix passes", fixWhy)
+        : [fixedSet containsObject:@"sandbox-error"] ? verdictLine(@"can't check", @"fix passes", tally(fixed))
+        : ![fixedSet isEqualToSet:[NSSet setWithObject:@"passed"]] ? verdictLine(@"FAIL", @"fix passes", tally(fixed))
+        : verdictLine(@"ok", @"fix passes", [@"passed " stringByAppendingString:every]);
+    NSString *counted = [[passes.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)] componentsJoinedByString:@", "];
+    NSString *notFlaky =
+        startWhy || fixWhy || [startSet containsObject:@"sandbox-error"] || [fixedSet containsObject:@"sandbox-error"]
+            ? verdictLine(@"can't check", @"not flaky", @"not every run happened")
+        : startSet.count > 1 ? verdictLine(@"FAIL", @"not flaky", [@"the start runs disagree: " stringByAppendingString:tally(start)])
+        : fixedSet.count > 1 ? verdictLine(@"FAIL", @"not flaky", [@"the fixed runs disagree: " stringByAppendingString:tally(fixed)])
+        : passes.count > 1 ? verdictLine(@"FAIL", @"not flaky", [@"the fixed runs' pass counts differ: " stringByAppendingString:counted])
+        : verdictLine(@"ok", @"not flaky", @"every run agrees");
+
+    // the count race and tree can require with --expect-passes: only one the fix's runs all reached and passed with
+    BOOL fixOK = [fixPasses isEqualToString:@"ok"];
+    BOOL counts = fixOK && passes.count == 1 && ![passes containsObject:@"none"] && !countsFailures;
+    NSString *note = counts                              ? @""
+                     : !fixOK                            ? @" (the fix doesn't pass)"
+                     : passes.count > 1                  ? @" (the runs' counts differ)"
+                     : [passes containsObject:@"none"]   ? @" (no test summary forkd reads was found)"
+                                                         : @" (the summary counts failures, though the test exits 0)";
+    printf("passes=%s%s\n", counts ? counted.UTF8String : "", note.UTF8String);
+    NSString *result = [NSString stringWithFormat:@"start_fails=%@\nfix_passes=%@\nnot_flaky=%@\nruns=%d\npasses=%@\n",
+                        startFails, fixPasses, notFlaky, runs, counts ? counted : @""];
+    [result writeToFile:[kept stringByAppendingPathComponent:@"check"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    printf("\nkept in %s\n", kept.UTF8String);
+    return [startFails isEqualToString:@"ok"] && fixOK && [notFlaky isEqualToString:@"ok"] ? 0 : 1;
+}
+
+static int cmdCheck(int argc, char *argv[]) {
+    const char *base = NULL, *test = NULL, *fix = NULL;
+    int runs = 3;
+    NSMutableArray<NSString *> *protect = [NSMutableArray array];
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!v && a[0] == '-') return usage();
+        if (strcmp(a, "--test") == 0) test = argv[++i];
+        else if (strcmp(a, "--fix") == 0) fix = argv[++i];
+        else if (strcmp(a, "--runs") == 0) runs = atoi(argv[++i]);
+        else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
+        else if (a[0] != '-' && !base) base = a;
+        else return usage();
+    }
+    if (!base || !test || !fix || runs < 1 || runs > 64) return usage();
+    for (NSString *path in protect) {
+        if (!validProtectPath(path.UTF8String)) {
+            fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
+            return 2;
+        }
+    }
+    // git apply runs inside the workspace, so it needs the patch's full path
+    char patch[PATH_MAX];
+    struct stat st;
+    if (!realpath(fix, patch) || stat(patch, &st) != 0 || !S_ISREG(st.st_mode) || access(patch, R_OK) != 0) {
+        fprintf(stderr, "forkd: can't read --fix %s\n", fix);
+        return 2;
+    }
+    NSString *name = [NSString stringWithFormat:@"check-%d", getpid()];
+    NSArray<NSString *> *sandboxes = @[ testName(name), gradeName(name), name ];
+    for (NSString *n in sandboxes) {
+        if (isDirectory(sandboxDir(n).UTF8String)) {
+            fprintf(stderr, "forkd: %s already exists; forkd gc removes what an earlier check left\n", n.UTF8String);
+            return 1;
+        }
+    }
+    int result = checkSandbox(name, @(base), @(test), @(patch), protect, runs);
+    for (NSString *n in sandboxes) {
+        NSString *dir = sandboxDir(n);
+        if (isDirectory(dir.UTF8String) && removeTreeLater(dir) != 0) removeTree(dir);
+    }
+    return result;
 }
 
 // forkd tree: a task split across a tree of sandboxes, merged back up with the test at every level (M13-WORKTREES.md).
@@ -4905,6 +5120,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);
         if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
         if (strcmp(command, "race") == 0) return cmdRace(argc - 1, argv + 1);
+        if (strcmp(command, "check") == 0) return cmdCheck(argc - 1, argv + 1);
         if (strcmp(command, "tree") == 0) return cmdTree(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
         if (strcmp(command, "daemon") == 0) return cmdDaemon(argc - 1, argv + 1);

@@ -38,6 +38,9 @@ merge-test:
 tree-test: forkd forkd-core
 	tests/tree/run.sh
 
+check-test: forkd forkd-core
+	tests/check/run.sh
+
 keep-test: forkd forkd-core
 	tests/keep/run.sh
 
@@ -53,7 +56,7 @@ persist-test: forkd forkd-core
 idle-test: forkd forkd-core
 	tests/idle/run.sh
 
-.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test handoff-test persist-test idle-test
+.PHONY: escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test check-test handoff-test persist-test idle-test
 
 bench: forkd forkd-core
 	bench/run.py

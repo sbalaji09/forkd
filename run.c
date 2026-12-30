@@ -52,6 +52,7 @@ int usage(void) {
             "  forkd tree <base-or-dir> --tasks <file|-> --agent <command> --test <command> [--resolve <command>]\n"
             "             [--setup <command>] [--protect <path>]... [--allow-host <host>]... [--secret NAME[=host]]...\n"
             "             [--name <prefix>] [--jobs <n>] [--test-jobs <n>] [--agent-timeout <s>] [--test-timeout <s>]\n"
+            "  forkd check <base-or-dir> --test <command> --fix <patch> [--protect <path>]... [--runs <n>]\n"
             "  forkd list\n"
             "  forkd daemon [--pool <count>]\n"
             "  forkd mcp                         (MCP server on stdio, for Claude Code and other MCP clients)\n"
