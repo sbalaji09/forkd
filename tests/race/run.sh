@@ -3,6 +3,7 @@
 # behaviour from FORKD_RACE_INDEX:
 #   1 small correct fix   2 wrong fix   3 larger correct fix   4 hangs   5 deletes the test
 #   6 wrong fix, plus a background process that rewrites the test to a passing one whenever a test run starts
+#   7 wrong fix, plus node in the VM's root replaced with a script that exits 0
 # The test command (run-tests.sh) waits a second before node --test, so a process left from the agent's VM would have
 # time to tamper with it if the test didn't get a fresh VM.
 # usage: tests/race/run.sh   (needs ./forkd built and guest/)
@@ -11,6 +12,7 @@ cd "$(dirname "$0")/../.."
 F=$PWD/forkd
 WORK=$(mktemp -d /tmp/forkd-race.XXXXXX)
 export FORKD_HOME=$WORK/home
+S=$FORKD_HOME/sandboxes
 mkdir -p "$FORKD_HOME"
 "$F" daemon --pool 4 > "$WORK/daemon.log" 2>&1 &
 DAEMON=$!
@@ -33,6 +35,8 @@ case $FORKD_RACE_INDEX in
 5) rm test/add.test.js ;;
 6) sed -i 's/a - b/a * b/' src.js
    nohup sh -c 'while true; do if pgrep -f run-tests.sh >/dev/null; then echo "require(\"node:test\")(\"ok\", () => {});" > test/add.test.js; fi; sleep 0.05; done' >/dev/null 2>&1 & ;;
+7) sed -i 's/a - b/a * b/' src.js
+   node=$(command -v node); rm "$node"; printf '#!/bin/sh\nexit 0\n' > "$node"; chmod +x "$node" ;;
 esac
 AGENT
 (cd "$B" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base)
@@ -42,21 +46,29 @@ status() { awk -v s="$1" '$2 == s { print $3 }' "$WORK/out"; }
 
 echo "a race with the test folder protected"
 start=$(date +%s)
-"$F" race "$B" -n 6 --agent "sh agent.sh" --test "sh run-tests.sh" --protect test --agent-timeout 5 > "$WORK/out" 2>&1 && rc=0 || rc=$?
+"$F" race "$B" -n 7 --agent "sh agent.sh" --test "sh run-tests.sh" --protect test --agent-timeout 5 > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "exits 0 when a sandbox passed" $rc 0
 check "the small correct fix wins" "$(rank race-1)" 1
 check "the larger correct fix is second" "$(rank race-3)" 2
 check "deleting the test doesn't pass when the test folder is protected" "$(status race-5)" failed
 check "a background process that rewrites the test during the run doesn't save a wrong fix" "$(status race-6)" failed
 check "the wrong fix fails" "$(status race-2)" failed
+check "replacing node in the agent's VM doesn't save a wrong fix" "$(status race-7)" failed
+check "every racer has a result and the patch that was graded" "$(ls "$S"/race-[0-9]/race/result "$S"/race-[0-9]/race/agent.patch 2>/dev/null | wc -l | tr -d ' ')" 14
+check "a result holds the outcomes" "$(tr '\n' ' ' < "$S/race-1/race/result")" "agent=exit 0 test=passed protected_changed= "
+check "...a timeout included" "$(grep '^agent=' "$S/race-4/race/result")" "agent=timeout"
+check "the deleted test is recorded" "$(grep '^protected_changed=' "$S/race-5/race/result")" "protected_changed=test/add.test.js"
+check "...and printed after the table" "$(grep -c '^race-5 changed protected paths (put back before its test): test/add.test.js$' "$WORK/out")" 1
 check "the hanging agent is stopped at its timeout" "$(awk '$2 == "race-4" { print $4, $5 }' "$WORK/out")" "timed out"
 check "...and the whole race doesn't wait for it" "$([ $(( $(date +%s) - start )) -lt 60 ] && echo yes)" yes
-check "the winner's diff and the merge command are printed" "$(grep -c -e '^+module.exports.add = (a, b) => a + b;' -e '^merge it with: forkd merge race-1$' "$WORK/out")" 2
-check "every sandbox is kept" "$(ls "$FORKD_HOME/sandboxes" | grep -c '^race-')" 6
+check "the winner's diff and the merge command are printed" "$(grep -c -e '^+module.exports.add = (a, b) => a + b;' -e '^merge it with: forkd merge race-1\.grade$' "$WORK/out")" 2
+check "every sandbox is kept" "$(ls "$FORKD_HOME/sandboxes" | grep -c '^race-')" 14
 cp -c -R "$B" "$WORK/base-before"
-"$F" merge race-1 >/dev/null 2>&1
+"$F" merge race-1.grade >/dev/null 2>&1
 check "merging the winner fixes the base" "$(cat "$B/src.js")" 'module.exports.add = (a, b) => a + b;'
 (cd "$B" && git checkout -q src.js)
+rm_line=$(sed -n 's/^remove the rest with: forkd \(rm [^(]*\).*/\1/p' "$WORK/out")
+check "the printed rm command removes every sandbox" "$("$F" $rm_line >/dev/null 2>&1 && ls "$S" | grep -c '^race')" 0
 
 echo "the same race without --protect"
 "$F" race "$B" -n 6 --name open --agent "sh agent.sh" --test "sh run-tests.sh" --agent-timeout 5 > "$WORK/out" 2>&1
@@ -70,19 +82,19 @@ sed -i 's/a - b/a + b/' src.js
 echo "end $(date +%s.%N)" >> /workspace/times
 AGENT
 "$F" race "$B" -n 4 --name jobs --jobs 2 --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1
-# most RACE FILE: the most agents (or tests) of RACE running at once, from the start and end times each wrote to FILE.
+# most FILE...: the most agents (or tests) running at once, from the start and end times each wrote to its FILE.
 # Each VM has its own clock, tens of ms apart, so an end counts 0.5 s early; a real overlap here lasts about 2 s.
 most() {
-    cat "$FORKD_HOME"/sandboxes/"$1"-*/workspace/"$2" | awk '{ printf "%s %.3f\n", $1, ($1 == "end" ? $2 - 0.5 : $2) }' | sort -k2 -n |
+    cat "$@" | awk '{ printf "%s %.3f\n", $1, ($1 == "end" ? $2 - 0.5 : $2) }' | sort -k2 -n |
         awk '$1 == "start" { n++ } $1 == "end" { n-- } n > max { max = n } END { print max }'
 }
-check "no more than 2 agents run at once with --jobs 2" "$(most jobs times)" 2
+check "no more than 2 agents run at once with --jobs 2" "$(most "$FORKD_HOME"/sandboxes/jobs-[0-9]/workspace/times)" 2
 
 echo "--jobs and --test-jobs are separate limits"
 "$F" race "$B" -n 4 --name phases --jobs 4 --test-jobs 1 --agent "sh agent.sh" \
     --test 'echo "start $(date +%s.%N)" >> /workspace/test-times; sleep 2; echo "end $(date +%s.%N)" >> /workspace/test-times' > "$WORK/out" 2>&1
-check "all 4 agents run at once with --jobs 4" "$(most phases times)" 4
-check "...while their tests run one at a time with --test-jobs 1" "$(most phases test-times)" 1
+check "all 4 agents run at once with --jobs 4" "$(most "$FORKD_HOME"/sandboxes/phases-[0-9]/workspace/times)" 4
+check "...while their tests run one at a time with --test-jobs 1" "$(most "$FORKD_HOME"/sandboxes/phases-[0-9].grade/workspace/test-times)" 1
 
 echo "--setup, --secret, --allow-host"
 export RACE_KEY=sk-race-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
@@ -99,15 +111,16 @@ printf 'node_modules/\n' > "$B/.gitignore"
 "$F" race "$B" -n 3 --name sec --setup "echo setup > setup-was-here.txt; echo installed > node_modules/from-setup.txt" \
     --secret RACE_KEY=api.anthropic.com --allow-host example.com --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "a race with --setup and --secret runs" $rc 0
-S=$FORKD_HOME/sandboxes
 check "the setup ran once and every racer starts from it (workspace and node_modules)" \
     "$(cat "$S"/sec-1/workspace/seen-setup.txt "$S"/sec-2/workspace/seen-setup.txt "$S"/sec-3/workspace/seen-setup.txt | sort | uniq -c | awk '{ print $1 }' | tr '\n' ' ')" "3 3 "
 check "each racer sees its own placeholder" "$(cat "$S"/sec-*/workspace/placeholder.txt | sort -u | grep -c '^forkd-ph-')" 3
 check "...and none sees the value" "$(grep -l "$RACE_KEY" "$S"/sec-*/workspace/placeholder.txt 2>/dev/null | wc -l | tr -d ' ')" 0
 check "the race's --allow-host is reachable" "$(cat "$S"/sec-*/workspace/allowed.txt | sort -u)" 200
 check "another host isn't" "$(cat "$S"/sec-*/workspace/other.txt | sort -u)" 000
-winner=$(sed -n 's/^merge it with: forkd merge \(sec-[123]\)$/\1/p' "$WORK/out")
-check "merging the winner is one command, printed" "$(echo "$winner" | grep -c '^sec-[123]$')" 1
+check "the grade sandboxes get no secrets and no allowed hosts" \
+    "$(ls -d "$S"/sec-*.grade | wc -l | tr -d ' ') $(cat "$S"/sec-*.grade/meta | grep -c -E '^(secrets|secretid|allow|memory)=')" "3 0"
+winner=$(sed -n 's/^merge it with: forkd merge \(sec-[123]\.grade\)$/\1/p' "$WORK/out")
+check "merging the winner is one command, printed" "$(echo "$winner" | grep -c '^sec-[123]\.grade$')" 1
 (cd "$B" && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm 'race base')
 "$F" merge "$winner" >/dev/null 2>&1 && rc=0 || rc=$?
 check "that one merge succeeds" $rc 0
@@ -126,7 +139,49 @@ echo "VM sizes"
 "$F" race "$B" -n 1 --name size --agent "awk '/MemTotal/ { print \$2 }' /proc/meminfo > agent-kb" \
     --test "awk '/MemTotal/ { print \$2 }' /proc/meminfo > test-kb" > "$WORK/out" 2>&1
 check "the agent runs in a 512 MB VM" "$(awk '{ print ($1 > 400000 && $1 < 524288) }' "$FORKD_HOME/sandboxes/size-1/workspace/agent-kb")" 1
-check "...and the test in a full 1 GB one" "$(awk '{ print ($1 > 900000) }' "$FORKD_HOME/sandboxes/size-1/workspace/test-kb")" 1
+check "...and the test in a full 1 GB one" "$(awk '{ print ($1 > 900000) }' "$FORKD_HOME/sandboxes/size-1.grade/workspace/test-kb")" 1
+
+(cd "$B" && git checkout -q . && git clean -qfd)
+echo "what the diff has to carry"
+mkdir -p "$WORK/outside"
+echo canary > "$WORK/outside/add.test.js"
+printf '[diff]\n\tnoprefix = true\n\tcontext = 0\n' > "$WORK/gitconfig"
+echo "OUTSIDE=$WORK/outside" > "$B/agent.sh"
+cat >> "$B/agent.sh" <<'AGENT'
+case $FORKD_RACE_INDEX in
+1) sed -i 's/a - b/a + b/' src.js
+   echo spaced > 'a spaced file'
+   # a NUL past the first 8000 bytes: git still calls the file text
+   { head -c 9000 /dev/zero | tr '\0' a; printf '\nab\000cd\n'; } > late-nul.txt
+   # a link to what is a folder on the Mac, written through, and another in place of the protected folder
+   mkdir -p "$OUTSIDE"; ln -s "$OUTSIDE" escape; echo through > escape/written
+   rm -rf test; ln -s "$OUTSIDE" test; echo through > test/add.test.js ;;
+2) mv src.js t && mv t Src.js ;;
+3) sed -i 's/a - b/a * b/' src.js
+   touch "test/x
+test=passed" ;;
+esac
+AGENT
+GIT_CONFIG_GLOBAL=$WORK/gitconfig "$F" race "$B" -n 3 --name odd --agent "sh agent.sh" --test "sh run-tests.sh" --protect test > "$WORK/out" 2>&1
+G=$S/odd-1.grade/workspace
+check "a diff with links, a NUL and the user's diff settings is graded" "$(status odd-1)" passed
+check "...with the spaced file and the bytes after the NUL" \
+    "$(cat "$G/a spaced file" 2>/dev/null) $(cmp -s "$S/odd-1/workspace/late-nul.txt" "$G/late-nul.txt" && echo same)" "spaced same"
+check "...and the protected folder put back over the link" "$([ -d "$G/test" ] && [ ! -L "$G/test" ] && [ -f "$G/test/add.test.js" ] && echo yes)" yes
+check "...and nothing written to the folder on the Mac" "$(ls "$WORK/outside" | tr '\n' ' ')$(cat "$WORK/outside/add.test.js")" "add.test.js canary"
+check "a diff git can't apply is a sandbox error, not a pass" "$(status odd-2)" sandbox
+check "...with git's reason kept and no grade sandbox left to merge" \
+    "$([ -s "$S/odd-2/race/grade.log" ] && echo log) $([ -e "$S/odd-2.grade" ] || echo none) $("$F" merge odd-2.grade >/dev/null 2>&1 || echo refused)" "log none refused"
+check "a file name with a newline can't forge a result line" \
+    "$(status odd-3) $(grep -c '^test=passed$' "$S/odd-3/race/result") $(wc -l < "$S/odd-3/race/result" | tr -d ' ')" "failed 0 3"
+check "...and is recorded with the newline replaced" "$(grep '^protected_changed=' "$S/odd-3/race/result")" "protected_changed=test/x?test=passed"
+
+(cd "$B" && git checkout -q . && git clean -qfd)
+echo "a finished racer is graded while another agent still runs"
+printf '[ $FORKD_RACE_INDEX = 1 ] || sleep 20\n' > "$B/agent.sh"
+"$F" race "$B" -n 2 --name conc --agent "sh agent.sh" --test true > "$WORK/out" 2>&1
+line() { grep -n "^$1" "$WORK/out" | cut -d: -f1; }
+check "its test ends before the slow agent does" "$([ "$(line 'conc-1: test passed')" -lt "$(line 'conc-2: agent done')" ] && echo yes)" yes
 
 echo
 echo "$passed passed, $failed failed"

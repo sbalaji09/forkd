@@ -38,7 +38,7 @@ echo "a tree that passes"
 printf 'first group\n  fix a\n  fix b\nsecond group\n  fix c\n' > "$WORK/tasks"
 "$F" tree "$M" --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "exits 0 when the root passes" $rc 0
-check "the sandboxes are named by path" "$(ls "$S" | tr '\n' ' ')" "tree tree-1 tree-1-1 tree-1-2 tree-2 tree-2-1 "
+check "the sandboxes are named by path" "$(ls "$S" | tr '\n' ' ')" "tree tree-1 tree-1-1 tree-1-1.grade tree-1-2 tree-1-2.grade tree-1.grade tree-2 tree-2-1 tree-2-1.grade tree-2.grade tree.grade "
 check "every group's test ran after its merges" "$(ls "$S"/tree/race/test.log "$S"/tree-1/race/test.log "$S"/tree-2/race/test.log 2>/dev/null | wc -l | tr -d ' ')" 3
 check "...a group whose child was failing goes on up" "$(grep -c '^  tree-1 .*test failed (a child was already failing; going on up)' "$WORK/out")" 1
 check "...and the root passes with everything merged" "$(grep -c '^tree .*merged, test passed' "$WORK/out")" 1
@@ -47,6 +47,8 @@ check "the merge command is printed" "$(grep -c '^merge it with: forkd merge tre
 check "forkd merge tree applies all three fixes to the base" "$(cat "$M"/src/a.js "$M"/src/b.js "$M"/src/c.js | tr -d '\n')" \
     "module.exports = () => 'a';module.exports = () => 'b';module.exports = () => 'c';"
 check "...and nothing else" "$(cd "$M" && git status --porcelain | tr '\n' ' ')" " M src/a.js  M src/b.js  M src/c.js "
+rm_line=$(sed -n 's/^remove them all with: forkd \(rm .*\)/\1/p' "$WORK/out")
+check "the printed rm command removes every sandbox" "$("$F" $rm_line >/dev/null 2>&1 && ls "$S" | grep -c '^tree')" 0
 (cd "$M" && git checkout -q src)
 
 echo "siblings that conflict"
@@ -94,7 +96,7 @@ printf '%s' "\$(touch /workspace/pwned1) \`touch /workspace/pwned2\` 'single' \"
 "$F" tree "$N" --name inject --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
 check "FORKD_TASK holds the line byte for byte" "$(cmp -s "$WORK/want" "$S/inject-1/workspace/task.txt" && echo same)" same
 check "...and nothing in it ran, in the sandbox or on the Mac" \
-    "$(ls "$S"/inject-1/workspace "$S"/inject/workspace | grep -c pwned) $(has "$WORK/pwned4")" "0 no"
+    "$(ls "$S"/inject-1/workspace "$S"/inject/workspace "$S"/inject-1.grade/workspace "$S"/inject.grade/workspace | grep -c pwned) $(has "$WORK/pwned4")" "0 no"
 
 # plugins: each leaf adds a plugin and passes alone; together they break the "one plugin at most" test
 P=$WORK/plugins
@@ -131,9 +133,9 @@ want="cat /proc/\$\$/cmdline > cmdline.txt # 'single' \"double\" \`touch /worksp
 printf 'probe | test: %s\n' "$want" > "$WORK/tasks"
 "$F" tree "$N" --name owninject --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
 check "the agent's FORKD_TASK is the task without the test" "$(cat "$S/owninject-1/workspace/task.txt")" probe
-check "the test reaches the guest's sh -c byte for byte" "$(tr '\0' '\n' < "$S/owninject-1/workspace/cmdline.txt" | sed -n 3p)" "$want"
+check "the test reaches the guest's sh -c byte for byte" "$(tr '\0' '\n' < "$S/owninject-1.grade/workspace/cmdline.txt" | sed -n 3p)" "$want"
 check "...and nothing in it ran, in the sandbox or on the Mac" \
-    "$(ls "$S"/owninject-1/workspace "$S"/owninject/workspace | grep -c pwned) $(has "$WORK/pwned3")" "0 no"
+    "$(ls "$S"/owninject-1/workspace "$S"/owninject/workspace "$S"/owninject-1.grade/workspace "$S"/owninject.grade/workspace | grep -c pwned) $(has "$WORK/pwned3")" "0 no"
 
 echo "tasks from standard input, and malformed tasks"
 printf 'fix a\nfix b\nfix c\n' | "$F" tree "$M" --name piped --tasks - --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
