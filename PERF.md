@@ -638,6 +638,25 @@ The same rounds with the load replaced by reading every file in `node_modules` (
 - **Direct I/O costs nothing measurable here,** except about 0.2 s on the first full cold read of 420 MB. After that, reads come from the ext4 page cache either way. First command, loads, `tsc` and `next build` all fall within round-to-round noise.
 - **Both loops now use direct I/O, like the root image's.** The upper wasn't measured on its own for writes. It's the same mechanism the root image showed (543 MB against 342 MB after 200 MB of writes), so it's direct too.
 
+**Race sweep, before and after** (recorded trajectory, every agent at once, 512 MB agent VMs, 3 s idle). "Before" is 78aa37c's guest, "after" this one. Same `forkd`, only the `initrd` swapped. The two sweeps ran back to back, then N = 32 and 40 again in the same order. The Mac was busier than on 2026-12-21 (Aside and Notion open, swap at 1.6–7.2 GB from earlier runs). Results are in `bench/results/depsdio-2026-12-28/race-*`.
+
+| N | run | wall | peak VM footprint | swap growth (start) | pressure | failures |
+|---:|---|---:|---:|---:|---|---|
+| 32 | before, 1st | 349 s | 16.4 GB | 0 (1.6 GB) | warning | none |
+| 32 | after, 1st | 350 s | 17.5 GB | 0 (7.2 GB) | normal | none |
+| 32 | before, 2nd | 350 s | 17.5 GB | 0 (5.3 GB) | normal | none |
+| 32 | after, 2nd | 350 s | 17.5 GB | 0 (4.5 GB) | normal | none |
+| 40 | before, 1st | 357 s | 20.4 GB | 3.3 GB (1.6 GB) | warning | none |
+| 40 | after, 1st | 356 s | 21.6 GB | 0 (6.4 GB) | warning | none |
+| 40 | before, 2nd | 614 s | 21.7 GB | 0 (5.1 GB) | warning | 114 API calls (network; p99 141 s) |
+| 40 | after, 2nd | 356 s | 20.2 GB | 0 (4.5 GB) | warning | none |
+| 48 | before | 365 s | 24.2 GB | 2.8 GB (4.7 GB) | warning | none |
+| 48 | after | 366 s | 24.2 GB | 2.3 GB (5.1 GB) | warning | none |
+
+- **No change for race.** Peak VM footprint is the same within run-to-run noise at every N (about ±1 GB), and so are wall times. A race agent's VM reads little of `node_modules` (`tsc` on two files and `node --test`), so it had little to cache twice.
+- **Largest clean race N: 32 before and after** on this busier Mac (40 on the quiet Mac of 2026-12-21). 32 was clean in 3 of 4 runs; its one warning was before, with no swap growth. 40 touched warning in all four. The differences in swap growth follow how much swap was already in use, not the build.
+- **Where it helps:** sandboxes that read a lot of `node_modules`, like a full `next build` of a big app, a bundler, or a test run that loads most packages. There the second copy could reach the size of what was read.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.

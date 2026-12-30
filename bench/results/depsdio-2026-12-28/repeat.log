@@ -1,0 +1,33 @@
++ date
+Tue Dec 29 19:13:34 PST 2026
++ sysctl vm.swapusage
+vm.swapusage: total = 6144.00M  used = 5398.31M  free = 745.69M  (encrypted)
++ cp /tmp/claude-initrd/initrd-head guest/initrd
++ python3 bench/scale.py sweep bench/results/depsdio-2026-12-28/race-before-2 /Users/siddharthbalaji/Documents/forkd/bench/results/scale-2026-12-18-real/recording/trajectory.json 32 40
+{"n": 32, "jobs": 32, "race_exit": 0, "wall_s": 349.6, "agents_per_min": 5.49, "peak_vm_footprint_mb": 17905, "peak_mac_used_mb": 19808, "peak_host_agents_mb": 34, "peak_total_mb": 17939, "swap_start_mb": 5390.31, "other_apps_mb": 9788, "peak_swap_mb": 5390.31, "max_pressure": 1, "pressure_stops": 0, "quiet_stops": 1, "peak_vms": 37, "cpu_busy_mean": 0.123, "cpu_busy_p90": 0.1, "daemon_cpu_s": 1.1, "daemon_cpu_peak": 0.195, "agent_vm_wait_ms": {"p50": 1724.6, "max": 2195.7}, "test_vm_wait_ms": {"p50": 0.6, "max": 1.5}, "api_ms": {"p50": 197, "p99": 1201, "max": 1342, "count": 256}, "bash_ms": {"p50": 20, "p99": 3717, "max": 3808, "count": 192}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 32, "tests_incomplete": 0, "test_failed": 0, "api": 0, "tool": 0, "daemon_errors": 0}}
+{"n": 40, "jobs": 40, "race_exit": 0, "wall_s": 613.8, "agents_per_min": 3.91, "peak_vm_footprint_mb": 22222, "peak_mac_used_mb": 26338, "peak_host_agents_mb": 42, "peak_total_mb": 22264, "swap_start_mb": 5270.25, "other_apps_mb": 9964, "peak_swap_mb": 5270.25, "max_pressure": 2, "pressure_stops": 0, "quiet_stops": 1, "peak_vms": 45, "cpu_busy_mean": 0.113, "cpu_busy_p90": 0.2, "daemon_cpu_s": 1.6, "daemon_cpu_peak": 0.263, "agent_vm_wait_ms": {"p50": 2272.2, "max": 2495.4}, "test_vm_wait_ms": {"p50": 0.4, "max": 2.1}, "api_ms": {"p50": 436, "p99": 140905, "max": 223704, "count": 320}, "bash_ms": {"p50": 22, "p99": 3791, "max": 4008, "count": 240}, "failures": {"agent": 0, "agent_timeouts": 0, "tests_run": 40, "tests_incomplete": 0, "test_failed": 0, "api": 114, "tool": 0, "daemon_errors": 0}}
+| N | jobs | other apps MB | wall s | agents/min | peak VM footprint MB | peak agents on Mac MB | peak total MB | peak swap MB (start) | max pressure | pressure stops | CPU busy mean/p90 | daemon CPU s | agent VM wait p50/max ms | test VM wait p50/max ms | API p50/p99 ms | failures |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 32 | 32 | 9788 | 349.6 | 5.49 | 17905 | 34 | 17939 | 5390 (5390) | 1 | 0 | 1 | 0.123/0.1 | 1.1 | 1724.6/2195.7 | 0.6/1.5 | 197/1201 | 20/3717/3808 | {'tests_run': 32} |
+| 40 | 40 | 9964 | 613.8 | 3.91 | 22222 | 42 | 22264 | 5270 (5270) | 2 | 0 | 1 | 0.113/0.2 | 1.6 | 2272.2/2495.4 | 0.4/2.1 | 436/140905 | 22/3791/4008 | {'tests_run': 40, 'api': 114} |
++ cp /tmp/claude-initrd/initrd-new guest/initrd
++ python3 bench/scale.py sweep bench/results/depsdio-2026-12-28/race-after-2 /Users/siddharthbalaji/Documents/forkd/bench/results/scale-2026-12-18-real/recording/trajectory.json 32 40
+Traceback (most recent call last):
+  File "/Users/siddharthbalaji/Documents/forkd/bench/scale.py", line 467, in <module>
+    sweep(args[1], args[2], [int(n) for n in args[3:]], jobs, race_args)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/siddharthbalaji/Documents/forkd/bench/scale.py", line 428, in sweep
+    forkd("create", BASE, "--name", "warm")  # builds the dependency image once, outside the timed races
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/siddharthbalaji/Documents/forkd/bench/scale.py", line 79, in forkd
+    return subprocess.run([run.FORKD, *args], env=ENV, capture_output=True, text=True, check=check)
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/subprocess.py", line 577, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/Users/siddharthbalaji/Documents/forkd/forkd', 'create', '/tmp/forkd-bench/scale/base', '--name', 'warm']' returned non-zero exit status 1.
++ cmp guest/initrd /tmp/claude-initrd/initrd-new
++ echo 'guest/initrd is the new build'
+guest/initrd is the new build
++ date
+Tue Dec 29 19:36:52 PST 2026

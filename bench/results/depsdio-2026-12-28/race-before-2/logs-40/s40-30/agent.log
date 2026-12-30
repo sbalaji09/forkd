@@ -1,0 +1,11 @@
+{"turn":0,"api":{"ms":556,"status":401},"tools":[{"tool":"Bash","ms":36,"exit":0}]}
+{"turn":1,"api":{"ms":167,"status":401},"tools":[{"tool":"Bash","ms":11,"exit":0}]}
+{"turn":2,"api":{"ms":106,"status":401},"tools":[{"tool":"Bash","ms":9,"exit":0}]}
+{"turn":3,"api":{"ms":123,"status":401},"tools":[{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":1,"exit":0},{"tool":"Write","ms":0,"exit":0}]}
+{"turn":4,"api":{"ms":315,"status":401},"tools":[{"tool":"Bash","ms":3612,"exit":0}]}
+{"turn":5,"api":{"ms":80471,"status":0,"error":"SocketError: other side closed"},"tools":[{"tool":"Bash","ms":285,"exit":0}]}
+{"turn":6,"api":{"ms":30006,"status":0,"error":"Error: Request was cancelled."},"tools":[{"tool":"Bash","ms":10,"exit":0}]}
+{"turn":7,"api":{"ms":30008,"status":0,"error":"Error: Request was cancelled."},"tools":[]}
+{"done":true,"seconds":461.892,"api_failures":3}
+forkd: blocked 2 network connections (see /tmp/forkd-bench/scale/home/sandboxes/s40-30/network.log)
+forkd trace: spawn=1 main=4615637215178000 ready=4615637242835000 fd=4615639531302000 sent=4615639531320000 exit=4616102421028000 done=4616102421303000  vm=89 received=4615637323783000 parsed=4615637323822000 handover=4615639531244000 share=4615639531244000 proxy=4615639531245000 connected=4615639531269000 guest=330125,212309251,223421501,223478459,462887307096,462887312638
