@@ -1570,48 +1570,36 @@ static void removeUnignored(NSString *workspace, NSDictionary<NSString *, NSStri
     close(fd);
 }
 
-// Builds <name>.grade for the test: the snapshot the sandbox started from plus the sandbox's diff, with the --protect
-// paths put back. Nothing else the agent touched comes along: its VM's root, its node_modules, ignored files, network
-// or secrets. changed gets the protected paths the diff touches. Returns nil, or the test's outcome when it can't be
-// graded: failed when that is the agent's doing, else sandbox-error. Then the reason is in race/grade.log and there is no
-// grade sandbox, so merging it fails instead of finding nothing to merge.
-static NSString *makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableArray<NSString *> *changed) {
-    NSString *dir = sandboxDir(name), *logs = [dir stringByAppendingPathComponent:@"race"];
-    NSString *gradeDir = sandboxDir(gradeName(name)), *workspace = [gradeDir stringByAppendingPathComponent:@"workspace"];
-    NSString *patch = [logs stringByAppendingPathComponent:@"agent.patch"];
-    // a group is graded again after --resolve, and the earlier grade must not survive a failure here
+// Removes an earlier <name>.grade (a group is graded again after --resolve, and it must not survive a failure now) and
+// opens an empty race/grade.log for the reasons a new one can't be made. -1 when it can't be opened.
+static int openGradeLog(NSString *name) {
+    NSString *gradeDir = sandboxDir(gradeName(name));
     if (isDirectory(gradeDir.UTF8String)) removeTree(gradeDir);
-    int log = open([logs stringByAppendingPathComponent:@"grade.log"].UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (log < 0) return @"sandbox-error";
+    NSString *logs = [sandboxDir(name) stringByAppendingPathComponent:@"race"];
+    [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    return open([logs stringByAppendingPathComponent:@"grade.log"].UTF8String, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+}
+
+// Builds <name>.grade for the test: the snapshot the sandbox started from plus patch (none when nil), with the --protect
+// paths put back. Nothing else comes along: not the sandbox's VM root, node_modules, ignored files, network or secrets.
+// changes, the patch's git status letters, is nil unless the patch is the sandbox's own diff. Returns nil, or the test's
+// outcome when it can't be graded: failed when that is the patch's doing, else sandbox-error. Then the reason is in log
+// and there is no grade sandbox, so merging it fails instead of finding nothing to merge.
+static NSString *makeGrade(NSString *name, NSString *patch, NSDictionary<NSString *, NSString *> *changes,
+                           NSArray<NSString *> *protect, int log) {
+    NSString *dir = sandboxDir(name), *gradeDir = sandboxDir(gradeName(name));
+    NSString *workspace = [gradeDir stringByAppendingPathComponent:@"workspace"];
     NSString *snapshot = readMeta(dir, @"snapshot"), *original = originalOf(dir);
-    NSMutableDictionary<NSString *, NSString *> *changes = [NSMutableDictionary dictionary];
-    FILE *out = fopen(patch.UTF8String, "w");
-    int files = out && snapshot && original
-                    ? writeDiff(original, [dir stringByAppendingPathComponent:@"workspace"], out, YES, NO, changes) : -1;
-    if (out) {
-        BOOL incomplete = ferror(out);
-        if (fclose(out) != 0 || incomplete) files = -1;
-    }
-    for (NSString *file in [changes.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-        if (isProtected(file, protect)) [changed addObject:printable(file)];
-    }
     NSString *outcome = @"sandbox-error", *tmp = nil;
-    if (files == -2) {
-        outcome = @"failed";
-        dprintf(log, "couldn't read the workspace: a git repository without commits, a file or folder without read "
-                     "permission, a FIFO or a path too long does this\n");
-    } else if (files < 0) {
-        dprintf(log, "couldn't write the agent's diff\n");
-    } else if (!(tmp = tempRepo())) {
+    if (!(tmp = tempRepo())) {
         dprintf(log, "couldn't make a git repository to apply the diff with\n");
-    } else if (isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshotDir(snapshot), gradeDir) != 0) {
+    } else if (!snapshot || !original || isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshotDir(snapshot), gradeDir) != 0) {
         dprintf(log, "couldn't clone the snapshot %s into a new sandbox\n", snapshot.UTF8String);
     } else {
         NSArray<NSString *> *meta = metaWithout(dir, @[ @"secrets", @"secretid", @"allow", @"memory" ]);
         writeMeta(gradeDir, [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
         removeUnignored(workspace, changes);
-        // git apply refuses an empty patch
-        int rc = files ? applyPatch([tmp stringByAppendingPathComponent:@"repo.git"], workspace, patch, log) : 0;
+        int rc = patch ? applyPatch([tmp stringByAppendingPathComponent:@"repo.git"], workspace, patch, log) : 0;
         outcome = rc == 0 ? nil : rc > 0 ? @"failed" : @"sandbox-error";
         for (NSString *path in protect) {
             if (!outcome && restoreProtected(original, workspace, path) != 0) {
@@ -1622,6 +1610,37 @@ static NSString *makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutab
     }
     if (tmp) removeTree(tmp);
     if (outcome && isDirectory(gradeDir.UTF8String)) removeTree(gradeDir);
+    return outcome;
+}
+
+// makeGrade with the agent's diff: writes it to race/agent.patch first. changed gets the protected paths it touches.
+static NSString *gradeAgent(NSString *name, NSArray<NSString *> *protect, NSMutableArray<NSString *> *changed) {
+    int log = openGradeLog(name);
+    if (log < 0) return @"sandbox-error";
+    NSString *dir = sandboxDir(name), *patch = [dir stringByAppendingPathComponent:@"race/agent.patch"];
+    NSString *original = originalOf(dir);
+    NSMutableDictionary<NSString *, NSString *> *changes = [NSMutableDictionary dictionary];
+    FILE *out = fopen(patch.UTF8String, "w");
+    int files = out && original ? writeDiff(original, [dir stringByAppendingPathComponent:@"workspace"], out, YES, NO, changes) : -1;
+    if (out) {
+        BOOL incomplete = ferror(out);
+        if (fclose(out) != 0 || incomplete) files = -1;
+    }
+    for (NSString *file in [changes.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        if (isProtected(file, protect)) [changed addObject:printable(file)];
+    }
+    NSString *outcome = nil;
+    if (files == -2) {
+        outcome = @"failed";
+        dprintf(log, "couldn't read the workspace: a git repository without commits, a file or folder without read "
+                     "permission, a FIFO or a path too long does this\n");
+    } else if (files < 0) {
+        outcome = @"sandbox-error";
+        dprintf(log, "couldn't write the agent's diff\n");
+    } else {
+        // git apply refuses an empty patch
+        outcome = makeGrade(name, files ? patch : nil, changes, protect, log);
+    }
     close(log);
     return outcome;
 }
@@ -1653,8 +1672,24 @@ static BOOL sandboxFailed(int rc) {
     return rc == 255 || rc == -1;
 }
 
+// Runs test in a fresh <name>.test made from <name>.grade and deletes it after, its output in log. Returns passed,
+// failed, timeout or sandbox-error, or nil when the copy can't be made. race, tree and check all grade through this.
+static NSString *testGrade(NSString *name, NSString *test, NSString *log, int timeout, double *seconds) {
+    NSString *copy = testName(name);
+    if (!makeTestSandbox(name)) return nil;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    int rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], log, timeout);
+    if (seconds) *seconds = msSince(t) / 1000;
+    char reply[16];
+    int sock = askDaemon("stop", copy.UTF8String, reply);
+    if (sock >= 0) close(sock);
+    if (removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
+    return rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : rc == 0 ? @"passed" : @"failed";
+}
+
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
-// the VM is stopped and the test runs in a throwaway copy of a fresh grade sandbox (makeGrade, makeTestSandbox). The
+// the VM is stopped and the test runs in a throwaway copy of a fresh grade sandbox (gradeAgent, testGrade). The
 // outcomes go to <sandbox>/race/result, and logs to <role>.log and <testRole>.log beside it.
 static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSString *> *env, int agentTimeout,
                           NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect,
@@ -1682,30 +1717,27 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         setAgentVM(dir, NO);
         dispatch_semaphore_signal(agentSlots);
     }
-    NSString *copy = testName(r.name);
     NSMutableArray<NSString *> *changed = [NSMutableArray array];
     dispatch_semaphore_wait(testSlots, DISPATCH_TIME_FOREVER);
-    NSString *outcome = makeGrade(r.name, protect, changed);
+    NSString *outcome = gradeAgent(r.name, protect, changed);
     BOOL graded = !outcome;
     r.protectedChanged = changed;
-    if (graded && !makeTestSandbox(r.name)) outcome = @"sandbox-error";
-    BOOL ran = !outcome;
-    if (ran) {
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout);
-        r.testSeconds = msSince(t) / 1000;
-        outcome = rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : rc == 0 ? @"passed" : @"failed";
-        raceSay(rc == -2 ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
-                         : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(outcome), r.testSeconds]);
-        sock = askDaemon("stop", copy.UTF8String, reply);
-        if (sock >= 0) close(sock);
-    } else {
-        raceSay([NSString stringWithFormat:@"%@: %@ %@: %@", r.name, testRole, outcomeWords(outcome),
-                                           graded ? [@"couldn't make " stringByAppendingString:copy] : @"the changes couldn't be graded (race/grade.log)"]);
+    if (graded) {
+        double seconds = 0;
+        outcome = testGrade(r.name, test, [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout, &seconds);
+        r.testSeconds = seconds;
+        if (outcome) {
+            raceSay([outcome isEqualToString:@"timeout"] ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
+                    : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(outcome), seconds]);
+        }
+    }
+    if (!graded || !outcome) {
+        NSString *why = graded ? [@"couldn't make " stringByAppendingString:testName(r.name)] : @"the changes couldn't be graded (race/grade.log)";
+        outcome = outcome ?: @"sandbox-error";
+        raceSay([NSString stringWithFormat:@"%@: %@ %@: %@", r.name, testRole, outcomeWords(outcome), why]);
     }
     r.test = outcome;
     dispatch_semaphore_signal(testSlots);
-    if (ran && removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
     // protected_changed holds file names the agent chose, so it is the last line
     NSString *result = [NSString stringWithFormat:@"%@test=%@\nprotected_changed=%@\n",
                         agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, [changed componentsJoinedByString:@","]];
