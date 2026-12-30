@@ -781,9 +781,9 @@ static int cmdCheckpoint(int argc, char *argv[]) {
     return 0;
 }
 
-// A new sandbox's files as the snapshot has them: the workspace and the disk images. Its meta is the caller's to write.
-static int cloneSnapshot(NSString *snapshot, NSString *dir) {
-    NSString *from = snapshotDir(snapshot);
+// A new sandbox's files as from has them, a snapshot's or a sandbox's folder (the layout is the same): the workspace
+// and the disk images. Its meta is the caller's to write.
+static int cloneSnapshot(NSString *from, NSString *dir) {
     if (cloneInto([from stringByAppendingPathComponent:@"workspace"], dir) != 0) return -1;
     NSString *root = [from stringByAppendingPathComponent:@"root.img"];
     if (access(root.UTF8String, F_OK) == 0 && clonefile(root.UTF8String, [dir stringByAppendingPathComponent:@"root.img"].UTF8String, 0) != 0) {
@@ -859,7 +859,7 @@ static int cmdFork(int argc, char *argv[]) {
             child = [NSString stringWithFormat:@"%s-%d", parent, next++];
         } while ([fm fileExistsAtPath:sandboxDir(child)]);
         NSString *childDir = sandboxDir(child);
-        if (cloneSnapshot(snapshot, childDir) != 0) return fail();
+        if (cloneSnapshot(snapshotDir(snapshot), childDir) != 0) return fail();
         NSString *vm = vmMeta(snapshotDir(snapshot));
         if (![vm containsString:@"allow="]) {
             NSString *inherited = readMeta(sandboxDir(@(parent)), @"allow");
@@ -1336,11 +1336,17 @@ static NSString *gradeName(NSString *name) {
     return [name stringByAppendingString:@".grade"];
 }
 
-// what to pass to forkd rm: a grade sandbox goes before its sandbox's parent, which rm won't remove first
+static NSString *testName(NSString *name) {
+    return [name stringByAppendingString:@".test"];
+}
+
+// what to pass to forkd rm: grade and test sandboxes go before their sandbox's parent, which rm won't remove first
 static NSString *rmList(NSArray<NSString *> *names) {
     NSMutableArray<NSString *> *all = [NSMutableArray array];
     for (NSString *name in names) {
-        if (isDirectory(sandboxDir(gradeName(name)).UTF8String)) [all addObject:gradeName(name)];
+        for (NSString *copy in @[ testName(name), gradeName(name) ]) {
+            if (isDirectory(sandboxDir(copy).UTF8String)) [all addObject:copy];
+        }
         [all addObject:name];
     }
     return [all componentsJoinedByString:@" "];
@@ -1403,7 +1409,7 @@ static BOOL makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableArr
     BOOL ready = NO;
     if (files < 0) {
         dprintf(log, "couldn't write the agent's diff; a git repository without commits in the workspace, or a file without read permission, does this\n");
-    } else if (isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshot, gradeDir) != 0) {
+    } else if (isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshotDir(snapshot), gradeDir) != 0) {
         dprintf(log, "couldn't clone the snapshot %s into a new sandbox\n", snapshot.UTF8String);
     } else {
         NSArray<NSString *> *meta = metaWithout(dir, @[ @"secrets", @"secretid", @"allow", @"memory" ]);
@@ -1422,6 +1428,21 @@ static BOOL makeGrade(NSString *name, NSArray<NSString *> *protect, NSMutableArr
     return ready;
 }
 
+// A throwaway copy of the grade sandbox for the test to run in: nothing ever runs in <name>.grade, so what is merged is
+// what was graded. testpid= lets gc remove one that this process didn't live to delete.
+static BOOL makeTestSandbox(NSString *name) {
+    NSString *grade = sandboxDir(gradeName(name)), *dir = sandboxDir(testName(name));
+    if (mkdir(dir.UTF8String, 0755) != 0) {
+        fprintf(stderr, "forkd: creating %s: %s\n", dir.UTF8String, strerror(errno));
+        return NO;
+    }
+    // meta first, so a sandbox left half cloned is one gc knows
+    writeMeta(dir, [NSString stringWithFormat:@"%@\ntestpid=%d\n", [metaWithout(grade, @[]) componentsJoinedByString:@"\n"], getpid()]);
+    if (cloneSnapshot(grade, dir) == 0) return YES;
+    if (isDirectory(dir.UTF8String)) removeTree(dir);
+    return NO;
+}
+
 // an outcome from race/result, for the terminal
 static NSString *outcomeWords(NSString *outcome) {
     if ([outcome isEqualToString:@"timeout"]) return @"timed out";
@@ -1435,7 +1456,7 @@ static BOOL sandboxFailed(int rc) {
 }
 
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
-// the VM is stopped and the test runs in a fresh grade sandbox (makeGrade). The outcomes go to <sandbox>/race/result,
+// the VM is stopped and the test runs in a throwaway copy of a fresh grade sandbox (makeGrade, makeTestSandbox). The outcomes go to <sandbox>/race/result,
 // and logs to <role>.log and <testRole>.log beside it.
 static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSString *> *env, int agentTimeout,
                           NSString *testRole, NSString *test, int testTimeout, NSArray<NSString *> *protect,
@@ -1463,21 +1484,25 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         setAgentVM(dir, NO);
         dispatch_semaphore_signal(agentSlots);
     }
-    NSString *grade = gradeName(r.name);
+    NSString *grade = gradeName(r.name), *copy = testName(r.name);
     NSMutableArray<NSString *> *changed = [NSMutableArray array];
     dispatch_semaphore_wait(testSlots, DISPATCH_TIME_FOREVER);
     BOOL ready = makeGrade(r.name, protect, changed);
     r.protectedChanged = changed;
+    BOOL graded = ready;
+    ready = graded && makeTestSandbox(r.name);
     clock_gettime(CLOCK_MONOTONIC, &t);
-    rc = ready ? forkdRun(@[ @"run", grade, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout) : -1;
+    rc = ready ? forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]], testTimeout) : -1;
     r.testSeconds = msSince(t) / 1000;
     r.test = !ready || sandboxFailed(rc) ? @"sandbox-error" : rc == -2 ? @"timeout" : rc == 0 ? @"passed" : @"failed";
-    raceSay(!ready     ? [NSString stringWithFormat:@"%@: %@ sandbox error: couldn't prepare %@ (race/grade.log)", r.name, testRole, grade]
+    raceSay(!ready     ? [NSString stringWithFormat:@"%@: %@ sandbox error: couldn't prepare %@", r.name, testRole,
+                                                            graded ? copy : [grade stringByAppendingString:@" (race/grade.log)"]]
             : rc == -2 ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
                        : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(r.test), r.testSeconds]);
-    sock = askDaemon("stop", grade.UTF8String, reply);
+    sock = askDaemon("stop", copy.UTF8String, reply);
     if (sock >= 0) close(sock);
     dispatch_semaphore_signal(testSlots);
+    if (ready && removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
     // protected_changed holds file names the agent chose, so it is the last line
     NSString *result = [NSString stringWithFormat:@"%@test=%@\nprotected_changed=%@\n",
                         agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, [changed componentsJoinedByString:@","]];
@@ -1555,7 +1580,7 @@ static int cmdRace(int argc, char *argv[]) {
     }
     NSMutableArray<NSString *> *taken = [NSMutableArray array];
     NSMutableArray<NSString *> *wanted = [NSMutableArray arrayWithArray:setup ? @[ @(name) ] : @[]];
-    for (Racer *r in racers) [wanted addObjectsFromArray:@[ r.name, gradeName(r.name) ]];
+    for (Racer *r in racers) [wanted addObjectsFromArray:@[ r.name, gradeName(r.name), testName(r.name) ]];
     for (NSString *n in wanted) {
         if (isDirectory(sandboxDir(n).UTF8String)) [taken addObject:n];
     }
@@ -1969,7 +1994,7 @@ static int cmdTree(int argc, char *argv[]) {
     NSString *setupCheckpoint = [NSString stringWithFormat:@"%s-setup", name];
     NSMutableArray<NSString *> *taken = [NSMutableArray array];
     for (TreeNode *n in all) {
-        for (NSString *wanted in @[ n.run.name, gradeName(n.run.name) ]) {
+        for (NSString *wanted in @[ n.run.name, gradeName(n.run.name), testName(n.run.name) ]) {
             if (isDirectory(sandboxDir(wanted).UTF8String) || isDirectory(snapshotDir(wanted).UTF8String)) [taken addObject:wanted];
         }
     }
@@ -2115,13 +2140,32 @@ static int cmdGc(int argc, char *argv[]) {
     BOOL dryRun = argc == 2 && strcmp(argv[1], "--dry-run") == 0;
     if (argc > 2 || (argc == 2 && !dryRun)) return usage();
 
+    int removed = 0;
+    // test sandboxes whose race or tree died before deleting them; first, so what only they used goes too
+    NSMutableSet *leftovers = [NSMutableSet set];
+    for (NSString *name in listNames(@"sandboxes")) {
+        pid_t pid = readMeta(sandboxDir(name), @"testpid").intValue;
+        if (pid <= 0 || kill(pid, 0) == 0 || errno == EPERM) continue;
+        if (!dryRun) {
+            char reply[16];
+            int sock = askDaemon("stop", name.UTF8String, reply);
+            if (sock >= 0) close(sock);
+            // with its VM stopped, a client the dead process left behind is on its way out; any other holder keeps it
+            if ((sock < 0 || strcmp(reply, "ok") != 0) && lockSandbox(name.UTF8String, "gc") < 0) continue;
+            if (removeTree(sandboxDir(name)) != 0) continue;
+        }
+        [leftovers addObject:name];
+        printf("%s test sandbox %s\n", dryRun ? "would remove" : "removed", name.UTF8String);
+        removed++;
+    }
+
     NSMutableSet *inUse = [NSMutableSet set];
     for (NSString *name in listNames(@"sandboxes")) {
+        if ([leftovers containsObject:name]) continue;
         NSString *snapshot = readMeta(sandboxDir(name), @"snapshot");
         if (snapshot) [inUse addObject:snapshot];
     }
 
-    int removed = 0;
     for (NSString *name in listNames(@"snapshots")) {
         if ([inUse containsObject:name] || [readMeta(snapshotDir(name), @"checkpoint") isEqualToString:@"1"]) continue;
         if (!dryRun && removeTree(snapshotDir(name)) != 0) continue;
@@ -2131,6 +2175,7 @@ static int cmdGc(int argc, char *argv[]) {
 
     NSMutableSet *depsInUse = [NSMutableSet set];
     for (NSString *name in listNames(@"sandboxes")) {
+        if ([leftovers containsObject:name]) continue;
         NSString *key = readMeta(sandboxDir(name), @"deps");
         if (key) [depsInUse addObject:key];
     }

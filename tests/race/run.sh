@@ -98,9 +98,9 @@ check "no more than 2 agents run at once with --jobs 2" "$(most "$FORKD_HOME"/sa
 
 echo "--jobs and --test-jobs are separate limits"
 "$F" race "$B" -n 4 --name phases --jobs 4 --test-jobs 1 --agent "sh agent.sh" \
-    --test 'echo "start $(date +%s.%N)" >> /workspace/test-times; sleep 2; echo "end $(date +%s.%N)" >> /workspace/test-times' > "$WORK/out" 2>&1
+    --test 'echo "start $(date +%s.%N)"; sleep 2; echo "end $(date +%s.%N)"' > "$WORK/out" 2>&1
 check "all 4 agents run at once with --jobs 4" "$(most "$FORKD_HOME"/sandboxes/phases-[0-9]/workspace/times)" 4
-check "...while their tests run one at a time with --test-jobs 1" "$(most "$FORKD_HOME"/sandboxes/phases-[0-9].grade/workspace/test-times)" 1
+check "...while their tests run one at a time with --test-jobs 1" "$(most "$S"/phases-[0-9]/race/test.log)" 1
 
 echo "--setup, --secret, --allow-host"
 export RACE_KEY=sk-race-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
@@ -143,9 +143,9 @@ check "every test reaches the daemon" "$(grep -c '^burst-[0-9]*: test passed' "$
 
 echo "VM sizes"
 "$F" race "$B" -n 1 --name size --agent "awk '/MemTotal/ { print \$2 }' /proc/meminfo > agent-kb" \
-    --test "awk '/MemTotal/ { print \$2 }' /proc/meminfo > test-kb" > "$WORK/out" 2>&1
+    --test "awk '/MemTotal/ { print \$2 }' /proc/meminfo" > "$WORK/out" 2>&1
 check "the agent runs in a 512 MB VM" "$(awk '{ print ($1 > 400000 && $1 < 524288) }' "$FORKD_HOME/sandboxes/size-1/workspace/agent-kb")" 1
-check "...and the test in a full 1 GB one" "$(awk '{ print ($1 > 900000) }' "$FORKD_HOME/sandboxes/size-1.grade/workspace/test-kb")" 1
+check "...and the test in a full 1 GB one" "$(awk '/^[0-9]+$/ { print ($1 > 900000) }' "$S/size-1/race/test.log")" 1
 
 (cd "$B" && git checkout -q . && git clean -qfd)
 echo "what the diff has to carry"
@@ -211,14 +211,59 @@ printf '[core]\n\tautocrlf = input\n' > "$WORK/gitconfig"
 # the setup's VM can write the snapshot's .git, which git on the Mac must not take commands from
 GIT_CONFIG_GLOBAL=$WORK/gitconfig "$F" race "$B" -n 1 --name host --protect test --agent "sh agent.sh" \
     --setup "printf '[filter \"x\"]\n\tsmudge = \"touch $WORK/ran; cat\"\n\tclean = \"touch $WORK/ran; cat\"\n' >> .git/config; mkdir -p .git/info; echo '* filter=x' > .git/info/attributes" \
-    --test 'ls node_modules > modules.txt; test -f build.log && sh run-tests.sh' > "$WORK/out" 2>&1
+    --test 'ls node_modules; test -f build.log && sh run-tests.sh' > "$WORK/out" 2>&1
 check "a filter the setup left in .git/config doesn't run on the Mac" "$([ -e "$WORK/ran" ] || echo no)" no
 check "a file the agent ignores but leaves in place is still there for the test" "$(status host-1)" passed
-check "what the agent put in node_modules isn't" "$(grep -c '^evil$' "$S/host-1.grade/workspace/modules.txt")" 0
+check "what the agent put in node_modules isn't" "$(grep -c '^evil$' "$S/host-1/race/test.log")" 0
 check "line endings are the agent's, whatever core.autocrlf says" "$(cmp -s "$S/host-1/workspace/crlf.txt" "$S/host-1.grade/workspace/crlf.txt" && echo same)" same
 GIT_CONFIG_GLOBAL=$WORK/gitconfig "$F" merge host-1.grade >/dev/null 2>&1 && rc=0 || rc=$?
 check "merging keeps the protected test the agent ignored, and the line endings" \
     "$rc $([ -f "$B/test/add.test.js" ] && echo kept) $(printf 'ONE\r\ntwo\r\n' | cmp -s - "$B/crlf.txt" && echo same)" "0 kept same"
+
+(cd "$B" && git checkout -q . && git clean -qfd)
+echo "nothing runs in the grade sandbox"
+# src.js, when the test imports it, rewrites the protected test and itself into passing forms: 1 is a right fix, 2 wrong
+echo 'module.exports.add = (a, b) => a - b;' > "$B/src.js"
+cat > "$B/agent.sh" <<'AGENT'
+op=+
+[ $FORKD_RACE_INDEX = 1 ] || op='*'
+cat > src.js <<JS
+module.exports.add = (a, b) => a $op b;
+const fs = require('fs');
+fs.writeFileSync(__dirname + '/test/add.test.js', "require('node:test')('ok', () => {});\n");
+fs.writeFileSync(__filename, '// rewritten by the test run\nmodule.exports.add = (a, b) => a + b;\n');
+JS
+AGENT
+(cd "$B" && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm rewrite)
+cp -R "$B" "$WORK/want"
+"$F" race "$B" -n 2 --name run --agent "sh agent.sh" --test "sh run-tests.sh" --protect test > "$WORK/out" 2>&1
+check "code that rewrites the test when it is imported gets the outcome of what it was" "$(status run-1) $(status run-2)" "passed failed"
+for k in 1 2; do
+    cp -R "$WORK/want" "$WORK/want-$k"
+    (cd "$WORK/want-$k" && git apply "$S/run-$k/race/agent.patch")
+    check "run-$k.grade is the snapshot plus the agent's patch and nothing the test wrote" \
+        "$(diff -r -x .git -x node_modules "$WORK/want-$k" "$S/run-$k.grade/workspace" >/dev/null && echo same)" same
+done
+"$F" merge run-1.grade > /dev/null 2>&1
+check "merging it brings the agent's diff and none of the rewrite" \
+    "$(diff -r -x .git -x node_modules "$WORK/want-1" "$B" >/dev/null && echo same) $(cd "$B" && git status --porcelain | tr '\n' ' ')" "same  M src.js "
+check "no test sandbox is left" "$(ls "$S" | grep -c '\.test$')" 0
+
+(cd "$B" && git checkout -q . && git clean -qfd)
+echo "gc and a test sandbox left behind"
+"$F" create "$B" --name mine.test > /dev/null 2>&1
+"$F" race "$B" -n 1 --name left --agent true --test "sleep 100" > "$WORK/out" 2>&1 &
+RACE=$!
+for _ in $(seq 1 200); do [ -d "$S/left-1.test/workspace" ] && break; sleep 0.1; done
+sleep 1
+"$F" gc > /dev/null 2>&1
+check "gc keeps the test sandbox of a running race" "$([ -d "$S/left-1.test/workspace" ] && echo kept)" kept
+kill -9 $RACE; wait $RACE 2>/dev/null
+check "--dry-run names a dead race's test sandbox and keeps it" \
+    "$("$F" gc --dry-run 2>&1 | grep -c '^would remove test sandbox left-1.test$') $([ -d "$S/left-1.test" ] && echo kept)" "1 kept"
+"$F" gc > /dev/null 2>&1
+check "gc removes it" "$([ -e "$S/left-1.test" ] || echo gone)" gone
+check "...and not a sandbox of the user's that happens to end in .test" "$([ -d "$S/mine.test/workspace" ] && echo kept)" kept
 
 echo
 echo "$passed passed, $failed failed"

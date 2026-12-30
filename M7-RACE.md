@@ -31,6 +31,7 @@ The first design ran the test in the agent's own sandbox. `--protect` put named 
 - The grade sandbox `<name>.grade` is cloned from the snapshot the agent started from (workspace, root image, uppers), as `fork` clones a child.
 - Only the agent's diff is carried over: `race/agent.patch` (`git diff --binary` between the two trees, `.gitignore` respected), applied with `git apply`, which is kept from reading any repository in the workspace: a `.git/config` a VM could write can name commands to run on the Mac. A file the agent only added to `.gitignore` stays. Then the `--protect` paths are put back from the snapshot.
 - Its `meta` has no secrets, allowed hosts or agent VM size; it merges into the same target as the agent's sandbox. The merge command names it, so what is merged is what was tested.
+- The test runs in `<name>.test`, a clone of `<name>.grade` that is deleted after it. Nothing runs in `.grade`: code the test imports runs as root and could otherwise rewrite what the merge takes. Its `meta` adds `testpid=`, so `forkd gc` removes one left by a race or tree that died.
 - `race/result` has `agent=` (`exit N`, `timeout`, `sandbox-error`), `test=` (`passed`, `failed`, `timeout`, `sandbox-error`) and, last, `protected_changed=`, the paths under `--protect` the patch touches.
 - If the grade can't be prepared, the reason is in `race/grade.log`, the test is a sandbox error and there is no grade sandbox to merge.
 

@@ -64,6 +64,25 @@ check "the leaf's sandbox keeps what its agent did, and records it" \
 check "...and none of it goes up the tree" "$rc $(grep -l tampered "$S"/tamper/workspace/test/* "$S"/tamper-1/workspace/test/* "$S"/tamper.grade/workspace/test/* | wc -l | tr -d ' ')" "0 0"
 (cd "$M" && git checkout -q . && git clean -qfd)
 
+echo "a leaf whose code rewrites the test when the test imports it"
+cat > "$M/agent.sh" <<'AGENT'
+x=${FORKD_TASK#fix }
+echo "module.exports = () => '$x';" > src/$x.js
+if [ $x = a ]; then
+    cat >> src/a.js <<'JS'
+const fs = require('fs');
+fs.writeFileSync(__dirname + '/../test/a.test.js', '// rewritten by the test run\n');
+fs.writeFileSync(__filename, '// rewritten by the test run\n' + fs.readFileSync(__filename));
+JS
+fi
+AGENT
+printf 'fix a\nfix b\n' > "$WORK/tasks"
+"$F" tree "$M" --name run --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
+check "neither the leaf's grade, nor what is merged up, nor the root's grade holds what a test wrote" \
+    "$(grep -l 'rewritten by' "$S"/run*/workspace/test/*.js | wc -l | tr -d ' ') $(grep -c '^// rewritten' "$S"/run-1.grade/workspace/src/a.js "$S"/run/workspace/src/a.js "$S"/run.grade/workspace/src/a.js | cut -d: -f2 | tr '\n' ' ')" "0 0 0 0 "
+check "no test sandbox is left" "$(ls "$S" | grep -c '\.test$')" 0
+(cd "$M" && git checkout -q . && git clean -qfd)
+
 echo "a leaf that leaves a git repository layout in a base that isn't one"
 E=$WORK/plain
 mkdir -p "$E"
@@ -158,13 +177,13 @@ printf 'first group | test: node --test test/a.test.js\n  a as wrong\n  fix b\ns
 "$F" tree "$M" --name ownfail --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "a group whose own test fails stops, though a child was already failing" "$rc $(grep -c '^  ownfail-1 .*stopped: its own test failed after merging' "$WORK/out")" "1 1"
 check "...and its parent is never tested" "$(has "$S/ownfail/race/test.log")" no
-want="cat /proc/\$\$/cmdline > cmdline.txt # 'single' \"double\" \`touch /workspace/pwned1\` \$(touch /workspace/pwned2) \$(touch $WORK/pwned3) back\\slash\\n"
+want="cat /proc/\$\$/cmdline; echo; ls /workspace # 'single' \"double\" \`touch /workspace/pwned1\` \$(touch /workspace/pwned2) \$(touch $WORK/pwned3) back\\slash\\n"
 printf 'probe | test: %s\n' "$want" > "$WORK/tasks"
 "$F" tree "$N" --name owninject --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1
 check "the agent's FORKD_TASK is the task without the test" "$(cat "$S/owninject-1/workspace/task.txt")" probe
-check "the test reaches the guest's sh -c byte for byte" "$(tr '\0' '\n' < "$S/owninject-1.grade/workspace/cmdline.txt" | sed -n 3p)" "$want"
+check "the test reaches the guest's sh -c byte for byte" "$(tr '\0' '\n' < "$S/owninject-1/race/test.log" | sed -n 3p)" "$want"
 check "...and nothing in it ran, in the sandbox or on the Mac" \
-    "$(ls "$S"/owninject-1/workspace "$S"/owninject/workspace "$S"/owninject-1.grade/workspace "$S"/owninject.grade/workspace | grep -c pwned) $(has "$WORK/pwned3")" "0 no"
+    "$(ls "$S"/owninject-1/workspace "$S"/owninject/workspace "$S"/owninject-1.grade/workspace "$S"/owninject.grade/workspace | grep -c pwned) $(grep -c '^pwned' "$S/owninject-1/race/test.log") $(has "$WORK/pwned3")" "0 0 no"
 
 echo "tasks from standard input, and malformed tasks"
 printf 'fix a\nfix b\nfix c\n' | "$F" tree "$M" --name piped --tasks - --agent "sh agent.sh" --test "node --test" > "$WORK/out" 2>&1 && rc=0 || rc=$?

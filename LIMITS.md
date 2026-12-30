@@ -216,8 +216,10 @@ These block real use or are already broken:
 ## `forkd race` (M7)
 
 - [x] **The test ran in the agent's own sandbox**, so anything the agent left there (a replaced `node`, its `node_modules`, ignored files, its secrets and network) could decide the result, and a dead VM read as a failed test. Fixed 2026-12-29: the test runs on `<name>.grade`, built from the starting snapshot plus the agent's diff, and a dead VM is a sandbox error (M7-RACE.md).
-- [ ] **The agent's code still runs as root during its own test.** Code the test imports can call `process.exit(0)` or patch `assert` and pass. It can also write to the grade workspace, protected paths included, before you merge it: the merge takes the workspace as the test left it.
-  *Fix:* count tests through a reporter the code under test can't reach, and merge from a copy taken before the test.
+- [ ] **The agent's code still runs as root during its own test.** Code the test imports can call `process.exit(0)` or patch `assert` and pass. What it writes stays in the throwaway copy the test runs in, so it can't change what is merged (fixed 2026-12-29: it could write to the grade workspace before the merge).
+  *Fix:* count tests through a reporter the code under test can't reach.
+- [ ] **Files a test writes are dropped** with the copy it ran in: coverage, build output, updated snapshots. Print what you need; it's in `race/test.log`.
+- [ ] **A race or tree that is killed leaves `<name>.test` sandboxes.** `forkd gc` removes the ones whose race or tree process is gone, told by `testpid=` in their `meta`; a process id the Mac has since reused keeps one until that process exits. `forkd rm` takes them too.
 - [ ] **`--protect` is a denylist.** An agent that weakens what the test command runs outside those paths still passes: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), or code the tests import. A passing small diff wins, so read it; the table lists files changed and which protected paths were touched.
 - [ ] **A test or agent that itself exits 255 reads as `sandbox-error`**, because `forkd run` uses 255 for its own failures.
 - [ ] **A guest that restarts (rather than powers off) isn't noticed.** `reboot` with the restart code leaves `forkd run` waiting until the agent's or test's timeout, and it is reported as a timeout.
