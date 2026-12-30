@@ -221,12 +221,29 @@ These block real use or are already broken:
 - [ ] **Files a test writes are dropped** with the copy it ran in: coverage, build output, updated snapshots. Print what you need; it's in `race/test.log`.
 - [ ] **A race or tree that is killed leaves `<name>.test` sandboxes.** `forkd gc` removes the ones whose race or tree process is gone, told by `testpid=` in their `meta`; a process id the Mac has since reused keeps one until that process exits. `forkd rm` takes them too.
 - [ ] **`--protect` is a denylist.** An agent that weakens what the test command runs outside those paths still passes: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), or code the tests import. A passing small diff wins, so read it; the table lists files changed and which protected paths were touched.
-- [ ] **A test or agent that itself exits 255 reads as `sandbox-error`**, because `forkd run` uses 255 for its own failures.
+- [ ] **Code under test can make its own run a `sandbox-error`, which a study must treat separately** from a run forkd lost. `forkd run` uses 255 for its own failures, so agent code that powers off the test VM, or that the test imports and that exits 255 (`process.exit(255)`), gives `test=sandbox-error`. In the same way an agent command that powers off its VM, or exits 255, gives `agent=sandbox-error`; its diff is still graded.
+  *Fix:* have the guest report the command's status apart from forkd's own.
+- [ ] **Filling the Mac's disk** from a sandbox breaks forkd for every racer. It usually reads as `sandbox-error`, but a disk that fills during `git add` or `git apply` reads as `test=failed`.
 - [ ] **A guest that restarts (rather than powers off) isn't noticed.** `reboot` with the restart code leaves `forkd run` waiting until the agent's or test's timeout, and it is reported as a timeout.
 - [ ] **Changes git doesn't see don't reach grading**: `node_modules` and other ignored files, empty folders, the files of nested git repositories, and commits the agent made in the workspace's own `.git` (their files do, the history doesn't). An agent that legitimately installed a package without changing `package.json`, or wrote an ignored config file the test reads, fails.
 - [ ] **The test has no network or secrets.** A test that needs a registry, an API or a key fails, even with `--allow-host` and `--secret` on the race.
 - [ ] **Ignored files in the grade come from the starting snapshot**, which a `create` may share with an earlier one, so they can be older than the base's (see the shared-snapshot limits above).
-- [ ] **Some workspaces can't be graded**, and are a sandbox error with the reason in `race/grade.log`: one where the agent stopped ignoring a file the snapshot already has (`git apply` won't overwrite it), and one git can't read (a nested repository without commits, a file without read permission). `merge` refuses them too.
+- [x] **An agent could turn a failure into an excluded run**: several things it could do to its workspace gave `test=sandbox-error`, and a FIFO hung the race for good. Fixed 2026-12-30: each is now graded or is `test=failed`, with the reason in `race/grade.log` and no `<name>.grade` to merge. Tried one by one:
+
+  | What the agent leaves | Outcome |
+  |---|---|
+  | a file it stopped ignoring that the snapshot already has (or all of them: `.gitignore` emptied, or turned into a folder) | graded, with the agent's version |
+  | a `--protect` path's folder replaced by a file | put back, graded |
+  | a link replaced by a folder, or a folder by a link or file | graded; no link is followed on the Mac |
+  | a `.git` junk file in a subfolder, a `gitdir:` file to nowhere, `.git` removed, sockets, odd names, `eol`, `ident` and `filter` attributes | graded |
+  | a nested git repository with a commit, a `.GIT` folder | graded, without its files |
+  | an ignored folder replaced by a file (`git apply` can't write it) | failed |
+  | a nested repository without commits; a file or folder without read permission | failed |
+  | a FIFO anywhere (git waits forever on one it opens); a path too long for the Mac (git leaves it out with a warning) | failed |
+  | `working-tree-encoding` attributes git can't honour; names such as `git~1`, `.git.` or `.g\u200cit` | failed |
+
+  `forkd diff` and `merge` refuse the unreadable ones too. Not tried: a huge sparse file, which `git add` would read in full.
+- [ ] **A file the agent stopped ignoring, graded, can still be refused by `merge`** when the repo or parent sandbox has its own ignored file of that name, since `git apply` won't overwrite it. In a tree the group then stops.
 - [ ] **A case-only rename** (`Foo.js` to `foo.js`) isn't carried into the grade or a merge; the file's contents are. Git treats the two as one file on a case-insensitive Mac disk.
 - [ ] **A `.gitattributes` with `text` or `eol` rules still changes line endings** in files the diff touches, as git does on any checkout. Your own `core.autocrlf` doesn't.
 - [ ] **The winner's diff and the file names in the table are printed as the agent wrote them**, so they can hold terminal escape sequences.

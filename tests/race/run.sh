@@ -17,7 +17,7 @@ S=$FORKD_HOME/sandboxes
 mkdir -p "$FORKD_HOME"
 "$F" daemon --pool 4 > "$WORK/daemon.log" 2>&1 &
 DAEMON=$!
-trap 'kill $DAEMON 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'kill $DAEMON 2>/dev/null; chmod -R u+rwx "$WORK"; rm -rf "$WORK"' EXIT
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; sleep 0.1; done
 passed=0 failed=0
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; passed=$((passed + 1)); else echo "FAIL  $1 (got '$2', want '$3')"; failed=$((failed + 1)); fi; }
@@ -162,8 +162,8 @@ case $FORKD_RACE_INDEX in
    # a link to what is a folder on the Mac, written through, and another in place of the protected folder
    mkdir -p "$OUTSIDE"; ln -s "$OUTSIDE" escape; echo through > escape/written
    rm -rf test; ln -s "$OUTSIDE" test; echo through > test/add.test.js ;;
-# stops ignoring a file the snapshot already has, which git apply won't overwrite
-2) echo node_modules/ > .gitignore ;;
+# stops ignoring a file the snapshot already has, and changes it
+2) echo node_modules/ > .gitignore; echo agent > local.env; sed -i 's/a - b/a + b/' src.js ;;
 3) sed -i 's/a - b/a * b/' src.js
    touch "test/x
 test=passed" ;;
@@ -178,9 +178,8 @@ check "...with the spaced file and the bytes after the NUL" \
     "$(cat "$G/a spaced file" 2>/dev/null) $(cmp -s "$S/odd-1/workspace/late-nul.txt" "$G/late-nul.txt" && echo same)" "spaced same"
 check "...and the protected folder put back over the link" "$([ -d "$G/test" ] && [ ! -L "$G/test" ] && [ -f "$G/test/add.test.js" ] && echo yes)" yes
 check "...and nothing written to the folder on the Mac" "$(ls "$WORK/outside" | tr '\n' ' ')$(cat "$WORK/outside/add.test.js")" "add.test.js canary"
-check "a diff git can't apply is a sandbox error, not a pass" "$(status odd-2)" sandbox
-check "...with git's reason kept and no grade sandbox left to merge" \
-    "$([ -s "$S/odd-2/race/grade.log" ] && echo log) $([ -e "$S/odd-2.grade" ] || echo none) $("$F" merge odd-2.grade >/dev/null 2>&1 || echo refused)" "log none refused"
+check "an agent that stops ignoring a file the snapshot has is graded" "$(status odd-2)" passed
+check "...with its version of the file" "$(cat "$S/odd-2.grade/workspace/local.env")" agent
 check "a file name with a newline can't forge a result line" \
     "$(status odd-3) $(grep -c '^test=passed$' "$S/odd-3/race/result") $(wc -l < "$S/odd-3/race/result" | tr -d ' ')" "failed 0 3"
 check "...and is recorded with the newline replaced" "$(grep '^protected_changed=' "$S/odd-3/race/result")" "protected_changed=test/x?test=passed"
@@ -188,6 +187,40 @@ check "...and is recorded with the newline replaced" "$(grep '^protected_changed
 "$F" race "$B" -n 1 --name dead --agent true --test "exit 255" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "a test that loses its sandbox is a sandbox error, not a failure or a pass" \
     "$rc $(awk '$2 == "dead-1" { print $3, $4 }' "$WORK/out") $(grep '^test=' "$S/dead-1/race/result")" "1 sandbox error test=sandbox-error"
+
+(cd "$B" && git checkout -q . && git clean -qfd)
+echo "what an agent does is never a sandbox error"
+mkdir -p "$WORK/mine" "$B/cache" "$B/kept"
+echo canary > "$WORK/mine/canary"
+echo c > "$B/cache/c"
+echo k > "$B/kept/k"
+printf 'cache/\n' >> "$B/.gitignore"
+ln -s "$WORK/mine" "$B/mine"
+(cd "$B" && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm actions)
+cat > "$B/agent.sh" <<'AGENT'
+sed -i 's/a - b/a + b/' src.js
+case $FORKD_RACE_INDEX in
+1) rm -rf cache; echo x > cache ;;                  # git apply can't put a file where the ignored folder is
+2) git init -q nested; echo x > nested/x ;;
+3) rm -rf test; echo x > test ;;                    # a file where a protected path's folder was
+4) mkdir -p sub; mkfifo sub/.gitignore ;;           # git would wait on it forever
+5) echo more >> kept/k; chmod 000 kept ;;           # git would leave the change out, with only a warning
+6) rm mine; mkdir mine; echo agent > mine/canary ;; # where the base has a link to a folder on the Mac
+esac
+AGENT
+# the alarm ends a race stuck on the FIFO
+perl -e 'alarm 120; exec @ARGV' "$F" race "$B" -n 6 --name act --agent "sh agent.sh" --test "sh run-tests.sh" \
+    --protect test/add.test.js > "$WORK/out" 2>&1
+check "none is a sandbox error, and the race ends" "$(grep -c 'sandbox error' "$WORK/out") $(grep -c '^race finished' "$WORK/out")" "0 1"
+check "a patch git can't apply, a nested repo without commits, a FIFO and an unreadable folder all fail" \
+    "$(status act-1) $(status act-2) $(status act-4) $(status act-5)" "failed failed failed failed"
+check "...each with its reason and no grade sandbox to merge" \
+    "$(for k in 1 2 4 5; do [ -s "$S/act-$k/race/grade.log" ] && [ ! -e "$S/act-$k.grade" ] && ! "$F" merge "act-$k.grade" >/dev/null 2>&1 && printf y; done)" yyyy
+check "...said as it happens" "$(grep -c "^act-2: test failed: the changes couldn't be graded (race/grade.log)$" "$WORK/out")" 1
+check "a protected folder replaced by a file is put back and graded" \
+    "$(status act-3) $([ -f "$S/act-3.grade/workspace/test/add.test.js" ] && echo back)" "passed back"
+check "a file added where a link leads to the Mac leaves the Mac's file alone" \
+    "$(status act-6) $(cat "$WORK/mine/canary") $(cat "$S/act-6.grade/workspace/mine/canary")" "passed canary agent"
 
 (cd "$B" && git checkout -q . && git clean -qfd)
 echo "a finished racer is graded while another agent still runs"
