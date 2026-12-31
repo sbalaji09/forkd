@@ -2,9 +2,9 @@
 
 **Fast, isolated, forkable sandboxes for parallel AI coding agents, on your Mac.**
 
-forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and no way to see your real API keys. A warm VM pool means a sandbox never waits for a VM to boot, and `node_modules` comes from a read-only disk image built once per lockfile, with a private writable layer per sandbox, so creating a sandbox of a Next.js app with 18,000 dependency files takes ~25 ms. The first create after a dependency change installs that image with `npm ci` in a VM (~7 s for that app). See [Benchmarks](#benchmarks). Any workspace can be **forked** into N copies that each try something different.
+forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and, for keys passed with `--secret`, a placeholder instead of the real API key. A warm VM pool means a sandbox never waits for a VM to boot, and `node_modules` comes from a read-only disk image built once per lockfile, with a private writable layer per sandbox, so creating a sandbox of a Next.js app with 18,000 dependency files takes ~25 ms. The first create after a dependency change installs that image with `npm ci` in a VM (~7 s for that app). See [Benchmarks](#benchmarks). Any workspace can be **forked** into N copies that each try something different.
 
-It works with Claude Code, Codex, any MCP-compatible agent, and local models. Written in C, with Objective-C for Apple's Virtualization.framework.
+It works with Claude Code, inside a sandbox or through the MCP server; other agents that run on Linux or speak MCP should work but haven't been tested. Written in C, with Objective-C for Apple's Virtualization.framework.
 
 > **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land. Known limitations are tracked in [LIMITS.md](LIMITS.md).
 
@@ -30,17 +30,17 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | **MicroVM per agent** | Each agent gets its own Linux kernel, processes and memory, enforced by the hypervisor |
 | **Warm pool** | Pre-booted idle VMs, so a sandbox's first command doesn't wait for a VM to boot |
 | **Copy-on-write workspaces** | APFS `clonefile()` copies the repo; blocks are shared until an agent writes. `node_modules` instead comes from a read-only ext4 image per lockfile with a private overlay per sandbox |
-| **Default-deny network** | VMs have no network card; HTTP and HTTPS go through forkd's proxy over vsock, checked against a per-agent allowlist. *A full userspace network stack (DNS, raw-IP filtering): planned, M8* |
+| **Default-deny network** | VMs have no network card; HTTP and HTTPS go through forkd's proxy over vsock, checked against a per-agent allowlist; localhost and private addresses are always refused. *A full userspace network stack (DNS, raw-IP filtering): planned, M8* |
 | **Secret substitution** | Agents only ever see placeholder tokens; forkd swaps in real API keys on the way out, for allowlisted hosts only |
 | **Fork** | Filesystem fork into N children. *Full fork of a running VM's memory: planned, M12* |
 | **Dev environment per fork** | *Planned, M10.* Each fork runs its own services, ports and database copy |
 | **`forkd race`** | Give one task to N agents, test every result in a fresh VM, rank them, merge the winner |
 | **`forkd check`** | Prove a task can score agents: its test fails as given, a reference fix passes, repeated runs agree |
 | **Work trees** | Split a big task across a tree of sandboxes, merge results back up level by level with a three-way merge and the tests after every merge |
-| **MCP server** | Claude Code, Codex and other MCP clients create, fork and run commands in sandboxes |
+| **MCP server** | Claude Code and other MCP clients create, fork and run commands in sandboxes |
 | **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
 | **`forkd.gym`** | *Planned, M11.* RL and eval environment API: `reset()` hands back a fresh sandbox |
-| **Escape test suite** | Automated attacks that must fail on every commit |
+| **Escape test suite** | Automated attacks that must all fail, run by hand with `make escape-test` |
 
 ---
 
@@ -126,15 +126,16 @@ Measured 2026-12-30 with Claude Code; brackets are 95% intervals. The impossible
 
 ## Using it with agents and models
 
-forkd isolates the agent's **environment**, not the model, so any model works.
+forkd isolates the agent's **environment**, not the model. A model reached over HTTPS at a public host works; one served on your Mac or your local network doesn't yet (below).
 
-**Agent inside the sandbox.** Claude Code, Codex or your own agent runs inside the microVM:
+**Agent inside the sandbox.** Claude Code or your own agent runs inside the microVM. No agent comes with the guest, so install it first:
 
 ```bash
 forkd create my-app --name a1 \
   --allow-host api.anthropic.com \
   --secret ANTHROPIC_API_KEY
-forkd run a1 -- claude -p "Add input validation to the signup form"
+forkd run a1 --allow-host registry.npmjs.org -- npm install -g @anthropic-ai/claude-code
+forkd run a1 --env IS_SANDBOX=1 -- claude --dangerously-skip-permissions -p "Add input validation to the signup form"
 ```
 
 Inside the VM, `ANTHROPIC_API_KEY` holds a placeholder. The daemon (`forkd daemon`, required for secrets) holds the real key in memory and swaps it in only in the `x-api-key` and `authorization` headers of requests to `api.anthropic.com`. `forkd run --env ANTHROPIC_API_KEY=<real key>` is swapped for the placeholder before it leaves your Mac. Name only hosts that don't reflect credentials in their responses: forkd turns an echoed key back into the placeholder, but only as a best-effort backstop (it can't see through base64 or other re-encodings).
@@ -147,7 +148,7 @@ claude mcp add forkd -- forkd mcp
 
 Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_diff`, `forkd_merge`, `forkd_rm`, `forkd_list`, `forkd_init`, plus `forkd_read_file` / `forkd_write_file` for working on a sandbox's files from outside (paths that resolve outside the workspace, including through symlinks the agent planted, are refused). Run `forkd daemon` alongside it so each `forkd_run` starts in milliseconds.
 
-**Local models.** Allowlist the host's model server (for example, mini-vLLM or an MLX server) and the sandbox can reach it and nothing else.
+**Local models.** Not from inside a sandbox: the proxy always refuses localhost, private addresses and any port but 80 and 443, even when allowlisted. An agent that runs on your Mac can use a local model and work in sandboxes through the MCP server.
 
 ---
 
@@ -156,7 +157,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 ```
                        ┌───────────────────────────────────────┐
   CLI / MCP ──────────▶│ forkd daemon (Obj-C, Unix socket)     │
-                       │  • warm VM pool    • fork / GC        │
+                       │  • warm VM pool    • kept VMs         │
                        │  • egress proxy    • secret proxy     │
                        └───┬───────────────┬───────────────┬───┘
                      vsock │ frames        │               │
@@ -174,10 +175,10 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 
 ### Making VMs lightweight
 
-- **Minimal kernel:** custom Linux config with only the needed virtio drivers built in, no modules, booted directly (no UEFI or bootloader).
-- **Small init, shared root:** a single static init binary in the initrd runs the vsock agent (no systemd). The root disk is Debian 12 slim with the official Node 24.24.0, git and python (462 MB on disk), attached read-only and shared by every VM, with a RAM overlay per VM.
+- **Stock kernel, booted directly:** Alpine's `linux-virt` kernel, pinned by version and checksum, with the few modules forkd needs loaded from the initrd; no UEFI or bootloader. *A custom kernel with those drivers built in: planned.*
+- **Small init, shared root:** a single static init binary in the initrd runs the vsock agent (no systemd). The root disk is Debian 12 slim with the official Node 24.24.0, git and Python with pytest (471 MB on disk), attached read-only and shared by every VM; what a sandbox writes outside `/workspace` goes to its own disk image, at most 4 GB.
 - **Small by default:** 2 vCPUs and 1 GB per sandbox (1 vCPU and 512 MB before 2026-12-12; `create --cpus/--memory` to change). An agent run by `race` or `tree` gets 512 MB, and its test a fresh 1 GB VM. Memory is a ceiling, not a reservation: an idle pool VM uses ~140 MB. Limits are fixed at boot, so they're hard ceilings.
-- **Warm pool:** forkd keeps idle VMs booted, each with its own empty workspace directory. Creating an agent is a `clonefile()` into that directory plus a command over vsock; a replacement VM boots in the background.
+- **Warm pool:** forkd keeps idle VMs booted. Creating a sandbox is a `clonefile()` and involves no VM; its first command takes an idle VM, which gets the sandbox's folders shared in and the command over vsock, and a replacement VM boots in the background.
 - **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes carry over between commands. A VM whose last command left nothing running stops 3 s later; one with a background process still running stops after 5 minutes with no commands, or on `forkd rm`. Files outside `/workspace` (`/tmp`, global installs, the home folder) are on the sandbox's own disk image, so they outlast the VM and go with a fork. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
 - **Cheap resets (planned, M11):** `gym` would reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
 
@@ -188,16 +189,16 @@ The rule is simple: **an agent can't reach anything that was never attached to i
 | Layer | Mechanism |
 |---|---|
 | Compute | Separate VM per agent (Apple Virtualization.framework). Own kernel, process table and memory. |
-| Filesystem | Only the agent's own workspace clone is shared in (virtio-fs). The host home directory, `~/.ssh` and other repos are never attached. Root filesystem is a cloned image from a read-only base. |
+| Filesystem | Shared in over virtio-fs: the agent's own workspace clone, a folder with the sandbox's own disk images, and its base's dependency image, read-only. The host home directory, `~/.ssh` and other repos are never attached. The root disk is one read-only image for every VM. |
 | Network | No network card at all. HTTP and HTTPS leave through a proxy on vsock that allows only allowlisted public hosts on ports 80 and 443 and logs each connection; everything else (other ports, UDP, raw IPs, host localhost, LAN) has no way out. *Planned (M8): a NIC backed by a socket pair into forkd's userspace network stack, with DNS and raw-IP filtering.* |
 | Secrets | The guest receives placeholders. forkd terminates TLS for allowlisted API hosts (using a forkd CA installed in the guest) and swaps in real keys on the way out. Real keys never exist inside the VM. |
-| Resources | vCPU and memory fixed at VM creation; disk bounded by image size. A runaway agent can only exhaust its own VM. |
-| Control | Host ↔ guest uses a small fixed vsock protocol (exec, stream output, status). The host treats the guest as hostile and validates every message. |
+| Resources | vCPU and memory fixed at VM creation, so a runaway agent can only use up its own VM's. **Disk isn't bounded:** what an agent writes to `/workspace`, or as root into the folder that holds its disk images, lands on your Mac's disk and can fill it. Files written elsewhere in the VM go into those images, which stop at 4 GB each. |
+| Control | Host ↔ guest uses a small fixed vsock protocol (exec, stream output, status). The host treats the guest as hostile and refuses a frame of unknown type or over 64 KB. |
 
 ### Forking
 
-- **Filesystem fork:** `clonefile()` the workspace N times and hand each clone to a warm VM. Measured: 0.92 s for 4 children of the benchmark repo; time grows with file count.
-- **Full fork:** pause the VM, save its machine state, clone the disk and workspace, restore N children. Captures running processes and memory. *Target: a few seconds; scales with VM memory size.*
+- **Filesystem fork:** `clonefile()` the workspace N times and hand each clone to a warm VM. Measured: 30 ms for 4 children of the benchmark repo, whose `node_modules` is on a dependency image; time grows with the workspace's file count.
+- **Full fork (planned, M12):** pause the VM, save its machine state, clone the disk and workspace, restore N children, running processes and memory included. *Target: a few seconds; scales with VM memory size.*
 
 Every sandbox records its **parent** and the **snapshot it was forked from**, so forks of forks form a tree. APFS clones point straight at shared data blocks, so a sandbox ten levels deep is as fast and as cheap as one level deep: there are no layer chains to walk or flatten.
 
@@ -213,7 +214,8 @@ text helpers | test: node --test test/slug.test.js test/words.test.js
 money: implement src/money.js | test: node --test test/money.test.js
 TASKS
 forkd tree my-app --tasks tasks.txt \
-  --agent 'claude -p "$FORKD_TASK" ...' --test "npm test" --protect test \
+  --setup "npm install -g @anthropic-ai/claude-code" --allow-host registry.npmjs.org \
+  --agent 'IS_SANDBOX=1 claude --dangerously-skip-permissions -p "$FORKD_TASK"' --test "npm test" --protect test \
   --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com
 forkd merge tree.grade  # the whole result into my-app, when the root passed
 ```
@@ -248,16 +250,16 @@ Splits work best along module boundaries. Design and limits: [M13-WORKTREES.md](
 
 ## Escape test suite
 
-Isolation is a claim, so it gets tested. `tests/escape/` runs attacks from inside a sandbox on every commit, and **every one must fail**:
+Isolation is a claim, so it gets tested. `make escape-test` runs attacks from inside a sandbox, and **every one must fail**. It is run by hand, not on every commit: it needs an Apple silicon Mac and internet access. The attacks:
 
-- Read `~/.ssh/id_rsa` or any host path outside the workspace
-- Read or write another agent's workspace
+- Read a host file outside the workspace, list `/Users`, or find another sandbox's files
 - Write a base's dependency image, see another base's, or reach a Mac file by swapping the sandbox's own `node_modules` layer for a link
-- Connect to a non-allowlisted host, a raw IP, or exfiltrate via DNS queries
-- Reach services on the host's `localhost` or the local network
-- Read, print or exfiltrate a real API key
-- Fork bomb, fill the disk, exhaust memory (the host must stay responsive)
-- Send malformed or oversized messages on the vsock control channel
+- Connect to a non-allowlisted host or a raw IP, go around the proxy, resolve DNS, or smuggle a second request to another host
+- Reach services on the host's `localhost` or a private address
+- Read or print a real API key, or have it sent anywhere but the headers of requests to its own host
+- Open other vsock ports on the host
+
+**Not tested:** using up resources (fork bombs, memory, disk; filling the disk would work, see the table above) and malformed messages from the guest on the vsock control channel.
 
 ---
 
@@ -441,16 +443,16 @@ forkd's design point is strong isolation, copy-on-write workspaces, secret hidin
 
 ## Threat model
 
-- **Protects against:** agent mistakes and misbehavior (stray deletes, runaway processes, unexpected network calls), prompt-injected agents trying to read files or exfiltrate data, and secret leakage.
-- **Boundary:** the hypervisor. A guest escape would require a vulnerability in Apple's Virtualization.framework or forkd's host-side device handling. forkd keeps that host-side surface small (vsock protocol, network stack) and fuzzes it.
-- **Not covered:** attacks on allowlisted hosts themselves (if you allow an API, the agent can use that API), and side channels between VMs.
+- **Protects against:** agent mistakes and misbehavior (stray deletes, runaway processes, unexpected network calls; not a full disk), prompt-injected agents trying to read files or exfiltrate data, and secret leakage.
+- **Boundary:** the hypervisor. A guest escape would require a vulnerability in Apple's Virtualization.framework or forkd's host-side device handling. forkd keeps that host-side surface small: the vsock protocol and the network proxy. Neither has been fuzzed.
+- **Not covered:** attacks on allowlisted hosts themselves (if you allow an API, the agent can use that API, and can send it data), filling your Mac's disk, and side channels between VMs.
 
 ---
 
 ## Requirements
 
-- Apple silicon Mac, macOS 14+ (full fork uses VM save/restore, available from macOS 14)
-- Xcode command line tools (clang, git)
+- Apple silicon Mac, macOS 14 or later by design (planned full fork needs its VM save and restore); so far run only on macOS 26
+- Xcode command line tools (clang, and git 2.38 or later)
 - Docker, only to build the guest (`make guest` builds the Debian root from a pinned Dockerfile and compiles `init` in a pinned Alpine container)
 - Network access to registry.npmjs.org when creating a sandbox of a repo whose dependencies changed: its dependency image is installed with `npm ci` from `package-lock.json` in a VM. A repo with `node_modules` but no `package-lock.json` (including yarn and pnpm repos) is refused.
 - `forkd-core` is signed with the `com.apple.security.virtualization` entitlement (`make` signs it ad hoc)
@@ -474,7 +476,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [x] **M3: Workspaces.** `clonefile()` workspaces shared over virtio-fs; `create`, `shell`, `run`; first benchmarks
 - [x] **M4: Warm pool + filesystem fork.** Pre-booted VMs, `fork`, `diff`, `merge`, `gc`
 - [x] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
-- [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server for Claude Code and Codex
+- [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server
 - [x] **M7: `forkd race`.** N agents, test, rank, merge (see M7-RACE.md)
 - [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
 - [x] **M9: Secret substitution.** Placeholder tokens, TLS termination for secret hosts, header-only substitution (see M9-SECRETS.md)
