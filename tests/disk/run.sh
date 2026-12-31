@@ -93,6 +93,12 @@ drop locked deleted
 rc=$(run links 'dd if=/dev/zero of=a bs=1M count=900 2>/dev/null; ln a b; ln a c; dd if=/dev/zero of=d bs=1M count=300 2>/dev/null; sleep 2; echo fine')
 check "a file with three names counts once" "$rc $(cat "$WORK/links.out")" "0 fine"
 drop links
+"$F" create "$B" --name console --disk 1 > /dev/null 2>&1
+rc=$(run console 'timeout 25 python3 fill.py /dev/hvc0')
+check "root filling the VM's console log is stopped" "$rc $(stopped_line console 1)" "255 1"
+sleep 1
+check "...and the log is emptied" "$(find "$FORKD_HOME/pool" -size +100000k | wc -l | tr -d ' ')" 0
+drop console
 
 echo "a race"
 R=$WORK/repo

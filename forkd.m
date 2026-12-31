@@ -3971,6 +3971,7 @@ static ProxyListener *attachProxy(VZVirtualMachine *vm, NSArray<NSString *> *all
 
 @interface DiskWatch : NSObject
 @property(nonatomic, copy) NSString *dir;
+@property(nonatomic, copy) NSString *console; // the VM's console log, which root in it can write to
 @property(nonatomic) long long held, grew; // held is -1 until the first count
 @property(nonatomic, copy) void (^stop)(NSString *why);
 @end
@@ -4038,6 +4039,8 @@ static void checkDisk(void) {
         struct stat st;
         BOOL there = stat([w.dir stringByAppendingPathComponent:@"workspace"].UTF8String, &st) == 0;
         long long held = heldBytes(w.dir.UTF8String) + (there ? deleted[@(st.st_ino)].longLongValue : 0), limit = diskLimit(w.dir.UTF8String);
+        // a pool VM logs outside the sandbox's folder
+        if (w.console && ![w.console hasPrefix:[w.dir stringByAppendingString:@"/"]] && stat(w.console.UTF8String, &st) == 0) held += st.st_blocks * 512;
         w.grew = w.held < 0 ? 0 : held - w.held;
         w.held = held;
         if (held > limit) {
@@ -4064,7 +4067,7 @@ static void diskTick(void) {
 }
 
 // stop runs on the watch's queue, or a thread it waits for: it hands the work to the queue its VM is on
-static void watchDisk(NSString *dir, void (^stop)(NSString *why)) {
+static void watchDisk(NSString *dir, NSString *console, void (^stop)(NSString *why)) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         diskQueue = dispatch_queue_create("forkd.disk", DISPATCH_QUEUE_SERIAL);
@@ -4072,6 +4075,7 @@ static void watchDisk(NSString *dir, void (^stop)(NSString *why)) {
     });
     DiskWatch *w = [[DiskWatch alloc] init];
     w.dir = dir;
+    w.console = console;
     w.held = -1;
     w.stop = stop;
     dispatch_async(diskQueue, ^{
@@ -4261,7 +4265,7 @@ static int runInVM(void) {
                 exit(255);
             }
             NSString *dir = @(sandboxRun.workspace).stringByDeletingLastPathComponent;
-            watchDisk(dir, ^(NSString *why) {
+            watchDisk(dir, consoleLogPath, ^(NSString *why) {
                 dispatch_async(vmQueue, ^{
                     writeDiskStop(dir, why);
                     [vm stopWithCompletionHandler:^(NSError *error) {}];
@@ -4306,6 +4310,7 @@ static int sendWithFd(int sock, const char *text, int fd) {
 @property(nonatomic, strong) VZVirtioSocketConnection *connection;
 @property(nonatomic, strong) ProxyListener *proxy;
 @property(nonatomic, copy) NSString *workspace;
+@property(nonatomic, copy) NSString *console;
 @property(nonatomic) int vmId;
 @property(nonatomic) int clients;
 @property(nonatomic) int idleGeneration;
@@ -4370,12 +4375,16 @@ static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
 static void giveVM(NSString *workspace, WarmVM *w) {
     sandboxVMs[workspace] = w;
     NSString *dir = workspace.stringByDeletingLastPathComponent;
-    watchDisk(dir, ^(NSString *why) {
+    NSString *console = w.console;
+    watchDisk(dir, console, ^(NSString *why) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (sandboxVMs[workspace] != w) return;
             writeDiskStop(dir, why);
             printf("daemon: %s: %s\n", dir.lastPathComponent.UTF8String, why.UTF8String);
-            stopSandboxVM(w, nil);
+            // no sandbox owns a pool log, so nobody would delete one that a guest filled
+            stopSandboxVM(w, ^{
+                if (console) truncate(console.UTF8String, 0);
+            });
         });
     });
 }
@@ -4538,6 +4547,7 @@ static void bootSandboxVM(int client, NSString *workspace, NSArray<NSString *> *
             w.vm = vm;
             w.connection = connection;
             w.workspace = workspace;
+            w.console = [dir stringByAppendingPathComponent:@"console.log"];
             w.vmId = ++lastVMId;
             w.proxy = attachProxy(vm, allow, [dir stringByAppendingPathComponent:@"network.log"]);
             attachIdleListener(w);
@@ -4682,7 +4692,7 @@ static void connectWithRetry(VZVirtualMachine *vm, int attemptsLeft,
     }];
 }
 
-static void connectWarm(VZVirtualMachine *vm) {
+static void connectWarm(VZVirtualMachine *vm, NSString *console) {
     connectWithRetry(vm, 100, ^(VZVirtioSocketConnection *connection, NSError *error) {
         if (error) {
             fprintf(stderr, "daemon: a VM booted but never answered: %s\n", error.localizedDescription.UTF8String);
@@ -4694,6 +4704,7 @@ static void connectWarm(VZVirtualMachine *vm) {
         WarmVM *w = [[WarmVM alloc] init];
         w.vm = vm;
         w.connection = connection;
+        w.console = console;
         [readyVMs addObject:w];
         printf("daemon: %lu warm VM%s ready\n", (unsigned long)readyVMs.count, readyVMs.count == 1 ? "" : "s");
         while (waitingClients.count > 0 && readyVMs.count > 0) {
