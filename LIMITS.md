@@ -18,6 +18,7 @@ These block real use or are already broken:
 
 ## Guest build (`build-guest.sh`, M2)
 
+- [ ] **The MIT license (2026-12-30) covers forkd's own code, not the guest** that `make guest` builds on your Mac: the Linux kernel, Debian's packages and Node keep their licenses. Nothing from them is in the repo; shipping a built guest would mean shipping their notices and sources too.
 - [x] **Pinned Alpine package disappears.** Fixed: the version is read from Alpine's `APKINDEX` on every build. Offline builds fall back to the cached package; `KERNEL_VERSION=<ver>` pins one.
 - [ ] **Builds aren't reproducible.** The kernel, busybox and the `alpine:3.24` Docker image all follow whatever Alpine currently publishes, so two builds a month apart can differ. `KERNEL_VERSION` only pins a version while Alpine still hosts it (old ones are deleted).
   *Fix:* host the exact packages we tested (e.g. as GitHub release assets), or build our own kernel and root image (below).
