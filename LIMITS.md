@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: Python with venv and pytest in the guest, and paths outside ASCII (2026-12-30). All of "Fix first" is done.
+Last updated: the disk limit (2026-12-30). All of "Fix first" is done.
 
 ## Fix first
 
@@ -125,7 +125,7 @@ These block real use or are already broken:
 - [ ] **The suite leans on api.github.com, which allows 60 unauthenticated requests an hour.** A few checks poll it every half second, so running `make escape-test` and `make image-test` more than about twice in an hour fails 3 checks in `run.sh` (and `--cache`) and 2 in the image test with 403s that have nothing to do with forkd (seen 2026-12-12).
   *Fix:* point those checks at a host without a rate limit, or at a local TLS server like `tests/escape/tlsserver.py`.
 - [ ] **Run by hand** with `make escape-test`, not on every commit. CI needs an Apple silicon Mac with virtualization, and the controls need internet access.
-- [ ] **Not covered yet:** resource exhaustion (fork bomb, filling the disk, using all memory), a hostile guest sending malformed vsock frames to the host, and the daemon socket. Secret substitution has its own tests (`tests/escape/secrets.sh`, run by `make escape-test`).
+- [ ] **Not covered yet:** resource exhaustion (fork bomb, using all memory; filling the disk is in `tests/disk`), a hostile guest sending malformed vsock frames to the host, and the daemon socket. Secret substitution has its own tests (`tests/escape/secrets.sh`, run by `make escape-test`).
 
 ## MCP server (`forkd mcp`, M6)
 
@@ -162,6 +162,23 @@ These block real use or are already broken:
 - [ ] **Socket path length.** Unix socket paths are limited to ~104 characters; a very long `FORKD_HOME` can't use the daemon (runs fall back to cold boots).
 - [ ] **`--keep-vm` sandboxes are never stopped for memory pressure or idleness.** Needed for benchmark trials (an agent's tmux session lives in the VM between commands), but with many kept sandboxes the daemon has nothing to stop under pressure, and macOS starts compressing and swapping instead.
   *Fix:* return guest memory to the Mac (balloon or free page reporting; tried, see PERF.md), or a cap on kept VMs.
+
+## Disk limit (DISK-LIMIT.md)
+
+While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB drop counts what every running sandbox alone holds and stops the VM of one over `--disk` (10 GB), or of the one that grew most with under 5 GB free.
+
+- [ ] **It isn't a hard wall.** A sandbox goes over by what it writes before the check notices: 100-340 MB in tests with one writer and few files. A sandbox with very many files takes longer to count (57 ms for 18,000), and it writes on meanwhile.
+- [ ] **Another program can still fill the Mac**, and with under 5 GB free its writes can get a sandbox stopped: each 256 MB drop stops the running sandbox that grew most, however little that was. In a race that sandbox has failed.
+- [ ] **Limits add up.** Each of 8 racers may hold 10 GB, and a stopped sandbox keeps what it wrote until you delete it. Only the 5 GB floor looks at the total.
+- [ ] **What a sandbox shares with a snapshot isn't counted**, so `checkpoint` or `fork` starts its count again. Only you can run those, not the guest.
+- [ ] **Space freed inside the VM's own disk images isn't given back.** A file deleted in `/tmp` or `node_modules` still counts, up to 4 GB per image; raising the limit is then the only way on.
+  *Fix:* mount the images with `discard`, if a loop device over virtio-fs passes it on.
+- [ ] **File names, empty files and extended attributes aren't counted.** They take little each, but millions of them take space the count doesn't show. Not tried.
+- [ ] **A file cloned from the base and then deleted while still open counts in full**, though the sandbox shared its blocks: macOS reports only its size for a file with no name. It takes a base with files near the limit.
+- [ ] **A sandbox stopped for low space while no command ran says nothing** on its next run, which starts a new VM without the background processes; the reason is in the daemon's log. Over its own limit, the next run is refused with the reason.
+- [ ] **Sandboxes from before this have the 10 GB default** and are stopped at their next command if they hold more.
+- [ ] **`forkd disk` can lose a race with `race` or `tree`** rewriting the same sandbox's `meta` at the moment its agent starts or ends. Run it again.
+- [ ] **10, 5 and 256 are guesses**, not measurements.
 
 ## `shell` (M3)
 
@@ -229,8 +246,9 @@ These block real use or are already broken:
 - [ ] **`--protect` is a denylist.** An agent that weakens what the test command runs outside those paths still passes: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), or code the tests import. A passing small diff wins, so read it; the table lists files changed and which protected paths were touched.
 - [ ] **Code under test can make its own run a `sandbox-error`, which a study must treat separately** from a run forkd lost. `forkd run` uses 255 for its own failures, so agent code that powers off the test VM, or that the test imports and that exits 255 (`process.exit(255)`), gives `test=sandbox-error`. In the same way an agent command that powers off its VM, or exits 255, gives `agent=sandbox-error`; its diff is still graded.
   *Fix:* have the guest report the command's status apart from forkd's own.
-- [ ] **Filling the Mac's disk** from a sandbox breaks forkd for every racer. It usually reads as `sandbox-error`, but a disk that fills during `git add` or `git apply` reads as `test=failed`.
-  *Fix:* the daemon watches free space and stops the sandbox that grew (DISK-LIMIT.md, a proposal).
+- [x] **Filling the Mac's disk** from a sandbox broke forkd for every racer, and usually read as `sandbox-error`. Fixed 2026-12-30: the VM is stopped (see "Disk limit"), an agent stopped that way is `agent=disk-limit` with `test=failed`, and a test stopped that way has failed.
+- [ ] **`race` and `tree` have no `--disk`**: every racer gets the 10 GB default, unless you run `forkd disk <racer> <GB>` once the sandboxes are there.
+- [ ] **`race/test.log` appears when the test ends**, not while it runs: it is written in the test's own sandbox, so that what a test prints counts toward its disk limit.
 - [ ] **A guest that restarts (rather than powers off) isn't noticed.** `reboot` with the restart code leaves `forkd run` waiting until the agent's or test's timeout, and it is reported as a timeout.
 - [ ] **Changes git doesn't see don't reach grading**: `node_modules` and other ignored files, empty folders, the files of nested git repositories, and commits the agent made in the workspace's own `.git` (their files do, the history doesn't). An agent that legitimately installed a package without changing `package.json`, or wrote an ignored config file the test reads, fails.
 - [ ] **The test has no network or secrets.** A test that needs a registry, an API or a key fails, even with `--allow-host` and `--secret` on the race.
@@ -336,7 +354,7 @@ These block real use or are already broken:
 - [ ] **A crash during a build leaves a `deps-build-<pid>` sandbox** in `forkd list`; `forkd rm` it.
 - [ ] **An agent's `node_modules` changes aren't visible from the Mac.** They live in the sandbox's upper (`sandboxes/<name>/deps/upper.img`, ext4), not in its workspace folder, so `forkd_read_file` and editors on the Mac see an empty `node_modules`. `diff` and `merge` never looked at it (it's ignored), and `package.json`/`package-lock.json` changes still show.
 - [ ] **Each sandbox's `node_modules` writes are capped at 4 GB** (the upper is a sparse 4 GB ext4 image; 3.3 MB on disk when empty). `npm install` of something bigger fails with "No space left on device".
-- [ ] **The guest's read-write `own` share is no worse for the Mac's disk than the workspace share** (checked 2026-12-12): 200 MB written there costs 200 MB, the same as in the workspace; `truncate -s 1T upper.img` makes a sparse file (3.4 MB allocated) and doesn't grow the filesystem inside it; writes through `node_modules` stop at the 4 GB cap. Like the workspace, nothing limits what a sandbox writes into the share directly.
+- [ ] **The guest's read-write `own` share is no worse for the Mac's disk than the workspace share** (checked 2026-12-12): 200 MB written there costs 200 MB, the same as in the workspace; `truncate -s 1T upper.img` makes a sparse file (3.4 MB allocated) and doesn't grow the filesystem inside it; writes through `node_modules` stop at the 4 GB cap. What a sandbox writes into the share directly counts toward its disk limit, like the workspace (2026-12-30).
 - [ ] **A fork or checkpoint of a sandbox whose kept VM is running background processes can miss their last few seconds of `node_modules` writes.** The sandbox lock refuses a fork only while a command runs; with an idle kept VM, fork pauses it. The guest flushes the upper when each command exits, so everything a finished command wrote is in the fork; writes a background process made after that may still be in the guest's page cache. The upper has a journal, so the clone is always a consistent filesystem. Same class as the workspace's half-written files under a paused VM.
 - [ ] **Stopping an idle kept VM under memory pressure can lose up to ~30 s of a background process's `node_modules` writes** (the kernel's dirty-page expiry), for the same reason.
 - [ ] **A sandbox can break its own upper.** Replacing `own/upper.img` from inside the guest (with a link, a folder, garbage) makes `fork` and `checkpoint` refuse it ("not a regular file") and its next VM unable to mount `node_modules`. It can't reach Mac files that way: forkd clones the upper only as a regular file and never follows a link (escape test).

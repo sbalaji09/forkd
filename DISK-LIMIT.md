@@ -1,4 +1,20 @@
-# A limit on what a sandbox can write (proposal, 2026-12-30, not built)
+# A limit on what a sandbox can write (option 1 built 2026-12-30)
+
+## What is built
+
+Option 1 below. While any sandbox's VM runs, the process that runs it (the daemon, or `forkd run` without one) checks free space 4 times a second. When it has dropped by 256 MB since the last count, it adds up what each running sandbox alone holds (`ATTR_CMNEXT_PRIVATESIZE`) and stops the VM of one over its limit, and with under 5 GB free also the one that grew most.
+
+- **The limit** is `create --disk <GB>`, 10 by default. Forks, and the `.grade` and `.test` sandboxes of a race, inherit it. `forkd disk <sandbox> <GB>` changes it, on a running sandbox too.
+- **What counts** is the sandbox's whole folder: the workspace, `own`, a root disk of its own, and its logs, which the guest can also fill by printing. A pool VM's console log is in `~/.forkd/pool`, and is added.
+- **Files deleted while open count too.** No folder lists them, and one line of Python (`tempfile.TemporaryFile`) would otherwise hide everything it writes. The VM's process on the Mac has them open, so their size is read from there.
+- **After a stop** the command's output says why, `run` exits 255, and the next `run` is refused until the sandbox is back under or the limit is raised.
+- **In `race` and `tree`** an agent stopped this way is `agent=disk-limit` and its test has failed, with the reason in `race/grade.log` and no grade made. A test stopped this way has failed.
+
+**What it doesn't do.** It isn't a hard wall: a sandbox goes over by what it writes before a check notices, 100 to 340 MB in the tests, and more when it has very many files to count. Another program can still run the Mac out of space. Limits aren't shared out, so 8 sandboxes may hold 10 GB each until the 5 GB floor stops one. The rest is in [LIMITS.md](LIMITS.md), and the tests are in `tests/disk/run.sh`.
+
+The proposal follows as it was written.
+
+---
 
 A sandbox can fill the Mac's disk. `/workspace` is a folder on it, shared over virtio-fs, and so is the folder that holds the sandbox's own disk images (`own`), which root in the VM can write to directly. Files elsewhere in the VM go into those images and stop at 4 GB each. One sandbox wrote to `/workspace` at 764 MB/s here (3 GB, synced, M4), so 40 GB of free space lasts under a minute.
 

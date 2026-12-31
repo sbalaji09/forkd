@@ -671,6 +671,23 @@ A race of 8 whose agents and test run `true`, ae572e6 (the test ran in the agent
 - **On 5,000 files it first took the race to 47.1 s** (`5000-files-before-alternates.jsonl`; its step times are too high, because the sandboxes of the race before were still being deleted). Every diff started from an empty git repository, so `git add` wrote all 5,000 files into it as objects: 2.0 s, against 0.3 s when they are there already. The diff's repository now borrows the objects `create` keeps in `~/.forkd/git`. The report's own diffs had the same cost, so the race is faster than before grading.
 - **What's left is hashing.** Both trees are read in full for each diff. Trusting file times instead would skip it, but an agent can set a file's times and hide a change.
 
+### What the disk watch costs (measured 2026-12-30, M4 on battery)
+
+6e65907 (no watch) against 1d4fe8d (free space checked 4 times a second, a count of each sandbox when its VM starts and whenever 256 MB went), taking turns. The race is 8 agents and a test that run `true` (`bench/grade_cost.py`, medians of 5 rounds). `create` is `bench/run.py --create` on the bench repo, 5 rounds of 8 each, medians of the rounds. Results: `bench/results/disk-watch-2026-12-30/`.
+
+| | before | after |
+|---|---:|---:|
+| race of 8, one file | 1.92 s | 1.90 s |
+| race of 8, bench repo | 1.96 s | 1.99 s |
+| race of 8, 5,000 files | 16.7 s | 17.0 s |
+| agent's end to test's end, 5,000 files | 1.22 s | 1.21 s |
+| later creates | 45.2 ms | 45.0 ms |
+| first create, with its `npm ci` | 18.8 s | 18.7 s |
+
+- **No difference you can see.** The 5,000-file rounds overlap (15.9-17.0 s before, 15.6-17.3 s after). `create` runs no VM, so there was nothing for the watch to add; the first one's time is the registry's.
+- **A count** took 57 ms for 18,000 files with a warm cache and 283 ms the first time, on a thread of its own, plus 1.4 ms to look through the VM processes' open files. It runs while something writes, so it competes with that writer and not with an idle sandbox.
+- **Not measured:** a race whose agents write enough to be counted over and over.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.
