@@ -39,7 +39,7 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | **Work trees** | Split a big task across a tree of sandboxes, merge results back up level by level with a three-way merge and the tests after every merge |
 | **MCP server** | Claude Code and other MCP clients create, fork and run commands in sandboxes |
 | **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
-| **`forkd.gym`** | *Planned, M11.* RL and eval environment API: `reset()` hands back a fresh sandbox |
+| **Python API** | RL and eval environments in one file, `python/forkd.py`: `reset()`, `step()`, `reward()`, `fork()`. *Throughput benchmark vs. Docker: planned, M11* |
 | **Escape test suite** | Automated attacks that must all fail, run by hand with `make escape-test` |
 
 ---
@@ -180,7 +180,7 @@ Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_dif
 - **Small by default:** 2 vCPUs and 1 GB per sandbox (1 vCPU and 512 MB before 2026-12-12; `create --cpus/--memory` to change). An agent run by `race` or `tree` gets 512 MB, and its test a fresh 1 GB VM. Memory is a ceiling, not a reservation: an idle pool VM uses ~140 MB. Limits are fixed at boot, so they're hard ceilings.
 - **Warm pool:** forkd keeps idle VMs booted. Creating a sandbox is a `clonefile()` and involves no VM; its first command takes an idle VM, which gets the sandbox's folders shared in and the command over vsock, and a replacement VM boots in the background.
 - **One VM per sandbox, like a remote machine:** with `forkd daemon` running, a sandbox's first `run` or `shell` takes a VM from the pool and every later one reuses it, so background processes carry over between commands. A VM whose last command left nothing running stops 3 s later; one with a background process still running stops after 5 minutes with no commands, or on `forkd rm`. Files outside `/workspace` (`/tmp`, global installs, the home folder) are on the sandbox's own disk image, so they outlast the VM and go with a fork. Each `run` sets the VM's network allowlist to that run's hosts (plus the sandbox's own), and connections to hosts no longer allowed are cut, background processes included. Without the daemon, every command gets a fresh VM.
-- **Cheap resets (planned, M11):** `gym` would reset a sandbox by killing guest processes and swapping in a fresh workspace clone. No reboot.
+- **Cheap resets:** the Python API's `reset()` removes the old sandbox and clones a new one, 48 ms p50 after a setup command and 92 ms without one; its first command takes a warm VM.
 
 ### Isolation model: secure by construction
 
@@ -265,25 +265,48 @@ Filling the disk has its own tests (`make disk-test`): from `/workspace`, as roo
 
 ---
 
-## forkd.gym: environments for RL and evals (planned, M11)
+## Python API: environments for RL and evals
 
-Not built yet; this is the intended interface. Training or evaluating coding agents means thousands of episodes, each starting from the same exact state. The plan is for a warm pool and copy-on-write workspaces to make each reset cheap.
+Training or evaluating coding agents means thousands of episodes, each starting from the same exact state. `python/forkd.py` is one file that needs only Python's standard library and runs this repo's `forkd`; start `forkd daemon` first, or every step boots a VM of its own.
 
 ```python
-import forkd.gym as fg
+import sys; sys.path.insert(0, "forkd/python")
+from forkd import Env
 
-env = fg.make(
-    repo="~/code/my-app",
-    setup="npm ci",                 # run once, then snapshotted
-    reward="npm test -- --json",    # parsed into a reward
-    pool_size=8,
-)
+with Env("~/code/my-app", "node --test test/*.test.js",
+         setup="npm i -g prettier",     # runs once; every episode starts from what it left
+         allow_hosts=["registry.npmjs.org"],
+         protect=["test"], expect_passes=12) as env:
+    env.reset()                         # a new sandbox; returns its name
+    output, code = env.step("sed -i 's/a - b/a + b/' src/add.js")
+    env.reward()                        # 1.0 if the test passes in a clean copy, else 0.0
+    env.last_grade                      # {"test": "passed", "passes": "12", "protected_changed": ""}
 
-obs = env.reset()                   # fresh sandbox from the warm pool (target: ~10 ms)
-obs, reward, done, info = env.step("sed -i 's/foo/bar/' src/auth.ts")
+    for branch in env.fork(4):          # 4 Envs that go on from here, each on its own copy
+        with branch:
+            branch.step("...")
+            branch.reward()
 ```
 
-The success metric is **environment throughput** (resets per second, rollouts per hour vs. Docker), not model accuracy. Policies can be served from any OpenAI-compatible endpoint, including mini-vLLM.
+- **`Env(repo, test, *, setup=None, protect=(), expect_passes=None, allow_hosts=(), secrets=(), timeout=600)`.** `protect`, `expect_passes`, `allow_hosts` and `secrets` mean what they do for `race`. `timeout` is for `setup` and each `step`; a test gets 600 s.
+- **`step(cmd, timeout=None)`** runs `sh -c cmd` in `/workspace` and returns what it printed (stdout and stderr together) and its exit code, whatever that is. A sandbox that fails, or a command that exits 255 (forkd can't tell the two apart), raises `SandboxError`; one that runs too long raises `TimeoutError`.
+- **`reward()`** can be asked for at any point, and the episode goes on after it. A grade without an outcome raises `SandboxError` instead of counting as 0.
+- **`fork(n)`** copies the sandbox's files, not its processes. A fork is graded from the start of the episode, so a protected test rewritten before the fork is still put back.
+- **`close()`**, or leaving the `with`, removes every sandbox the Env made. What `setup` left goes with the last Env that uses it, forks included.
+
+It is not a Gym environment: there is no observation or action space, and no `done`; your loop decides when an episode ends.
+
+**`reset()` takes 48 ms p50 and 50 ms p95 with `setup`, 92 and 95 ms without** (20 runs each on a one-file repo, M4 on battery, 2026-12-30; the Next.js benchmark repo is within 2 ms). Without `setup` each reset is a `create`, which checks the repo for changes with git. Details: [PERF.md](PERF.md).
+
+`reward()` runs `forkd grade`, which works on any sandbox:
+
+```bash
+forkd grade feature-auth --test "node --test test/*.test.js" --protect test
+```
+
+It grades the way `race` does (in a clean copy, with only the sandbox's diff), prints `test=`, `passes=` and `protected_changed=`, keeps them in `race/result` in the sandbox's folder, and leaves `feature-auth.grade` to merge. It exits 0 when the test passed, 1 when it failed or timed out, 3 when the sandbox failed and there is no outcome, and 2 for a usage error.
+
+*Planned: environment throughput (resets per second, rollouts per hour) against Docker.*
 
 ---
 
@@ -403,7 +426,7 @@ Containers are much lighter per agent than VMs: each forkd agent runs its own Li
 | Run a command, `forkd run -- true` (VM kept between commands) | 2.2 ms p50 busy (2026-12-13, Debian root), 11.6 ms after 0.3 s idle (Alpine root, not re-measured) |
 | Run a command over `forkd mcp` (held connection) | 274 µs p50 busy, 3.1 ms after 0.3 s idle |
 | Full fork into 4 (512 MB VMs) | *target: a few seconds (not built yet)* |
-| gym `reset()` | *target: ~10 ms (not built yet)* |
+| Python API `reset()`, after 0.5 s idle | 48 ms p50 with a setup command, 92 ms without (2026-12-30); the 10 ms target isn't met |
 | Trials/hour vs. Docker, Terminal-Bench through Harbor | 19–29% more than Docker with `init: true`, 1.6–1.9× Docker as shipped (below) |
 
 ### Terminal-Bench through Harbor
@@ -483,7 +506,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
 - [x] **M9: Secret substitution.** Placeholder tokens, TLS termination for secret hosts, header-only substitution (see M9-SECRETS.md)
 - [ ] **M10: Dev environment per fork + dashboard**
-- [ ] **M11: `forkd.gym`.** Python environment API, throughput benchmark vs. Docker
+- [ ] **M11: Python API.** `reset`, `step`, `reward`, `fork` in `python/forkd.py`: done. Throughput benchmark vs. Docker: planned
 - [ ] **M12: Full fork.** Save and restore running VMs into N children
 - [x] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge (see M13-WORKTREES.md); beam-search `race` not built
 - [ ] *Later:* Linux backend (Firecracker / Cloud Hypervisor)

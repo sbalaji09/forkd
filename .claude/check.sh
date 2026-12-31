@@ -24,4 +24,7 @@ clang -Wall -Werror proto_test.c -o "$tmp/proto_test"
 # scripts parse
 sh -n build-guest.sh
 sh -n tests/escape/run.sh
-python3 -m py_compile bench/run.py tests/mcp/compare.py
+sh -n tests/disk/run.sh
+sh -n tests/grade/run.sh
+sh -n tests/py/run.sh
+python3 -m py_compile bench/run.py tests/mcp/compare.py python/forkd.py

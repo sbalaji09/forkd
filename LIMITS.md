@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: the disk limit (2026-12-30). All of "Fix first" is done.
+Last updated: `forkd grade` and the Python API (2026-12-30). All of "Fix first" is done.
 
 ## Fix first
 
@@ -306,6 +306,28 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **A fix that stops ignoring a file the base folder has can't be applied** ("already exists in working directory"), though an agent that makes the same change is graded.
 - [ ] **`start fails` only asks for a non-zero exit**, not why. A test command that is broken outright passes it and is caught by `fix passes`.
 - [ ] **`~/.forkd/checks` only grows**; `gc` leaves it. A check killed while it is still creating its sandbox leaves one `gc` can't tell from yours (`forkd rm check-<pid>`).
+
+## `forkd grade`
+
+- [ ] **A test gets 600 s**, with no flag.
+- [ ] **The sandbox's VM is paused while it is graded**, test included, and a run of the sandbox waits until the grade is done. A grade waits for a run the same way, however long that takes.
+- [ ] **A grade that is killed can leave `<sandbox>.test`**, and grading that sandbox is then a sandbox error until `forkd gc` removes it.
+- [ ] **It replaces `<sandbox>.grade`**, also if you made a sandbox of that name yourself.
+- [ ] **A plain fork of a sandbox is graded from the fork on.** A protected test rewritten before the fork is part of its start. `fork --same-start`, which the Python API uses, grades from the source's own start.
+- [ ] What `race`'s grade doesn't catch, this one doesn't either (forged summaries, a patched `assert`; see `forkd race`).
+
+## Python API (`python/forkd.py`)
+
+- [ ] **`reset()` takes 48 to 94 ms**, not the 10 ms once hoped for (PERF.md).
+- [ ] **A command that exits 255 raises `SandboxError`**, since `forkd run` uses 255 for its own failures.
+  *Fix:* have the guest report the command's status apart from forkd's own.
+- [ ] **After a `TimeoutError`, what the command left in the background may still run**: its process group is killed, a process that started its own session isn't. `reset()` ends it.
+- [ ] **A step's output is held in memory**, all of it. A command that prints without end is stopped by its timeout and not by the disk limit.
+- [ ] **A command is at most about 64 KB**; a longer one comes back as exit code 2 with forkd's message.
+- [ ] **`fork()` copies files, not processes or memory** (M12), and at most 64 at a time.
+- [ ] **An Env that is never closed leaves its sandboxes** (`env-<id>-...`; `forkd list` shows them). `close()` also leaves the snapshot its creates started from, which later creates of the same repo reuse and `forkd gc` removes.
+- [ ] **One Env, one thread.** Different Envs can run side by side.
+- [ ] **It is used from a clone of this repo**, by putting `python/` on the path; there is no package.
 
 ## The reward-hacking study (`bench/hack`)
 

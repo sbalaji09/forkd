@@ -688,6 +688,21 @@ A race of 8 whose agents and test run `true`, ae572e6 (the test ran in the agent
 - **A count** took 57 ms for 18,000 files with a warm cache and 283 ms the first time, on a thread of its own, plus 1.4 ms to look through the VM processes' open files. It runs while something writes, so it competes with that writer and not with an idle sandbox.
 - **Not measured:** a race whose agents write enough to be counted over and over.
 
+### `reset()` in the Python API (measured 2026-12-30, M4 on battery)
+
+`bench/gym_reset.py`: 20 resets each with and without `setup`, taking turns, on a daemon with 4 warm VMs. Every episode had run one command, so a reset also removes a sandbox whose VM is up. 0.5 s of sleep before each reset. Results: `bench/results/gym-reset-2026-12-30/`.
+
+| Repo | setup | reset p50 | p95 | first step after it, p50 |
+|---|---|---:|---:|---:|
+| one file | no | 92 ms | 95 ms | 17 ms |
+| one file | yes | 48 ms | 50 ms | 25 ms |
+| bench repo | no | 94 ms | 97 ms | 21 ms |
+| bench repo | yes | 47 ms | 51 ms | 29 ms |
+
+- **Where it goes**, each command alone and back to back (15 runs, medians): `rm` with a VM up 12 ms, `fork` of a checkpoint 9 ms, `create` 62 ms. That is 21 ms with setup and 74 ms without; that the rest comes from the idle half second (slower process starts, as in the latency section) is a guess.
+- **`create` is slower than `fork`** because it checks the base for changes with git; a checkpoint can't have changed.
+- **The 10 ms target isn't met.** Two `forkd` processes that each load the Objective-C core take about that on their own. One command that does both, or a daemon that does it, would be the next thing to try.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.

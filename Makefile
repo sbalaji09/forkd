@@ -59,7 +59,13 @@ idle-test: forkd forkd-core
 disk-test: forkd forkd-core
 	tests/disk/run.sh
 
-.PHONY: disk-test escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test check-test handoff-test persist-test idle-test
+grade-test: forkd forkd-core
+	tests/grade/run.sh
+
+py-test: forkd forkd-core
+	tests/py/run.sh
+
+.PHONY: disk-test grade-test py-test escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test check-test handoff-test persist-test idle-test
 
 bench: forkd forkd-core
 	bench/run.py
