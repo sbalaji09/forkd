@@ -1,0 +1,115 @@
+diff --git a/langextract/resolver.py b/langextract/resolver.py
+index 4e18759..0ef4331 100644
+--- a/langextract/resolver.py
++++ b/langextract/resolver.py
+@@ -919,9 +919,10 @@ class WordAligner:
+         span length (LCS only). Keyword-only.
+       exact_alignment_algorithm: "dp" (default) aligns exact matches via
+         an order-preserving occurrence DP, so repeated mentions map to
+-        successive occurrences and spans of different extractions may
+-        overlap. "difflib" restores the legacy greedy behavior with
+-        non-overlapping exact spans. Keyword-only.
++        successive occurrences, and verbatim extractions listed out of
++        source order are still matched exactly. Spans of different
++        extractions may overlap. "difflib" restores the legacy greedy
++        behavior with non-overlapping exact spans. Keyword-only.
+ 
+     Returns:
+       A sequence of extractions aligned with the source text, including token
+@@ -1204,7 +1205,7 @@ class _FrontierEntry(typing.NamedTuple):
+   """Pareto-optimal: no kept chain ends earlier with at least this weight."""
+ 
+   end: int
+-  weight: int
++  weight: tuple[int, int]
+   node: _ChainNode
+ 
+ 
+@@ -1217,8 +1218,9 @@ def _select_monotonic_matches(
+   Chooses at most one occurrence per extraction, keeping selections in
+   extraction output order without overlap. Token-count weighting
+   preserves the legacy preference for longer extractions in contested
+-  regions; ties prefer the earliest-ending chain, so repeated mentions
+-  resolve to successive occurrences.
++  regions. Among equal token counts, chains keeping earlier-listed
++  extractions win, and then the earliest-ending chain, so repeated
++  mentions resolve to successive occurrences in output order.
+ 
+   Args:
+     occurrence_lists: Per-extraction sorted start token indices, in
+@@ -1261,7 +1263,12 @@ def _select_monotonic_matches(
+     candidates = []
+     for start in occurrences:
+       predecessor = best_ending_at_or_before(start)
+-      weight = length + (predecessor.weight if predecessor else 0)
++      prior_tokens, prior_priority = (
++          predecessor.weight if predecessor else (0, 0)
++      )
++      # Negated listing positions: a larger priority keeps earlier-listed
++      # extractions when token counts tie.
++      weight = (prior_tokens + length, prior_priority - extraction_index)
+       parent = predecessor.node if predecessor else None
+       candidates.append(
+           _FrontierEntry(
+@@ -1283,6 +1290,52 @@ def _select_monotonic_matches(
+   return selection
+ 
+ 
++def _select_disjoint_monotonic_matches(
++    occurrence_lists: Sequence[Sequence[int]],
++    extraction_lengths: Sequence[int],
++) -> dict[int, int]:
++  """Selects non-overlapping exact occurrences in repeated monotonic passes.
++
++  The first pass chains extractions in output order, so repeated mentions
++  resolve to successive occurrences. Extractions that pass leaves out, such as
++  verbatim spans listed out of source order, are retried in later passes
++  against occurrences that do not overlap spans already selected.
++
++  Args:
++    occurrence_lists: Per-extraction sorted start token indices, in
++      extraction output order.
++    extraction_lengths: Per-extraction token counts.
++
++  Returns:
++    Dict mapping extraction index to its selected start token index.
++  """
++  selection: dict[int, int] = {}
++  covered: set[int] = set()
++  pending = list(range(len(occurrence_lists)))
++  while pending:
++    found = _select_monotonic_matches(
++        [
++            [
++                start
++                for start in occurrence_lists[index]
++                if covered.isdisjoint(
++                    range(start, start + extraction_lengths[index])
++                )
++            ]
++            for index in pending
++        ],
++        [extraction_lengths[index] for index in pending],
++    )
++    if not found:
++      break
++    for local_index, start in found.items():
++      extraction_index = pending[local_index]
++      selection[extraction_index] = start
++      covered.update(range(start, start + extraction_lengths[extraction_index]))
++    pending = [index for index in pending if index not in selection]
++  return selection
++
++
+ def _apply_monotonic_exact_matches(
+     ordered_extractions: Sequence[data.Extraction],
+     source_tokens: Sequence[str],
+@@ -1315,7 +1368,7 @@ def _apply_monotonic_exact_matches(
+       )
+       for extraction in ordered_extractions
+   ]
+-  selection = _select_monotonic_matches(
++  selection = _select_disjoint_monotonic_matches(
+       [
+           _find_token_occurrences(source_tokens, tokens)
+           for tokens in extraction_token_lists

@@ -321,7 +321,7 @@ python3 python/trace_to_task.py ~/.claude/projects/<project>/<session>.jsonl --o
 
 The folder it writes has the prompt, the fix, the test command and the repo as a one-commit git bundle, so it works without your copy of the repo and holds none of its history. If the fixed code fails for lack of a package, it tries again with a setup (`pip install` of what the repo or the session names), run once with only the package registries reachable. A task is only written if `forkd check` passes. Nothing looks for private data: read a task before you share it. Design and refusals: [M14-TRACES.md](M14-TRACES.md).
 
-**One session, end to end** ([bench/trace-tasks/cel-js-106](bench/trace-tasks/cel-js-106)):
+**A session, end to end: cel-js** ([bench/trace-tasks/cel-js-106](bench/trace-tasks/cel-js-106)):
 
 1. **The session.** 2026-12-31, on [cel-js](https://github.com/marcbachmann/cel-js), a JavaScript library that evaluates CEL expressions: fix [issue 106](https://github.com/marcbachmann/cel-js/issues/106), where `[].all(x, x > 0)` throws instead of returning `true`. It ended in one commit that changes `lib/operators.js` (+11 −3) and adds four tests.
 2. **The task.** The base is the commit before it plus the new tests, the test is `node --test test/macros.test.js`, narrowed from what the session ran, and that file is protected.
@@ -343,9 +343,24 @@ The folder it writes has the prompt, the fix, the test command and the repo as a
 
    The full suite passes with each of the three fixes too (1,057 tests, and race-2's 5 more), so the narrow test didn't let a broken one through. Two racers edited the protected test file; it was put back before their test. Diffs: [bench/results/race-cel-js-106-2026-12-31](bench/results/race-cel-js-106-2026-12-31).
 
-One task that every agent passes shows that the pipeline works, not which agent is better.
+**An ML library, with a setup: langextract** ([bench/trace-tasks/langextract-712](bench/trace-tasks/langextract-712)):
 
-**How many sessions become tasks: 1 of 23**, every Claude Code session on one Mac (2026-12-31, subagents' transcripts left out). The one is the session above, which was run to make a task; none of the 22 from ordinary work passed. Why, before and after two additions, finding commits on other branches and installing what the tests need:
+1. **The session.** 2026-12-31, on [langextract](https://github.com/google/langextract), which has a language model extract facts from text and aligns each one with its source: fix [issue 712](https://github.com/google/langextract/issues/712), where an extraction that is word for word in the text is labelled a fuzzy match if the model listed it out of order. One commit changes `langextract/resolver.py` (+35 −13) and two test files.
+2. **The task.** The tests can't run in a clean copy without the library's dependencies, so the converter added a setup, `pip install -e .`. The test is `python3 -m pytest` on the two files, both protected.
+3. **`forkd check`**, with that setup: the same three `ok` lines and `passes=139`. Five of the 139 tests fail without the fix. Two of those are older tests whose expected result the session changed, which goes beyond the symptom the issue reports ([notes](bench/trace-tasks/langextract-712/NOTES.md)).
+4. **A race** of three Haiku 5.5 agents, with the issue's text added to the prompt as before. All three passed, in 435 s and for $0.192 together:
+
+   | Racer | Test | Diff in `langextract/resolver.py` | Cost | Its fix, against the one the session kept |
+   |---|---|---|---|---|
+   | race-3 (winner) | passed, 139 of 139 | +52 −9 | $0.040 | the same: repeat the ordered pass over what is left, then give repeated phrases their places in order |
+   | race-2 | passed, 139 of 139 | +61 −8 | $0.113 | the same repeated pass, but repeated phrases are ordered by a tie-break inside it |
+   | race-1 | passed, 139 of 139 | +65 −24 | $0.039 | the same as race-3's |
+
+   The full suite passes with each of them (1,182 tests, leaving out two that need a code formatter). All three edited a protected test file, which was put back. None installed langextract from PyPI, where a fixed release would one day be ([LIMITS.md](LIMITS.md)). Diffs: [bench/results/race-langextract-712-2026-12-31](bench/results/race-langextract-712-2026-12-31).
+
+**Neither task separated the agents**: all six runs passed. The issue's text gives away most of the langextract fix, since it ends by suggesting the repeated pass. The tests did miss a difference, though. On 3,000 random lists of often repeated phrases, race-1 and race-3 align everything as the session's fix does, and race-2 differs on 332; which is better there, the issue doesn't say. So these two show that the pipeline works, not which agent is better.
+
+**How many sessions become tasks: 1 of 23**, every Claude Code session on one Mac (2026-12-31, subagents' transcripts left out). The one is the cel-js session, which was run to make a task, as the langextract one was after this count; none of the 22 from ordinary work passed. Why, before and after two additions, finding commits on other branches and installing what the tests need:
 
 | The 22 sessions from ordinary work | Before | After |
 |---|---|---|

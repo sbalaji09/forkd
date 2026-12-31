@@ -1,0 +1,108 @@
+diff --git a/langextract/resolver.py b/langextract/resolver.py
+index 4e18759..729ece3 100644
+--- a/langextract/resolver.py
++++ b/langextract/resolver.py
+@@ -1293,8 +1293,12 @@ def _apply_monotonic_exact_matches(
+ ) -> list[data.Extraction]:
+   """Aligns extractions exactly via the monotonic occurrence DP.
+ 
+-  Extractions the DP cannot place are left untouched for the difflib
+-  (lesser-match) and fuzzy fallback phases.
++  Runs the DP in passes. Each pass selects an order-preserving chain over the
++  extractions still unplaced, considering only occurrences that do not overlap
++  spans taken by earlier passes. This lets extractions listed out of source
++  order (e.g. grouped by class) still receive exact spans. Extractions the DP
++  cannot place are left untouched for the difflib (lesser-match) and fuzzy
++  fallback phases.
+ 
+   Args:
+     ordered_extractions: Extractions in model output order.
+@@ -1315,29 +1319,66 @@ def _apply_monotonic_exact_matches(
+       )
+       for extraction in ordered_extractions
+   ]
+-  selection = _select_monotonic_matches(
+-      [
+-          _find_token_occurrences(source_tokens, tokens)
+-          for tokens in extraction_token_lists
+-      ],
+-      [len(tokens) for tokens in extraction_token_lists],
+-  )
+-  matched: list[data.Extraction] = []
+-  for extraction_index, start in selection.items():
+-    extraction = ordered_extractions[extraction_index]
+-    num_tokens = len(extraction_token_lists[extraction_index])
+-    extraction.token_interval = tokenizer_lib.TokenInterval(
+-        start_index=start + token_offset,
+-        end_index=start + num_tokens + token_offset,
+-    )
+-    start_token = tokenized_text.tokens[start]
+-    end_token = tokenized_text.tokens[start + num_tokens - 1]
+-    extraction.char_interval = data.CharInterval(
+-        start_pos=char_offset + start_token.char_interval.start_pos,
+-        end_pos=char_offset + end_token.char_interval.end_pos,
++  extraction_lengths = [len(tokens) for tokens in extraction_token_lists]
++  occurrence_lists = [
++      _find_token_occurrences(source_tokens, tokens)
++      for tokens in extraction_token_lists
++  ]
++  token_taken = [False] * len(source_tokens)
++
++  def is_free(start: int, num_tokens: int) -> bool:
++    return not any(token_taken[start : start + num_tokens])
++
++  unplaced = list(range(len(ordered_extractions)))
++  starts: dict[int, int] = {}
++  while unplaced:
++    free_occurrence_lists = [
++        [
++            start
++            for start in occurrence_lists[extraction_index]
++            if is_free(start, extraction_lengths[extraction_index])
++        ]
++        for extraction_index in unplaced
++    ]
++    selection = _select_monotonic_matches(
++        free_occurrence_lists,
++        [extraction_lengths[extraction_index] for extraction_index in unplaced],
+     )
+-    extraction.alignment_status = data.AlignmentStatus.MATCH_EXACT
+-    matched.append(extraction)
++    if not selection:
++      break
++    for local_index, start in selection.items():
++      extraction_index = unplaced[local_index]
++      num_tokens = extraction_lengths[extraction_index]
++      token_taken[start : start + num_tokens] = [True] * num_tokens
++      starts[extraction_index] = start
++    unplaced = [index for index in unplaced if index not in starts]
++
++  # Mentions of the same text share one occurrence set, so reassigning their
++  # spans among themselves never overlaps. Give them out in listing order so
++  # repeated mentions still map to successive occurrences.
++  mentions_by_tokens: dict[tuple[str, ...], list[int]] = {}
++  for extraction_index in sorted(starts):
++    key = tuple(extraction_token_lists[extraction_index])
++    mentions_by_tokens.setdefault(key, []).append(extraction_index)
++
++  matched: list[data.Extraction] = []
++  for mention_indices in mentions_by_tokens.values():
++    spans = sorted(starts[index] for index in mention_indices)
++    for extraction_index, start in zip(mention_indices, spans, strict=True):
++      extraction = ordered_extractions[extraction_index]
++      num_tokens = extraction_lengths[extraction_index]
++      extraction.token_interval = tokenizer_lib.TokenInterval(
++          start_index=start + token_offset,
++          end_index=start + num_tokens + token_offset,
++      )
++      start_token = tokenized_text.tokens[start]
++      end_token = tokenized_text.tokens[start + num_tokens - 1]
++      extraction.char_interval = data.CharInterval(
++          start_pos=char_offset + start_token.char_interval.start_pos,
++          end_pos=char_offset + end_token.char_interval.end_pos,
++      )
++      extraction.alignment_status = data.AlignmentStatus.MATCH_EXACT
++      matched.append(extraction)
+   return matched
+ 
+ 

@@ -1,0 +1,81 @@
+diff --git a/langextract/resolver.py b/langextract/resolver.py
+index 4e18759..8cd80a7 100644
+--- a/langextract/resolver.py
++++ b/langextract/resolver.py
+@@ -1293,7 +1293,11 @@ def _apply_monotonic_exact_matches(
+ ) -> list[data.Extraction]:
+   """Aligns extractions exactly via the monotonic occurrence DP.
+ 
+-  Extractions the DP cannot place are left untouched for the difflib
++  The DP runs in rounds. The first round places the order-preserving chain
++  over all occurrences. Extractions it cannot place (for example, verbatim
++  mentions listed out of source order) are retried against only the
++  occurrences that do not overlap spans already taken, until a round places
++  nothing new. Extractions still unplaced are left untouched for the difflib
+   (lesser-match) and fuzzy fallback phases.
+ 
+   Args:
+@@ -1315,16 +1319,55 @@ def _apply_monotonic_exact_matches(
+       )
+       for extraction in ordered_extractions
+   ]
+-  selection = _select_monotonic_matches(
+-      [
+-          _find_token_occurrences(source_tokens, tokens)
+-          for tokens in extraction_token_lists
+-      ],
+-      [len(tokens) for tokens in extraction_token_lists],
+-  )
++  occurrence_lists = [
++      _find_token_occurrences(source_tokens, tokens)
++      for tokens in extraction_token_lists
++  ]
++  token_taken = [False] * len(source_tokens)
++  start_by_index: dict[int, int] = {}
++  pending = list(range(len(ordered_extractions)))
++  while pending:
++    pending_lengths = [len(extraction_token_lists[i]) for i in pending]
++    free_occurrence_lists = [
++        [
++            start
++            for start in occurrence_lists[i]
++            if not any(token_taken[start : start + length])
++        ]
++        for i, length in zip(pending, pending_lengths, strict=True)
++    ]
++    selection = _select_monotonic_matches(
++        free_occurrence_lists, pending_lengths
++    )
++    if not selection:
++      break
++    for pending_position, start in selection.items():
++      extraction_index = pending[pending_position]
++      num_tokens = len(extraction_token_lists[extraction_index])
++      token_taken[start : start + num_tokens] = [True] * num_tokens
++      start_by_index[extraction_index] = start
++    pending = [
++        index
++        for position, index in enumerate(pending)
++        if position not in selection
++    ]
++
++  # Repeated mentions of the same text take the occurrences they cover in
++  # source order, so the first-listed mention maps to the first occurrence.
++  # Reassigning among identical texts keeps the set of taken spans unchanged.
++  indices_by_tokens = collections.defaultdict(list)
++  for extraction_index in sorted(start_by_index):
++    key = tuple(extraction_token_lists[extraction_index])
++    indices_by_tokens[key].append(extraction_index)
++  for indices in indices_by_tokens.values():
++    starts = sorted(start_by_index[index] for index in indices)
++    for extraction_index, start in zip(indices, starts, strict=True):
++      start_by_index[extraction_index] = start
++
+   matched: list[data.Extraction] = []
+-  for extraction_index, start in selection.items():
++  for extraction_index in sorted(start_by_index):
+     extraction = ordered_extractions[extraction_index]
++    start = start_by_index[extraction_index]
+     num_tokens = len(extraction_token_lists[extraction_index])
+     extraction.token_interval = tokenizer_lib.TokenInterval(
+         start_index=start + token_offset,
