@@ -10,10 +10,11 @@ The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 4. **Split.** Files under `test/` or `tests/`, `test_*.py`, `*_test.py`, `*.test.*` and `*.spec.*` are tests. The task's base is the original base plus the test changes, `fix.patch` is the rest, and `--protect` names the test files.
 5. **Test command.** The runner the session used most on those files (`pytest`, `node --test`, or a test script run directly), given only those files, in the folder it ran in. Its other options are dropped, and so are environment variables except `PYTHONPATH`, which could hold a key. If it ran none, the command is guessed from the file names and marked `test_source=guessed`.
 6. **Check.** `forkd check` runs on a clone of the task's own bundle, 3 runs each way, no network. Its pass count becomes `expect_passes`.
+7. **Setup, only if the fixed code fails that check.** The check is repeated with a setup command: `pip install` of the root's `requirements*.txt`, or else of its `pyproject.toml`, then the `pip` and `npm` installs the session ran (those that name a URL or a path outside the repo are left out). It runs once, reaches only pypi.org, files.pythonhosted.org and registry.npmjs.org, and every run starts from what it left. The tests still have no network. A `package-lock.json` needs no setup: `forkd create` installs from it.
 
 ## The folder
 
-- `task`: `key=value` lines: `repo` (the origin URL, or the folder's name), `base_commit`, `commits`, `session_id`, `test`, `test_source`, `expect_passes` (empty if forkd can't count the runner's passes), and one `protect` line per file.
+- `task`: `key=value` lines: `repo` (the origin URL, or the folder's name), `base_commit`, `commits`, `session_id`, `test`, `test_source`, `expect_passes` (empty if forkd can't count the runner's passes), `setup` if it needs one, and one `protect` line per file.
 - `prompt.txt`, `fix.patch`.
 - `base.bundle`: one commit without history, so the bundle holds neither old versions of files nor the fix. `git clone base.bundle DIR` gives the repo to `forkd race`; `Env.from_task(dir)` does it in Python.
 
@@ -26,12 +27,13 @@ The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 - the commits change no tests, or only tests
 - no request from a person
 - no way to run the tests
+- the setup fails
 - `forkd check` fails: its reason, or the network, GPU or module that the test log shows the fixed code failing without
 
 ## What it can't do
 
 - **Tell sessions apart by anything but time.** Two sessions on one branch at once each get the other's commits. On other branches a commit also has to change a file the session edited.
 - **Split a session.** A day of work is one task with one large fix, and its first request may cover only the start of it.
-- **Install anything.** The bundle has only committed files, and the check has no network.
+- **Install anything but pip and npm packages**, or what a subfolder's own files ask for.
 - **Judge the prompt.** Whether it asks for what the tests check is for a person to read, and so is whether anything in the folder is private.
 - **Write tests** for sessions that have none.

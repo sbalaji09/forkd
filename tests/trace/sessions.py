@@ -192,4 +192,41 @@ git("others", "checkout", "-qb", "theirs")
 commit("others", "10", {"docs.md": "better docs\n", "test/add.test.js": TEST})
 session("others", ASK, ran("node --test"), files=["src.js"])
 
+repo("gpu", {"src.js": BUG})
+commit("gpu", "10", {"src.js": FIXED, "test/gpu.test.js":
+       "require('node:test')('gpu', () => { throw new Error('No CUDA GPUs are available'); });\n"})
+session("gpu", ASK, ran("node --test"))
+
+# tests that need an install: from requirements.txt, pyproject.toml and what the session ran, or a package-lock.json
+IGNORE = "__pycache__/\n.pytest_cache/\nnode_modules/\n*.egg-info/\n"
+USES_TOOLZ = "import toolz\n"
+repo("requirements", {"calc.py": USES_TOOLZ + PYBUG, "requirements.txt": "toolz==1.0.0\n", ".gitignore": IGNORE})
+commit("requirements", "10", {"calc.py": USES_TOOLZ + PYFIXED, "test_calc.py": PYTEST})
+session("requirements", ASK, ran("pytest"), files=["calc.py"])
+
+repo("pyproject", {"src/calc/__init__.py": PYBUG, ".gitignore": IGNORE, "pyproject.toml":
+     '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n[project]\nname = "calc"\nversion = "1"\n'})
+commit("pyproject", "10", {"src/calc/__init__.py": PYFIXED, "test_calc.py": PYTEST})
+session("pyproject", ASK, ran("pytest"), files=["src/calc/__init__.py"])
+
+LEFT_PAD = {"name": "npm", "lockfileVersion": 3, "packages": {"": {"dependencies": {"left-pad": "1.3.0"}}, "node_modules/left-pad":
+      {"version": "1.3.0", "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"}}}
+repo("npm", {"src.js": "require('left-pad');\n" + BUG, ".gitignore": IGNORE, "package.json": '{"dependencies": {"left-pad": "1.3.0"}}\n',
+             "package-lock.json": json.dumps(LEFT_PAD)})
+commit("npm", "10", {"src.js": "require('left-pad');\n" + FIXED, "test/add.test.js": TEST})
+session("npm", ASK, ran("node --test"))
+
+repo("npminstall", {"src.js": "require('left-pad');\n" + BUG, ".gitignore": IGNORE})
+commit("npminstall", "10", {"src.js": "require('left-pad');\n" + FIXED, "test/add.test.js": TEST})
+session("npminstall", ASK, ran("npm install --no-save left-pad@1.3.0 && node --test"))
+
+repo("installed", {"calc.py": USES_TOOLZ + PYBUG, ".gitignore": IGNORE})
+commit("installed", "10", {"calc.py": USES_TOOLZ + PYFIXED, "test_calc.py": PYTEST})
+session("installed", ASK, ran("pip install --index-url https://me:key@example.com/simple toolz"), ran("pip install /Users/someone/lib"),
+        ran(".venv/bin/python -m pip install -q 'toolz>=1.0' 2>&1 | tail -1"), ran("pytest"), files=["calc.py"])
+
+repo("badsetup", {"calc.py": USES_TOOLZ + PYBUG, "requirements.txt": "toolz==0.0.0.1\n", ".gitignore": IGNORE})
+commit("badsetup", "10", {"calc.py": USES_TOOLZ + PYFIXED, "test_calc.py": PYTEST})
+session("badsetup", ASK, ran("pytest"), files=["calc.py"])
+
 session("gone", ASK, ran("node --test"))

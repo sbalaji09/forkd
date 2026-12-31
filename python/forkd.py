@@ -22,6 +22,7 @@ import time
 FORKD = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "forkd")
 
 
+SETUP_HOSTS = ("pypi.org", "files.pythonhosted.org", "registry.npmjs.org")  # all that a task's own setup may reach
 OUTPUT_LIMIT = 100 * 1024  # bytes kept of each stream, as in forkd mcp
 
 
@@ -45,10 +46,13 @@ class Env:
 
     @classmethod
     def from_task(cls, task, **settings) -> Env:
-        """An Env for a folder trace_to_task.py wrote. settings are Env's other arguments, such as setup."""
+        """An Env for a folder trace_to_task.py wrote. settings are Env's other arguments; a setup runs after the task's own."""
         with open(os.path.join(task, "task")) as f:
             fields = [line.rstrip("\n").split("=", 1) for line in f]
         values = dict(fields)
+        if "setup" in values:
+            settings["setup"] = " && ".join(filter(None, (values["setup"], settings.get("setup"))))
+            settings["allow_hosts"] = (*SETUP_HOSTS, *settings.get("allow_hosts", ()))
         unpacked = tempfile.TemporaryDirectory(prefix="forkd-task.")
         repo = os.path.join(unpacked.name, "repo")
         subprocess.run(["git", "clone", "-q", os.path.join(task, "base.bundle"), repo], check=True)

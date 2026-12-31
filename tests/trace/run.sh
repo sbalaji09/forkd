@@ -26,7 +26,7 @@ state() { git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref;
 before=$(state)
 # each has its own sandboxes and output, so they run at once
 JOBS=
-for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge branch others gone; do convert $name $name & JOBS="$JOBS $!"; done
+for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge branch others gpu requirements pyproject npm npminstall installed badsetup gone; do convert $name $name & JOBS="$JOBS $!"; done
 convert valid dry --dry-run & JOBS="$JOBS $!"
 wait $JOBS
 
@@ -56,6 +56,18 @@ check "the folder alone passes forkd check" "$? $(grep '^passes=' "$WORK/out")" 
 convert valid valid
 result valid
 check "a folder that exists is not overwritten" "$said" "$WORK/valid.task already exists"
+
+check "a task that needs no install has no setup" "$(grep -c '^setup=' "$WORK/valid.task/task")" 0
+
+echo "sessions whose tests need an install"
+for task in "requirements:pip install -r requirements.txt:1" "pyproject:pip install -e .:1" "npminstall:npm install --no-save left-pad@1.3.0:2" "installed:pip install -q 'toolz>=1.0':1"; do
+    name=${task%%:*} rest=${task#*:}
+    result "$name"
+    check "$name: setup is '${rest%:*}', and the task is accepted" "$rc $(field "$name" setup) $(field "$name" expect_passes)" "0 ${rest%:*} ${rest##*:}"
+done
+
+result npm
+check "a package-lock.json needs no setup, since forkd installs from it" "$rc $(field npm setup) $(field npm expect_passes)" "0  2"
 
 echo "a session that ran no tests"
 result guessed
@@ -92,6 +104,9 @@ refused "only commits on another branch, to files the session didn't edit" other
 refused "only test data changed" data "none of the changed test files can be run on its own"
 refused "a failing test that only mentions CUDA" cuda "forkd check: fix passes: failed 3 of 3 runs"
 refused "a module the guest lacks" module "the tests need a module a clean copy doesn't have: nosuchmodule (forkd check: fix passes: failed 3 of 3 runs)"
+refused "a test that needs a GPU" gpu "the tests need a GPU (forkd check: fix passes: failed 3 of 3 runs)"
+result badsetup
+check "a setup that fails" "${said%%: ERROR*} $rc" "refused: the setup fails (pip install -r requirements.txt) 1"
 result network
 check "a test that needs the network" "${said%% (*} $rc" "refused: the tests need network 1"
 check "no sandbox is left" "$(ls "$FORKD_HOME/sandboxes")" ""

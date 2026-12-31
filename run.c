@@ -58,6 +58,7 @@ int usage(void) {
             "             [--expect-passes <n>]   (for --test; a task's own test is judged by its exit status)\n"
             "  forkd grade <sandbox> --test <command> [--protect <path>]... [--expect-passes <n>]\n"
             "  forkd check <base-or-dir> --test <command> --fix <patch> [--protect <path>]... [--runs <n>]\n"
+            "              [--setup <command> [--allow-host <host>]...]\n"
             "  forkd list\n"
             "  forkd daemon [--pool <count>]\n"
             "  forkd mcp                         (MCP server on stdio, for Claude Code and other MCP clients)\n"

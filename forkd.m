@@ -2201,27 +2201,43 @@ static NSString *verdictLine(NSString *verdict, NSString *check, NSString *reaso
     return [verdict isEqualToString:@"ok"] ? @"ok" : [verdict isEqualToString:@"FAIL"] ? @"failed" : @"cant-check";
 }
 
-static int checkSandbox(NSString *name, NSString *base, NSString *test, NSString *fix, NSArray<NSString *> *protect, int runs) {
+// source is created from base and, with a setup command, runs it with allow as its network; name is then its fork, as a
+// racer is, so the setup runs once and is part of the start
+static int checkSandbox(NSString *source, NSString *name, NSString *base, NSString *setup, NSArray<NSString *> *allow, NSString *test, NSString *fix,
+                        NSArray<NSString *> *protect, int runs) {
     NSString *createLog = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/check-%d.log", getpid()]];
     [NSFileManager.defaultManager createDirectoryAtPath:createLog.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-    int rc = forkdRun(@[ @"create", base, @"--name", name ], createLog, 900);
-    if (rc != 0) {
-        fprintf(stderr, "forkd: check: creating %s failed (%s):\n%s", name.UTF8String, rc == -2 ? "timed out" : "exit status",
-                [NSString stringWithContentsOfFile:createLog encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "");
-    }
-    unlink(createLog.UTF8String);
-    if (rc != 0) return 1;
-    NSString *dir = sandboxDir(name);
+    BOOL (^step)(NSString *, NSArray<NSString *> *) = ^BOOL(NSString *what, NSArray<NSString *> *args) {
+        int rc = forkdRun(args, createLog, 900);
+        if (rc != 0) {
+            fprintf(stderr, "forkd: check: %s failed (%s):\n%s", what.UTF8String, rc == -2 ? "timed out" : "exit status",
+                    [NSString stringWithContentsOfFile:createLog encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "");
+        }
+        unlink(createLog.UTF8String);
+        return rc == 0;
+    };
     // gc takes a sandbox with testpid= once that process is gone; the grade and test copies inherit the line
-    NSArray<NSString *> *meta = [metaWithout(dir, @[]) arrayByAddingObject:[NSString stringWithFormat:@"testpid=%d", getpid()]];
-    writeMeta(dir, [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+    void (^mark)(NSString *) = ^(NSString *sandbox) {
+        NSArray<NSString *> *meta = [metaWithout(sandboxDir(sandbox), @[ @"testpid" ]) arrayByAddingObject:[NSString stringWithFormat:@"testpid=%d", getpid()]];
+        writeMeta(sandboxDir(sandbox), [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+    };
+    NSMutableArray<NSString *> *create = [@[ @"create", base, @"--name", source ] mutableCopy];
+    for (NSString *h in allow) [create addObjectsFromArray:@[ @"--allow-host", h ]];
+    if (!step([@"creating " stringByAppendingString:source], create)) return 1;
+    mark(source);
+    if (setup) {
+        if (!step(@"the setup command", @[ @"run", source, @"--", @"sh", @"-c", setup ])) return 1;
+        if (!step(@"forking the setup sandbox", @[ @"fork", source ])) return 1;
+        mark(name);
+    }
+    NSString *dir = sandboxDir(name);
     if (!canGrade(originalOf(dir), protect)) return 1;
 
     char stamp[32];
     time_t now = time(NULL);
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
     NSString *checks = [forkdHome() stringByAppendingPathComponent:@"checks"];
-    NSString *label = readMeta(dir, @"base").lastPathComponent;
+    NSString *label = readMeta(sandboxDir(source), @"base").lastPathComponent;
     if (label.length > 60) label = [label substringToIndex:60]; // with the time it has to fit in a file name
     NSString *kept = [checks stringByAppendingPathComponent:[NSString stringWithFormat:@"%s-%@", stamp, label]];
     mkdir(checks.UTF8String, 0755);
@@ -2276,20 +2292,23 @@ static int checkSandbox(NSString *name, NSString *base, NSString *test, NSString
 }
 
 static int cmdCheck(int argc, char *argv[]) {
-    const char *base = NULL, *test = NULL, *fix = NULL;
+    const char *base = NULL, *test = NULL, *fix = NULL, *setup = NULL;
     int runs = 3;
-    NSMutableArray<NSString *> *protect = [NSMutableArray array];
+    NSMutableArray<NSString *> *protect = [NSMutableArray array], *allow = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!v && a[0] == '-') return usage();
         if (strcmp(a, "--test") == 0) test = argv[++i];
         else if (strcmp(a, "--fix") == 0) fix = argv[++i];
         else if (strcmp(a, "--runs") == 0) runs = wholeNumber(argv[++i]);
+        else if (strcmp(a, "--setup") == 0) setup = argv[++i];
+        else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
         else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
         else if (a[0] != '-' && !base) base = a;
         else return usage();
     }
-    if (!base || !test || !fix || runs < 1 || runs > 64) return usage();
+    // the test has no network, so without a setup there is nothing for --allow-host to do
+    if (!base || !test || !fix || runs < 1 || runs > 64 || (allow.count && !setup)) return usage();
     for (NSString *path in protect) {
         if (!validProtectPath(path.UTF8String)) {
             fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
@@ -2303,18 +2322,27 @@ static int cmdCheck(int argc, char *argv[]) {
         fprintf(stderr, "forkd: can't read --fix %s\n", fix);
         return 2;
     }
-    NSString *name = [NSString stringWithFormat:@"check-%d", getpid()];
-    NSArray<NSString *> *sandboxes = @[ testName(name), gradeName(name), name ];
+    NSString *source = [NSString stringWithFormat:@"check-%d", getpid()];
+    NSString *name = setup ? [source stringByAppendingString:@"-1"] : source; // what fork calls it
+    NSMutableArray<NSString *> *sandboxes = [@[ testName(name), gradeName(name), name ] mutableCopy];
+    if (setup) [sandboxes addObject:source];
     for (NSString *n in sandboxes) {
         if (isDirectory(sandboxDir(n).UTF8String)) {
             fprintf(stderr, "forkd: %s already exists; forkd gc removes what an earlier check left\n", n.UTF8String);
             return 1;
         }
     }
-    int result = checkSandbox(name, @(base), @(test), @(patch), protect, runs);
+    int result = checkSandbox(source, name, @(base), setup ? @(setup) : nil, allow, @(test), @(patch), protect, runs);
     for (NSString *n in sandboxes) {
         NSString *dir = sandboxDir(n);
         if (isDirectory(dir.UTF8String) && removeTreeLater(dir) != 0) removeTree(dir);
+    }
+    // their snapshots too: one taken after a setup holds everything it installed
+    NSString *snapshots = [forkdHome() stringByAppendingPathComponent:@"snapshots"];
+    for (NSString *n in [NSFileManager.defaultManager contentsOfDirectoryAtPath:snapshots error:nil]) {
+        if (![sandboxes containsObject:n.stringByDeletingPathExtension]) continue;
+        NSString *dir = snapshotDir(n);
+        if (removeTreeLater(dir) != 0) removeTree(dir);
     }
     return result;
 }

@@ -47,6 +47,22 @@ check "the result is kept" "$(tr '\n' ' ' < "$(kept)/check")" "start_fails=ok fi
 check "...with every run's log and each grade's" "$(ls "$(kept)" | tr '\n' ' ')" \
     "check fix-1.log fix-2.log fix-3.log fix-grade.log start-1.log start-2.log start-3.log start-grade.log "
 
+echo "a task whose test needs a setup"
+# the tool is outside the workspace, as what pip or npm -g installs is; run 1 of a second setup would log twice
+SETUP='echo ran >> /setup.log; printf "#!/bin/sh\nwc -l < /setup.log; exec node --test\n" > /usr/local/bin/tool; chmod +x /usr/local/bin/tool'
+run_check "$B" --test tool --fix "$WORK/fix.patch" --protect test --runs 2
+check "fails 'fix passes' without it" "$(verdict 'fix passes') $rc" "FAIL 1"
+run_check "$B" --test tool --fix "$WORK/fix.patch" --protect test --runs 2 --setup "$SETUP"
+check "passes with it" "$(verdicts) $(grep '^passes=' "$WORK/out") $rc" "ok, ok, ok passes=2 0"
+check "...from one run of the setup" "$(for log in "$(kept)"/start-?.log "$(kept)"/fix-?.log; do head -n 1 "$log" | tr -d ' '; done | tr '\n' ' ')" "1 1 1 1 "
+check "...and no sandbox or snapshot is left" "$(left)$(ls "$FORKD_HOME/snapshots")" ""
+run_check "$B" --test "node --test" --fix "$WORK/fix.patch" --setup "echo no such package; exit 3"
+check "a setup that fails is named, with its output, and leaves nothing" \
+    "$rc $(grep -c 'the setup command failed' "$WORK/out") $(grep -c '^no such package' "$WORK/out") $(left)" "1 1 1 "
+NET='for h in pypi.org example.com; do curl -s -o /dev/null --max-time 10 https://$h/ && echo $h; done'
+run_check "$B" --test "cat /reached; $NET; node --test" --fix "$WORK/fix.patch" --runs 1 --setup "{ $NET; } > /reached; true" --allow-host pypi.org
+check "the setup reaches only the host it is allowed, and the test none" "$(grep -c '^pypi.org$' "$(kept)/fix-1.log") $(grep -c '^example.com$' "$(kept)/fix-1.log") $rc" "1 0 0"
+
 echo "a base that already passes"
 run_check "$B" --test true --fix "$WORK/fix.patch" --runs 2
 check "fails 'start fails'" "$(verdicts) $rc $(left)" "FAIL, ok, ok 1 "
@@ -101,6 +117,7 @@ check "can't be checked" "$(verdicts) $rc $(left)" "can't check, can't check, ca
 echo "usage errors"
 usage_of() { "$F" check "$@" > "$WORK/out" 2>&1; echo $?; }
 check "a patch that isn't there is named" "$(usage_of "$B" --test true --fix "$WORK/none") $(grep -c "can't read --fix" "$WORK/out")" "2 1"
+check "--allow-host without --setup" "$(usage_of "$B" --test true --fix "$WORK/fix.patch" --allow-host pypi.org)" 2
 check "no --fix, no --test, a patch that isn't there, a bad --protect or --runs" \
     "$(usage_of "$B" --test true) $(usage_of "$B" --fix "$WORK/fix.patch") $(usage_of "$B" --test true --fix "$WORK/none") $(usage_of "$B" --test true --fix "$WORK/fix.patch" --protect ../x) $(usage_of "$B" --test true --fix "$WORK/fix.patch" --runs 65) $(left)" \
     "2 2 2 2 2 "

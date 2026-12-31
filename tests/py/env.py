@@ -1,5 +1,6 @@
 import os
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -158,6 +159,15 @@ assert e.reward() == 0.0 and e.last_grade["protected_changed"] == "test/add.test
 e.step(FIX)
 assert e.reward() == 1.0 and e.last_grade["passes"] == "1"
 ok("from_task grades a task folder's repo with its test, protect and expect_passes")
+with open(os.path.join(task_dir := tempfile.mkdtemp(), "task"), "w") as f:
+    f.write("repo=calc\ntest=node --test\nexpect_passes=\nsetup=echo task > /which\n")
+subprocess.run(["git", "-C", REPO, "bundle", "create", "-q", os.path.join(task_dir, "base.bundle"), "HEAD", "--all"], check=True)
+with Env.from_task(task_dir, setup="echo mine >> /which", allow_hosts=["example.com"]) as s:
+    s.reset()
+    assert s.step("cat /which") == ("task\nmine\n", 0) and s.expect_passes is None
+    assert s.allow_hosts == (*forkd.SETUP_HOSTS, "example.com")
+shutil.rmtree(task_dir)
+ok("a task's setup runs before the caller's own, with the package registries allowed")
 (f,) = e.fork(1)
 e.close()
 unpacked = e.repo

@@ -25,8 +25,10 @@ set --
 while IFS= read -r path; do set -- "$@" --protect "$path"; done <<EOF
 $(field protect)
 EOF
+SETUP=$(field setup)
+[ -z "$SETUP" ] || set -- "$@" --allow-host pypi.org --allow-host files.pythonhosted.org
 ANTHROPIC_API_KEY=$(cat "$KEYFILE") ./forkd race "$OUT/base" -n "$N" \
-    --setup "npm install -g @anthropic-ai/claude-code@2.1.346" \
+    --setup "${SETUP:+$SETUP && }npm install -g @anthropic-ai/claude-code@2.1.346" \
     --agent "IS_SANDBOX=1 claude -p $QUOTED --model claude-haiku-5-5 --max-turns $TURNS --max-budget-usd $BUDGET --output-format json --dangerously-skip-permissions" \
     --test "$(field test)" "$@" --expect-passes "$(field expect_passes)" \
     --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com --allow-host registry.npmjs.org \

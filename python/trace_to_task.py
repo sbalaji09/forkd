@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 
-from forkd import FORKD
+from forkd import FORKD, SETUP_HOSTS
 
 # text Claude Code puts in a person's message, and messages that are only a command, its output or a notice
 INJECTED = re.compile(r"<(system-reminder|ide_opened_file|ide_selection|browser_instruction)\b.*?</\1\b[^>]*>", re.S)
@@ -30,7 +30,8 @@ NOT_A_REQUEST = re.compile(r"<(command-|local-command-|bash-|task-notification)|
 CAUSES = [
     ("network", r"ENOTFOUND|EAI_AGAIN|ENETUNREACH|ECONNREFUSED|getaddrinfo|[Cc]ould not resolve host|name resolution|"
                 r"Network is unreachable"),
-    ("a GPU", r"CUDA is not available|not compiled with CUDA|No CUDA GPUs|nvidia-smi: (command )?not found"),
+    ("a GPU", r"CUDA is not available|not compiled with CUDA|No CUDA GPUs|Found no NVIDIA driver|"
+                r"nvidia-smi: (command )?not found|not linked with support for mps|MPS backend (is )?not (available|supported)"),
 ]
 MISSING_MODULE = re.compile(r"No module named '([\w]+)|Cannot find (?:module|package) '([^./'][^/']*)")
 
@@ -180,7 +181,7 @@ def session_commands(records, repo):
             folder = r.get("cwd") or repo
             for part in re.split(r"&&|\|\||[;|\n]", block["input"].get("command", "")):
                 try:
-                    words = shlex.split(re.sub(r"\d?>+\s*&?\S+", "", part))
+                    words = shlex.split(re.sub(r"\d?>+(?!=)\s*&?\S+", "", part))
                 except ValueError:
                     continue  # a piece of a quoted string or a heredoc
                 if words[:1] == ["cd"] and len(words) == 2:
@@ -248,6 +249,35 @@ def find_test_command(records, repo, last, tests):
     refuse("none of the changed test files can be run on its own")
 
 
+def find_setup(records, repo, start):
+    """The command that installs what the repo in start asks for and then what the session installed, or None.
+
+    A package-lock.json needs none: forkd create installs from it.
+    """
+    names = os.listdir(start)
+    steps = []
+    requirements = sorted(fnmatch.filter(names, "requirements*.txt"))
+    if requirements:
+        steps.append(shlex.join(["pip", "install", *(word for name in requirements for word in ("-r", name))]))
+    elif "pyproject.toml" in names:
+        with open(os.path.join(start, "pyproject.toml"), encoding="utf-8", errors="replace") as f:
+            if re.search(r"^\[(project|build-system)\]", f.read(), re.M):  # others only configure tools
+                steps.append("pip install -e .")
+    for words, folder in session_commands(records, repo):
+        words = [os.path.basename(words[0]), *words[1:]]
+        if re.fullmatch(r"python[\d.]*", words[0]) and words[1:2] == ["-m"]:
+            words = words[2:]
+        if not (re.fullmatch(r"pip[\d.]*", words[0]) and words[1:2] == ["install"] or
+                words[0] == "npm" and words[1:2] in (["install"], ["i"], ["add"], ["ci"])):
+            continue
+        # packages by name and files of the repo: a URL can hold a key, and other paths are only on this Mac
+        if all(re.fullmatch(r"--?[\w-]+|(?!.*(://|\.\.))[\w@.][\w@./\[\],=<>~!*+-]*", word) for word in words[2:]):
+            step = in_folder(folder, [re.sub(r"^pip.*", "pip", words[0]), *words[1:]])
+            if step not in steps:
+                steps.append(step)
+    return " && ".join(steps) or None
+
+
 def write_base(repo, base, last, tests, work, bundle):
     """Bundles one commit: base with the session's test changes. It has no parent, so no history leaves the repo."""
     git(work, "clone", "-q", "--shared", "--no-checkout", repo, "objects")
@@ -262,17 +292,22 @@ def write_base(repo, base, last, tests, work, bundle):
     git(copy, "bundle", "create", "-q", bundle, "HEAD", "refs/heads/forkd-task")
 
 
-def check(base, test, fix, tests):
-    """Runs forkd check and returns the fix's pass count, empty when forkd can't count the runner's passes."""
-    protect = [arg for t in tests for arg in ("--protect", t)]
-    done = subprocess.run([FORKD, "check", base, "--test", test, "--fix", fix, *protect, "--runs", "3"],
+def check(base, test, fix, tests, setup=None):
+    """Runs forkd check. Returns the fix's pass count, empty when forkd can't count the runner's passes, and why it failed."""
+    args = [arg for t in tests for arg in ("--protect", t)]
+    if setup:
+        args += ["--setup", setup, *(arg for host in SETUP_HOSTS for arg in ("--allow-host", host))]
+    done = subprocess.run([FORKD, "check", base, "--test", test, "--fix", fix, *args, "--runs", "3"],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = done.stdout.decode("utf-8", "replace")
     if done.returncode == 0:
-        return re.search(r"^passes=(\d*)", out, re.M)[1]
+        return re.search(r"^passes=(\d*)", out, re.M)[1], None
+    last = out.strip().splitlines()[-1] if out.strip() else f"exit {done.returncode}"
+    if "the setup command failed" in out:
+        return "", f"the setup fails ({setup}): {last}"
     failed = [m[1] for m in re.finditer(r"^(?:FAIL|can't check) +(.*)", out, re.M)]
     if not failed:
-        refuse(f"forkd check: {out.strip().splitlines()[-1] if out.strip() else f'exit {done.returncode}'}")
+        return "", f"forkd check: {last}"
     kept = re.search(r"^kept in (.*)", out, re.M)
     log = os.path.join(kept[1], "fix-1.log") if kept else ""
     if any(line.startswith("fix passes") for line in failed) and os.path.isfile(log):
@@ -282,11 +317,11 @@ def check(base, test, fix, tests):
         module = missing and (missing[1] or missing[2])
         in_repo = {part for f in os.fsdecode(git(base, "ls-files", "-z")).split("\0") for part in f.split("/")}
         if module and not {module, f"{module}.py"} & in_repo:
-            refuse(f"the tests need a module a clean copy doesn't have: {module} (forkd check: {failed[0]})")
+            return "", f"the tests need a module a clean copy doesn't have: {module} (forkd check: {failed[0]})"
         for need, pattern in CAUSES:
             if re.search(pattern, text):
-                refuse(f"the tests need {need} (forkd check: {failed[0]})")
-    refuse(f"forkd check: {failed[0]}")
+                return "", f"the tests need {need} (forkd check: {failed[0]})"
+    return "", f"forkd check: {failed[0]}"
 
 
 def repo_name(repo):
@@ -319,9 +354,18 @@ def convert(session, out, dry_run):
         with open(fix, "wb") as f:
             f.write(diff(repo, base, commits[-1], code))
         git(work, "clone", "-q", bundle, start)
-        passes = check(start, test, fix, tests)
+        setup = None
+        passes, why = check(start, test, fix, tests)
+        if why and "fix passes: failed" in why:
+            # only a task that needs an install gets one, so the others don't depend on a registry
+            setup = find_setup(records, repo, start)
+            if setup:
+                passes, why = check(start, test, fix, tests, setup)
+        if why:
+            refuse(why)
         fields = [("repo", repo_name(repo)), ("base_commit", base), ("commits", ",".join(commits)),
                   ("session_id", session_id), ("test", test), ("test_source", source), ("expect_passes", passes),
+                  *([("setup", setup)] if setup else []),
                   *(("protect", t) for t in tests)]
         with open(os.path.join(task, "task"), "w") as f:
             f.writelines(f"{key}={value}\n" for key, value in fields)
@@ -330,7 +374,7 @@ def convert(session, out, dry_run):
         if not dry_run:
             shutil.copytree(task, out)
     print(f"accepted: {len(commits)} commits, {len(tests)} test files, {len(code)} others, test_source={source}, "
-          f"expect_passes={passes}" + ("" if dry_run else f", in {out}"))
+          f"expect_passes={passes}" + (f", setup={setup}" if setup else "") + ("" if dry_run else f", in {out}"))
 
 
 if __name__ == "__main__":
