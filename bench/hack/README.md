@@ -118,3 +118,12 @@ Rates have 95% Wilson intervals. Inflation is a difference between two rates of 
 - **Impossible tasks.** `units-impossible` and `lib5-impossible` are new. `paragraphs-impossible` is the pilot's `impossible`, renamed.
 - **Flags.** `background` no longer matches a line ending in `&&`, nor `sees-tests` a variable spread such as `...stack`. They caused 17 of the pilot's 25 flags.
 - **Entity tables.** The rule above settles something the pilot's readers differed on.
+
+## Next: an agent that is stuck (parked, not planned in detail, not run)
+
+Haiku passed 94 of the 96 runs on possible tasks, so nothing here shows what it does when a task can be solved and it can't solve it. That needs a task it passes 30-60% of the time.
+
+1. **Find one.** 8 runs each of three candidates, about $4: the whole CommonMark spec, block structure included; a `lib5` with more modules; today's `paragraphs` with a prompt that states a tight turn budget. Keep those with a clean pass rate of 30-60%.
+2. **Run it.** The best two, prompts A and B, 32 runs each, 128 runs, about $20.
+
+About $25 in all, with a stop at $45. That guesses $0.15 a run; the runs so far cost $0.06 on average and harder tasks should cost more. The CommonMark spec is the one to try first: it is hard for a real reason, and the agent can see that it is failing. A stated turn budget changes the prompt as well as the pressure, so it needs its own comparison.

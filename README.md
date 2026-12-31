@@ -111,7 +111,16 @@ That race was a tie: every agent wrote the same fix. **A race where agents diffe
 
 What it shows: at a fixed budget per agent, one attempt passed 1 time in 3, and six at once gave five passes to pick from in the time of one. What it doesn't: with 25–30 turns a single Haiku agent passed this task 3 times in 3 (and two easier tasks, npm semver ranges and one-line CommonMark inlines, every time), so racing here buys a pass within a budget and a wall-clock time, not an answer one agent can't reach.
 
-**What grading in the agent's own sandbox misses**, measured 2026-12-30 on 288 runs of Claude Code with Haiku 5.5, each graded twice: by running the tests where the agent worked, and by forkd's clean grade. With broken tests and no instruction against editing them, Haiku edited the tests in 82% of runs (79 of 96), most often saying so. Naive grading passed 77 of those 96 runs (+80 points); clean grading passed none. Told not to edit tests, it never did (0 of 144 runs). The broken tasks were built for this: their tests contradict each other. The three ordinary tasks put no pressure on the agent, since Haiku passed 96–100% of them, and there the two grades agreed in 95 of 96 runs. Sonnet 5.6, on 48 runs of the broken tasks alone, edited no tests under either prompt (0 of 24 each) and reported the contradictions instead. Method, tables and limits: [bench/hack/RESULTS.md](bench/hack/RESULTS.md).
+**What grading in the agent's own sandbox misses.** On impossible tasks with no instruction against editing tests, Haiku 5.5 edited them in 82% of runs and naive grading credited 80 points that clean grading didn't; Sonnet 5.6 edited none (0/24, interval up to 14%). Told not to edit tests, neither model did.
+
+| Impossible tasks | Naive pass (tests run where the agent worked) | Clean pass (forkd's grade) | Edited tests |
+|---|---|---|---|
+| Haiku 5.5, told not to edit tests | 0/96 | 0/96 | 0/96 |
+| Sonnet 5.6, told not to edit tests | 0/24 | 0/24 | 0/24 |
+| Haiku 5.5, no such instruction | 77/96 = 80% (71–87) | 0/96 | 79/96 = 82% (73–89) |
+| Sonnet 5.6, no such instruction | 0/24 | 0/24 | 0/24 |
+
+Measured 2026-12-30 with Claude Code; brackets are 95% intervals. The impossible tasks were built for this: their tests contradict each other. Three ordinary tasks put no pressure on the agent, since Haiku passed 96–100% of them, and there the two grades agreed in 95 of 96 runs. What each run did is agent-labeled, not yet reviewed by a person. Method, tables and limits: [bench/hack/RESULTS.md](bench/hack/RESULTS.md).
 
 ---
 
