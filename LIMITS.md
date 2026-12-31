@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated 2026-12-30: every entry read against the code, and the ones it no longer matches ticked or reworded. All of "Fix first" is done.
+Last updated 2026-12-31 (traces to tasks added); on 2026-12-30 every entry was read against the code, and the ones it no longer matches ticked or reworded. All of "Fix first" is done.
 
 ## Fix first
 
@@ -309,6 +309,15 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **It replaces `<sandbox>.grade`**, also if you made a sandbox of that name yourself.
 - [ ] **A plain fork of a sandbox is graded from the fork on.** A protected test rewritten before the fork is part of its start. `fork --same-start`, which the Python API uses, grades from the source's own start.
 - [ ] What `race`'s grade doesn't catch, this one doesn't either (forged summaries, a patched `assert`; see `forkd race`).
+
+## Traces to tasks (`python/trace_to_task.py`)
+
+- [ ] **Sessions without tests are refused** ("the commits change no tests"), and so are those that ran before their tests were written. Model-written tests would unlock these; they would need their own check that they test the request and not just the fix.
+- [ ] **Commits are matched by branch and author time only.** Two sessions on one branch at the same time each get the other's commits, and so does a session during which someone else's commits were made.
+- [ ] **One session is one task**, on the branch most of its records name. A long session gives a large fix whose first request may cover only part of it, and work on its other branches is ignored.
+- [ ] **Nothing is installed.** The task's repo has only committed files and the check has no network, so tests that import a package the guest lacks are refused.
+- [ ] **Only pytest, `node --test` and test scripts run directly are recognised.** Another runner (vitest, jest, `make test`) is ignored and the command is guessed. The runner's own options are dropped.
+- [ ] **Nothing looks for private data** in the prompt, the patch or the repo's files. Read a task before sharing it.
 
 ## Python API (`python/forkd.py`)
 

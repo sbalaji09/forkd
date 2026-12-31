@@ -65,7 +65,10 @@ grade-test: forkd forkd-core
 py-test: forkd forkd-core
 	tests/py/run.sh
 
-.PHONY: disk-test grade-test py-test escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test check-test handoff-test persist-test idle-test
+trace-test: forkd forkd-core
+	tests/trace/run.sh
+
+.PHONY: trace-test disk-test grade-test py-test escape-test mcp-test keep-test create-test deps-test race-test merge-test tree-test check-test handoff-test persist-test idle-test
 
 bench: forkd forkd-core
 	bench/run.py

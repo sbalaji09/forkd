@@ -27,4 +27,5 @@ sh -n tests/escape/run.sh
 sh -n tests/disk/run.sh
 sh -n tests/grade/run.sh
 sh -n tests/py/run.sh
-python3 -m py_compile bench/run.py tests/mcp/compare.py python/forkd.py
+sh -n tests/trace/run.sh
+python3 -m py_compile bench/run.py tests/mcp/compare.py python/forkd.py python/trace_to_task.py tests/trace/sessions.py

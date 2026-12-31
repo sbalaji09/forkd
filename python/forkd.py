@@ -16,6 +16,7 @@ import os
 import secrets as random
 import selectors
 import subprocess
+import tempfile
 import time
 
 FORKD = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "forkd")
@@ -40,6 +41,21 @@ class Env:
         self._name = f"env-{random.token_hex(4)}"
         self._episodes = 0
         self._start = None  # what setup left, shared with this Env's forks: {"sandbox", "checkpoint", "envs"}
+        self._unpacked = None  # from_task's copy of the repo, deleted with the last Env that holds it
+
+    @classmethod
+    def from_task(cls, task, **settings) -> Env:
+        """An Env for a folder trace_to_task.py wrote. settings are Env's other arguments, such as setup."""
+        with open(os.path.join(task, "task")) as f:
+            fields = [line.rstrip("\n").split("=", 1) for line in f]
+        values = dict(fields)
+        unpacked = tempfile.TemporaryDirectory(prefix="forkd-task.")
+        repo = os.path.join(unpacked.name, "repo")
+        subprocess.run(["git", "clone", "-q", os.path.join(task, "base.bundle"), repo], check=True)
+        env = cls(repo, values["test"], protect=[value for key, value in fields if key == "protect"],
+                  expect_passes=int(values["expect_passes"]) if values["expect_passes"] else None, **settings)
+        env._unpacked = unpacked
+        return env
 
     def reset(self) -> str:
         """Starts an episode: a new sandbox from the repo, or from what setup left. Returns its name."""
@@ -89,7 +105,7 @@ class Env:
             env = Env(self.repo, self.test, setup=self.setup, protect=self.protect, expect_passes=self.expect_passes,
                       allow_hosts=self.allow_hosts, secrets=self.secrets, timeout=self.timeout)
             env.sandbox = name
-            env._start = self._start
+            env._start, env._unpacked = self._start, self._unpacked
             if self._start:
                 self._start["envs"] += 1
             envs.append(env)

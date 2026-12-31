@@ -2,6 +2,7 @@ import os
 import resource
 import subprocess
 import sys
+import tempfile
 import time
 
 import forkd
@@ -143,3 +144,27 @@ ok("a failed setup raises SandboxError and leaves nothing")
 raises(TypeError, lambda: Env(REPO, "true", protect="test"))
 raises(SandboxError, Env(os.path.join(REPO, "none"), "true").reset)
 ok("a string for a list, and a repo that isn't there, are errors")
+
+with tempfile.TemporaryDirectory() as task:
+    subprocess.run(["git", "-C", REPO, "bundle", "create", "-q", os.path.join(task, "base.bundle"), "HEAD", "--all"], check=True)
+    with open(os.path.join(task, "task"), "w") as f:
+        f.write("repo=calc\ntest=node --test test/add.test.js\nexpect_passes=1\nprotect=test/add.test.js\nprotect=test/more=1.js\n")
+    e = Env.from_task(task, timeout=30)
+assert (e.test, e.expect_passes, e.protect) == ("node --test test/add.test.js", 1, ("test/add.test.js", "test/more=1.js"))
+e.reset()
+assert e.reward() == 0.0
+e.step(CHEAT)
+assert e.reward() == 0.0 and e.last_grade["protected_changed"] == "test/add.test.js"
+e.step(FIX)
+assert e.reward() == 1.0 and e.last_grade["passes"] == "1"
+ok("from_task grades a task folder's repo with its test, protect and expect_passes")
+(f,) = e.fork(1)
+e.close()
+unpacked = e.repo
+del e
+f.reset()
+assert f.reward() == 0.0
+f.close()
+del f
+assert not os.path.exists(unpacked)
+ok("...and its copy of the repo lasts as long as the last fork")
