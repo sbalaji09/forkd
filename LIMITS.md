@@ -317,6 +317,8 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **One session is one task**, on the branch most of its records name. A long session gives a large fix whose first request may cover only part of it, and work on its other branches is ignored.
 - [ ] **Nothing is installed.** The task's repo has only committed files and the check has no network, so tests that import a package the guest lacks are refused.
 - [ ] **Only pytest, `node --test` and test scripts run directly are recognised.** Another runner (vitest, jest, `make test`) is ignored and the command is guessed. The runner's own options are dropped.
+- [ ] **A request typed as a slash command's arguments is skipped** with the command, so the next message becomes the prompt.
+- [ ] **A change to test data alone is refused**, though an unchanged test file may read it, and `node --test` takes `[id].test.js` for a pattern and runs nothing, so `start fails` refuses it.
 - [ ] **Nothing looks for private data** in the prompt, the patch or the repo's files. Read a task before sharing it.
 
 ## Python API (`python/forkd.py`)

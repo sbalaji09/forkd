@@ -8,7 +8,7 @@ The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 2. **Commits.** Those on the session's branch (the one most of its records name), following first parents, whose author time is inside the session. Base is the parent of the first; the fix is the diff from base to the last. The session's own edits are not replayed: the commits are what the user kept.
 3. **Request.** The first message a person sent goes to `prompt.txt`. Commands, their output, tool results and injected text are skipped. Text the person pasted counts, since many requests are pasted whole.
 4. **Split.** Files under `test/` or `tests/`, `test_*.py`, `*_test.py`, `*.test.*` and `*.spec.*` are tests. The task's base is the original base plus the test changes, `fix.patch` is the rest, and `--protect` names the test files.
-5. **Test command.** The runner the session used most on those files (`pytest`, `node --test`, or a test script run directly), given only those files. Its other options are dropped, and so are environment variables except `PYTHONPATH`, which could hold a key. If it ran none, the command is guessed from the file names and marked `test_source=guessed`.
+5. **Test command.** The runner the session used most on those files (`pytest`, `node --test`, or a test script run directly), given only those files, in the folder it ran in. Its other options are dropped, and so are environment variables except `PYTHONPATH`, which could hold a key. If it ran none, the command is guessed from the file names and marked `test_source=guessed`.
 6. **Check.** `forkd check` runs on a clone of the task's own bundle, 3 runs each way, no network. Its pass count becomes `expect_passes`.
 
 ## The folder
@@ -21,11 +21,12 @@ The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 
 - no working directory, or it is gone, or not a git repo; the branch is gone
 - no commits on the branch during the session, or the first one has no parent
+- commits from another time between the session's, or a merge: the fix would hold work the session didn't do
 - uncommitted changes in the files the commits touch
 - the commits change no tests, or only tests
 - no request from a person
 - no way to run the tests
-- `forkd check` fails: its reason, or "network", "a GPU" or "packages" when the test log shows the fixed code failing for lack of one
+- `forkd check` fails: its reason, or the network, GPU or module that the test log shows the fixed code failing without
 
 ## What it can't do
 

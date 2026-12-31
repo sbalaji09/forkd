@@ -4,7 +4,7 @@
 usage: python/trace_to_task.py SESSION.jsonl [--out DIR] [--dry-run]
 
 Sessions are in ~/.claude/projects/. DIR is ./task-<start of the session id> by default and must not exist.
---dry-run does everything, forkd check included, but keeps nothing.
+--dry-run does everything, forkd check included, but writes no task. forkd check keeps its logs either way.
 """
 
 import argparse
@@ -23,16 +23,16 @@ import tempfile
 from forkd import FORKD
 
 # text Claude Code puts in a person's message, and messages that are only a command, its output or a notice
-INJECTED = re.compile(r"<(system-reminder|ide_opened_file|ide_selection|browser_instruction)\b.*?</\1>", re.S)
+INJECTED = re.compile(r"<(system-reminder|ide_opened_file|ide_selection|browser_instruction)\b.*?</\1\b[^>]*>", re.S)
 NOT_A_REQUEST = re.compile(r"<(command-|local-command-|bash-|task-notification)|\[Request interrupted")
 
 # why a test fails in a clean copy without network, from its log
 CAUSES = [
-    ("a module a clean copy doesn't have", r"No module named|Cannot find (module|package) '[^./]"),
     ("network", r"ENOTFOUND|EAI_AGAIN|ENETUNREACH|ECONNREFUSED|getaddrinfo|[Cc]ould not resolve host|name resolution|"
                 r"Network is unreachable"),
-    ("a GPU", r"CUDA|nvidia-smi|MPS backend|No GPU"),
+    ("a GPU", r"CUDA is not available|not compiled with CUDA|No CUDA GPUs|nvidia-smi: (command )?not found"),
 ]
+MISSING_MODULE = re.compile(r"No module named '([\w]+)|Cannot find (?:module|package) '([^./'][^/']*)")
 
 
 def refuse(why):
@@ -40,7 +40,9 @@ def refuse(why):
 
 
 def git(repo, *args, stdin=None, env=None):
-    done = subprocess.run(["git", "-C", repo, *args], input=stdin, capture_output=True, env={**os.environ, **(env or {})})
+    done = subprocess.run(["git", "-C", repo, *args], input=stdin, capture_output=True,
+                          # without it git status rewrites the index of a repo the user may be working in
+                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", **(env or {})})
     if done.returncode != 0:
         raise RuntimeError(f"git {args[0]}: {os.fsdecode(done.stderr).strip()}")
     return done.stdout
@@ -53,7 +55,8 @@ def git_line(repo, *args, **more):
 def diff(repo, base, last, paths):
     # spelled out, since the user's git config can change what a diff looks like
     return git(repo, "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
-               "--src-prefix=a/", "--dst-prefix=b/", base, last, "--", *(f":(top,literal){p}" for p in paths))
+               "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--inter-hunk-context=0", "--submodule=short",
+               base, last, "--", *(f":(top,literal){p}" for p in paths))
 
 
 def read_session(path):
@@ -110,9 +113,15 @@ def find_commits(records, repo):
     times = [datetime.datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00")).timestamp()
              for r in records if r.get("timestamp")]
     rows = [line.split() for line in log.splitlines()]
-    rows = [row for row in rows if int(min(times)) <= int(row[1]) <= max(times)][::-1]
-    if not rows:
+    inside = [i for i, row in enumerate(rows) if int(min(times)) <= int(row[1]) <= max(times)]
+    if not inside:
         refuse("no commits on the session's branch while it ran")
+    rows = rows[inside[0]:inside[-1] + 1][::-1]
+    # the fix is one diff over all of rows, so what others did in between would be in it
+    if len(rows) != len(inside):
+        refuse("commits from another time are mixed in with the session's")
+    if any(len(row) > 3 for row in rows):
+        refuse("the session's commits include a merge, which brings in other work")
     if len(rows[0]) < 3:
         refuse("the session's first commit has no parent to start from")
     return [row[0] for row in rows], rows[0][2]
@@ -137,8 +146,8 @@ def split_fix(repo, base, last):
     return tests, code
 
 
-def session_commands(records):
-    """Every simple command the session gave Bash, as words."""
+def session_commands(records, repo):
+    """Every simple command the session gave Bash, as words, and the folder of the repo it ran in."""
     for r in records:
         content = (r.get("message") or {}).get("content")
         if r.get("type") != "assistant" or not isinstance(content, list):
@@ -146,21 +155,34 @@ def session_commands(records):
         for block in content:
             if block.get("type") != "tool_use" or block.get("name") != "Bash":
                 continue
+            folder = r.get("cwd") or repo
             for part in re.split(r"&&|\|\||[;|\n]", block["input"].get("command", "")):
                 try:
                     words = shlex.split(re.sub(r"\d?>+\s*&?\S+", "", part))
                 except ValueError:
                     continue  # a piece of a quoted string or a heredoc
-                if words:
-                    yield words
+                if words[:1] == ["cd"] and len(words) == 2:
+                    folder = os.path.join(folder, words[1])
+                elif words:
+                    inside = os.path.relpath(folder, repo)
+                    # outside the repo is most often another copy of it
+                    yield words, "." if inside.startswith("..") else inside
 
 
-def names_a_test(args, files, repo):
+def names_a_test(args, files, folder):
     """Whether a runner given args runs one of files: by name, folder or pattern, or because args name no path."""
-    paths = [os.path.normpath(a.split("::")[0].removeprefix(repo + "/")) for a in args
-             if not a.startswith("-") and ("/" in a or "." in a or any(f.startswith(a + "/") for f in files))]
-    return not paths or any(p == "." or f == p or f.startswith(p + "/") or f.endswith("/" + p) or fnmatch.fnmatch(f, p)
-                            for p in paths for f in files)
+    paths = [os.path.normpath(a.split("::")[0]) for a in args if not a.startswith("-") and
+             ("/" in a or "." in a or any(f.startswith(os.path.normpath(os.path.join(folder, a)) + "/") for f in files))]
+    if not paths:
+        return folder == "." or any(f.startswith(folder + "/") for f in files)
+    # an absolute path is matched by how it ends, since it can be in another copy of the repo
+    return any(f == p or p == "." or f.startswith(p + "/") or p.endswith("/" + f) or fnmatch.fnmatch(f, p)
+               for p in (p if os.path.isabs(p) else os.path.normpath(os.path.join(folder, p)) for p in paths) for f in files)
+
+
+def in_folder(folder, words, files=()):
+    command = shlex.join([*words, *(os.path.relpath(f, folder) for f in files)])
+    return command if folder == "." else f"cd {shlex.quote(folder)} && {command}"
 
 
 def find_test_command(records, repo, last, tests):
@@ -170,38 +192,38 @@ def find_test_command(records, repo, last, tests):
     python = [t for t in present if fnmatch.fnmatch(os.path.basename(t), "test_*.py") or t.endswith("_test.py")]
     script = [t for t in present if re.search(r"\.[cm]?[jt]sx?$", t)]
     script = [t for t in script if re.search(r"\.(test|spec)\.", os.path.basename(t))] or script
-    pytest = shlex.join(["python3", "-m", "pytest", *python])
-    node = shlex.join(["node", "--test", *script])
+    pytest, node = ["python3", "-m", "pytest"], ["node", "--test"]
 
     ran = collections.Counter()
-    for words in session_commands(records):
-        pythonpath = ""
-        while words and re.match(r"\w+=", words[0]):
+    for words, folder in session_commands(records, repo):
+        pythonpath = []
+        while words and (words[0] == "env" or re.match(r"\w+=", words[0])):
             # other variables are dropped: they can hold a key, and the task is meant to be shared
-            if re.fullmatch(r"PYTHONPATH=[\w.][\w./:-]*", words[0]):
-                pythonpath = words[0] + " "
+            if re.fullmatch(r"PYTHONPATH=[\w.-][\w./-]*(:[\w.-][\w./-]*)*", words[0]):
+                pythonpath = ["env", words[0]]
             words = words[1:]
         programs = [os.path.basename(w) for w in words]
         at = programs.index("pytest") if "pytest" in programs else -1
         if python and (at == 0 or at > 0 and words[at - 1] in ("-m", "run")):
-            if names_a_test(words[at + 1:], python, repo):
-                ran[pythonpath + pytest] += 1
+            if names_a_test(words[at + 1:], python, folder):
+                ran[in_folder(folder, pythonpath + pytest, python)] += 1
         elif script and programs[:1] == ["node"] and "--test" in words:
-            if names_a_test(words[words.index("--test") + 1:], script, repo):
-                ran[node] += 1
-        elif programs[:1] and re.fullmatch(r"sh|bash|node|python[\d.]*", programs[0]) and len(words) > 1:
-            path = os.path.normpath(words[1].removeprefix(repo + "/"))
-            if path in present:
-                ran[pythonpath + shlex.join([re.sub(r"^python.*", "python3", programs[0]), path])] += 1
-        elif words and os.path.normpath(words[0].removeprefix(repo + "/")) in present:
-            ran[shlex.join(["./" + os.path.normpath(words[0].removeprefix(repo + "/"))])] += 1
+            if names_a_test(words[words.index("--test") + 1:], script, folder):
+                ran[in_folder(folder, node, script)] += 1
+        elif words:
+            shell = re.fullmatch(r"sh|bash|node|python[\d.]*", programs[0]) and len(words) > 1
+            path = os.path.normpath(os.path.join(folder, words[1] if shell else words[0]))
+            if path.removeprefix(repo + "/") in present:
+                path = os.path.relpath(path.removeprefix(repo + "/"), folder)
+                ran[in_folder(folder, [*pythonpath, re.sub(r"^python.*", "python3", programs[0]), path] if shell
+                              else [os.path.join(".", path)])] += 1
     if ran:
         return ran.most_common(1)[0][0], "session"
     if python:
-        return pytest, "guessed"
+        return in_folder(".", pytest, python), "guessed"
     if script:
-        return node, "guessed"
-    refuse("no way to run the changed tests: the session ran none, and they are neither Python nor JavaScript")
+        return in_folder(".", node, script), "guessed"
+    refuse("none of the changed test files can be run on its own")
 
 
 def write_base(repo, base, last, tests, work, bundle):
@@ -234,6 +256,11 @@ def check(base, test, fix, tests):
     if any(line.startswith("fix passes") for line in failed) and os.path.isfile(log):
         with open(log, encoding="utf-8", errors="replace") as f:
             text = f.read()
+        missing = MISSING_MODULE.search(text)
+        module = missing and (missing[1] or missing[2])
+        in_repo = {part for f in os.fsdecode(git(base, "ls-files", "-z")).split("\0") for part in f.split("/")}
+        if module and not {module, f"{module}.py"} & in_repo:
+            refuse(f"the tests need a module a clean copy doesn't have: {module} (forkd check: {failed[0]})")
         for need, pattern in CAUSES:
             if re.search(pattern, text):
                 refuse(f"the tests need {need} (forkd check: {failed[0]})")
@@ -246,7 +273,8 @@ def repo_name(repo):
     except RuntimeError:
         url = ""
     # a URL can carry a token, and a path says where the user keeps things
-    return re.sub(r"://[^/@]*@", "://", url) if re.match(r"\w+://|[\w.-]+@[\w.-]+:", url) else os.path.basename(repo)
+    return re.sub(r"://[^/]*@", "://", re.split(r"[?#]", url)[0]) if re.match(r"(https?|ssh)://|[\w.-]+@[\w.-]+:", url) \
+        else os.path.basename(repo)
 
 
 def convert(session, out, dry_run):
@@ -275,7 +303,7 @@ def convert(session, out, dry_run):
                   *(("protect", t) for t in tests)]
         with open(os.path.join(task, "task"), "w") as f:
             f.writelines(f"{key}={value}\n" for key, value in fields)
-        with open(os.path.join(task, "prompt.txt"), "w") as f:
+        with open(os.path.join(task, "prompt.txt"), "w", encoding="utf-8", errors="replace") as f:
             f.write(prompt)
         if not dry_run:
             shutil.copytree(task, out)
@@ -289,4 +317,6 @@ if __name__ == "__main__":
     parser.add_argument("--out")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if not os.path.isfile(args.session):
+        parser.error(f"no session file {args.session}")
     convert(args.session, args.out, args.dry_run)

@@ -70,7 +70,7 @@ commit("valid", "08", {"old.txt": None})
 commit("valid", "10", {"test/add.test.js": TEST})
 commit("valid", "11", {"src.js": FIXED})
 commit("valid", "18", {"src.js": FIXED + "// later\n"})
-git("valid", "remote", "add", "origin", "https://user:token@example.com/me/calc.git")
+git("valid", "remote", "add", "origin", "https://user:to@ken@example.com/me/calc.git?private_token=abc")
 session("valid",
         person("<command-name>/clear</command-name>\n<command-message>clear</command-message>", origin=None),
         person("<local-command-stdout>done</local-command-stdout>", origin=None),
@@ -119,5 +119,41 @@ repo("network", {"src.js": BUG})
 commit("network", "10", {"src.js": FIXED, "test/net.test.js":
        "require('node:test')('net', async () => { require('../src'); await require('node:dns/promises').lookup('example.com'); });\n"})
 session("network", ASK, ran("node --test"))
+
+PYBUG, PYFIXED = "def add(a, b): return a - b\n", "def add(a, b): return a + b\n"
+PYTEST = "from calc import add\n\ndef test_add(): assert add(2, 3) == 5\n"
+
+repo("folder", {"backend/calc.py": PYBUG, ".gitignore": "__pycache__/\n.pytest_cache/\n"})
+commit("folder", "10", {"backend/calc.py": PYFIXED, "backend/tests/test_calc.py": PYTEST})
+git("folder", "remote", "add", "origin", "file:///Users/someone/private/calc.git")
+git("folder", "config", "diff.context", "0")
+session("folder", person("fix add \ud83d"), ran("cd backend && env PYTHONPATH=. KEY=k pytest tests/test_calc.py"),
+        ran("cd backend && env PYTHONPATH=. pytest -q"), ran("PYTHONPATH=.:/Users/someone/lib pytest backend/tests"))
+
+repo("mixed", {"src.js": BUG})
+commit("mixed", "10", {"test/add.test.js": TEST})
+commit("mixed", "07", {"other.js": "// older work\n"})
+commit("mixed", "11", {"src.js": FIXED})
+session("mixed", ASK, ran("node --test"))
+
+repo("merge", {"src.js": BUG})
+git("merge", "checkout", "-qb", "other")
+commit("merge", "07", {"other.js": "// older work\n"})
+git("merge", "checkout", "-q", "main")
+commit("merge", "10", {"src.js": FIXED, "test/add.test.js": TEST})
+git("merge", "merge", "-q", "--no-ff", "-m", "merge", "other", GIT_AUTHOR_DATE="2026-01-01T11:00:00Z")
+session("merge", ASK, ran("node --test"))
+
+repo("cuda", {"src.js": BUG})
+commit("cuda", "10", {"src.js": FIXED, "test/cuda.test.js": "require('node:test')('names the CUDA backend', () => { throw new Error('no'); });\n"})
+session("cuda", ASK, ran("node --test"))
+
+repo("module", {"calc.py": PYBUG})
+commit("module", "10", {"calc.py": PYFIXED, "test_calc.py": "import nosuchmodule\n" + PYTEST})
+session("module", ASK, ran("pytest"))
+
+repo("data", {"src.js": BUG, "test/run.test.js": TEST})
+commit("data", "10", {"src.js": FIXED, "test/cases.json": "[]\n"})
+session("data", ASK, ran("node --test"))
 
 session("gone", ASK, ran("node --test"))

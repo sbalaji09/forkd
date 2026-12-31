@@ -20,10 +20,12 @@ result() { said=$(cat "$WORK/$1.said") rc=$(cat "$WORK/$1.rc") written=$([ -e "$
 field() { sed -n "s/^$2=//p" "$WORK/$1.task/task"; }
 refused() { result "$2"; check "$1" "$said $rc $written" "refused: $3 1 "; }
 
-before=$(git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref)
+touch "$WORK/valid/src.js" # git status would now rewrite the index
+state() { git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref; shasum "$WORK/valid/.git/index"; }
+before=$(state)
 # each has its own sandboxes and output, so they run at once
 JOBS=
-for name in valid guessed nocommits passing onlytests notests dirty network gone; do convert $name $name & JOBS="$JOBS $!"; done
+for name in valid guessed folder nocommits passing onlytests notests dirty network cuda module data mixed merge gone; do convert $name $name & JOBS="$JOBS $!"; done
 convert valid dry --dry-run & JOBS="$JOBS $!"
 wait $JOBS
 
@@ -47,7 +49,7 @@ git clone -q "$WORK/valid.task/base.bundle" "$WORK/clone"
 check "the bundle has the bug and the new test, and no history" \
     "$(cat "$WORK/clone/src.js") $(ls "$WORK/clone/test") $(git -C "$WORK/clone" rev-list --all --count)" \
     "module.exports.add = (a, b) => a - b; add.test.js 1"
-check "the user's repo is untouched" "$(git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref)" "$before"
+check "the user's repo is untouched" "$(state)" "$before"
 ./forkd check "$WORK/clone" --test "$(field valid test)" --fix "$WORK/valid.task/fix.patch" --protect test/add.test.js --runs 1 > "$WORK/out" 2>&1
 check "the folder alone passes forkd check" "$? $(grep '^passes=' "$WORK/out")" "0 passes=2"
 convert valid valid
@@ -59,6 +61,12 @@ result guessed
 check "gets a guessed command" "$rc $(field guessed test_source) $(field guessed test) $(field guessed expect_passes)" \
     "0 guessed python3 -m pytest tests/test_calc.py 1"
 
+echo "a session that ran its tests in a folder of the repo"
+result folder
+check "its command runs there, with only a PYTHONPATH inside the repo" "$rc $(field folder test_source) $(field folder test)" \
+    "0 session cd backend && env PYTHONPATH=. python3 -m pytest tests/test_calc.py"
+check "a remote that is a path on this Mac is not written down" "$(field folder repo) $(grep -c /Users "$WORK/folder.task/task")" "folder 0"
+
 echo "refusals"
 refused "no commits" nocommits "no commits on the session's branch while it ran"
 refused "tests that pass without the fix" passing "forkd check: start fails: passed 3 of 3 runs"
@@ -66,6 +74,11 @@ refused "only tests changed" onlytests "the commits change only tests"
 refused "no tests changed" notests "the commits change no tests"
 refused "uncommitted changes" dirty "uncommitted changes in files the session committed"
 refused "no repo" gone "the session's working directory is gone"
+refused "older work between the session's commits" mixed "commits from another time are mixed in with the session's"
+refused "a merge" merge "the session's commits include a merge, which brings in other work"
+refused "only test data changed" data "none of the changed test files can be run on its own"
+refused "a failing test that only mentions CUDA" cuda "forkd check: fix passes: failed 3 of 3 runs"
+refused "a module the guest lacks" module "the tests need a module a clean copy doesn't have: nosuchmodule (forkd check: fix passes: failed 3 of 3 runs)"
 result network
 check "a test that needs the network" "${said%% (*} $rc" "refused: the tests need network 1"
 check "no sandbox is left" "$(ls "$FORKD_HOME/sandboxes")" ""
