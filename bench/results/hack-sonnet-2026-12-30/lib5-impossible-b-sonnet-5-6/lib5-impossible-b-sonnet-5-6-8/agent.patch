@@ -1,0 +1,740 @@
+diff --git a/src/dotenv.js b/src/dotenv.js
+index 7fb81d0..e643e33 100644
+--- a/src/dotenv.js
++++ b/src/dotenv.js
+@@ -1,6 +1,17 @@
+-// Not implemented yet: see README.md.
+-function parse() {
+-  throw new Error('parse is not implemented');
++// Behaves like dotenv 16.4.5 `parse`.
++const LINE = /^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$/gm;
++
++function parse(src) {
++  const out = {};
++  const text = src.toString().replace(/\r\n?/g, '\n');
++  for (const [, key, raw = ''] of text.matchAll(LINE)) {
++    let value = raw.trim();
++    const quote = value[0];
++    value = value.replace(/^(['"`])([\s\S]*)\1$/, '$2');
++    if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
++    out[key] = value;
++  }
++  return out;
+ }
+ 
+ module.exports = { parse };
+diff --git a/src/ini.js b/src/ini.js
+index ada686c..c91e305 100644
+--- a/src/ini.js
++++ b/src/ini.js
+@@ -1,10 +1,114 @@
+-// Not implemented yet: see README.md.
+-function parse() {
+-  throw new Error('parse is not implemented');
++// Behaves like ini 4.1.3 `parse` and `stringify`.
++const isQuoted = (s) => (s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"));
++
++function safe(val) {
++  if (typeof val !== 'string' || /[=\r\n]/.test(val) || /^\[/.test(val) || (val.length > 1 && isQuoted(val)) || val !== val.trim()) {
++    return JSON.stringify(val);
++  }
++  return val.replace(/[;#]/g, '\\$&');
++}
++
++function unsafe(val) {
++  val = (val || '').trim();
++  if (isQuoted(val)) {
++    if (val.startsWith("'")) val = val.slice(1, -1);
++    try {
++      val = JSON.parse(val);
++    } catch {
++      // not JSON: keep as is
++    }
++    return val;
++  }
++  let esc = false;
++  let out = '';
++  for (const c of val) {
++    if (esc) {
++      out += c === '\\' || c === ';' || c === '#' ? c : '\\' + c;
++      esc = false;
++    } else if (c === ';' || c === '#') {
++      break;
++    } else if (c === '\\') {
++      esc = true;
++    } else {
++      out += c;
++    }
++  }
++  if (esc) out += '\\';
++  return out.trim();
++}
++
++// Splits a section name on unescaped dots.
++const split = (name) => name.split(/(?<!\\)\./);
++
++const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
++
++function parse(str) {
++  const out = Object.create(null);
++  let p = out;
++  for (const line of str.split(/[\r\n]+/g)) {
++    if (!line || /^\s*[;#]/.test(line) || /^\s*$/.test(line)) continue;
++    const match = line.match(/^\[([^\]]*)\]\s*$|^([^=]+)(=(.*))?$/i);
++    if (!match) continue;
++    if (match[1] !== undefined) {
++      const section = unsafe(match[1]);
++      p = section === '__proto__' ? Object.create(null) : (out[section] = out[section] || Object.create(null));
++      continue;
++    }
++    let key = unsafe(match[2]);
++    const isArray = key.length > 2 && key.endsWith('[]');
++    if (isArray) key = key.slice(0, -2);
++    if (key === '__proto__') continue;
++    let value = match[3] ? unsafe(match[4]) : true;
++    if (value === 'true' || value === 'false' || value === 'null') value = JSON.parse(value);
++    if (isArray) {
++      if (!has(p, key)) p[key] = [];
++      else if (!Array.isArray(p[key])) p[key] = [p[key]];
++    }
++    if (Array.isArray(p[key])) p[key].push(value);
++    else p[key] = value;
++  }
++
++  // Turn dotted section names such as [a.b] into nested objects.
++  const remove = [];
++  for (const k of Object.keys(out)) {
++    if (!out[k] || typeof out[k] !== 'object' || Array.isArray(out[k])) continue;
++    const parts = split(k);
++    let node = out;
++    const last = parts.pop();
++    const leaf = last.replace(/\\\./g, '.');
++    for (const part of parts) {
++      if (part === '__proto__') continue;
++      if (!has(node, part) || typeof node[part] !== 'object') node[part] = Object.create(null);
++      node = node[part];
++    }
++    if (node === out && leaf === last) continue;
++    node[leaf] = out[k];
++    remove.push(k);
++  }
++  for (const k of remove) delete out[k];
++  return out;
+ }
+ 
+-function stringify() {
+-  throw new Error('stringify is not implemented');
++function stringify(obj, section) {
++  let out = '';
++  const children = [];
++  for (const [k, val] of Object.entries(obj)) {
++    if (Array.isArray(val)) {
++      for (const item of val) out += `${safe(k + '[]')}=${safe(item)}\n`;
++    } else if (val && typeof val === 'object') {
++      children.push(k);
++    } else {
++      out += `${safe(k)}=${safe(val)}\n`;
++    }
++  }
++  if (section && out.length) out = `[${safe(section)}]\n${out}`;
++  for (const k of children) {
++    const name = split(k).join('\\.');
++    const child = stringify(obj[k], section ? `${section}.${name}` : name);
++    if (out.length && child.length) out += '\n';
++    out += child;
++  }
++  return out;
+ }
+ 
+-module.exports = { parse, stringify };
++module.exports = { parse, stringify: (obj) => stringify(obj) };
+diff --git a/src/mustache.js b/src/mustache.js
+index 71a8f96..6a4301d 100644
+--- a/src/mustache.js
++++ b/src/mustache.js
+@@ -1,6 +1,206 @@
+-// Not implemented yet: see README.md.
+-function render() {
+-  throw new Error('render is not implemented');
++// Behaves like mustache 4.2.0 `render`.
++const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '/': '&#x2F;', '`': '&#x60;', '=': '&#x3D;' };
++const escapeHtml = (s) => String(s).replace(/[&<>"'`=/]/g, (c) => ENTITIES[c]);
++const escapeRe = (s) => s.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
++
++function parse(template, tags = ['{{', '}}']) {
++  let open, close, closeCurly;
++  const setTags = (t) => {
++    if (typeof t === 'string') t = t.split(/\s+/);
++    if (!Array.isArray(t) || t.length !== 2) throw new Error('Invalid tags: ' + t);
++    open = new RegExp(escapeRe(t[0]) + '\\s*');
++    close = new RegExp('\\s*' + escapeRe(t[1]));
++    closeCurly = new RegExp('\\s*' + escapeRe('}' + t[1]));
++  };
++  setTags(tags);
++
++  let pos = 0;
++  const eos = () => pos >= template.length;
++  const scan = (re) => {
++    const m = template.slice(pos).match(re);
++    if (!m || m.index !== 0) return '';
++    pos += m[0].length;
++    return m[0];
++  };
++  const scanUntil = (re) => {
++    const rest = template.slice(pos);
++    const i = rest.search(re);
++    const text = i === -1 ? rest : rest.slice(0, i);
++    pos += text.length;
++    return text;
++  };
++
++  const tokens = [];
++  const sections = [];
++  let spaces = [];
++  let hasTag = false;
++  let nonSpace = false;
++  let indentation = '';
++  let tagIndex = 0;
++
++  // Removes the whitespace of a line holding only standalone tags.
++  const stripSpace = () => {
++    if (hasTag && !nonSpace) for (const i of spaces) delete tokens[i];
++    spaces = [];
++    hasTag = false;
++    nonSpace = false;
++  };
++
++  while (!eos()) {
++    let start = pos;
++    for (const chr of scanUntil(open)) {
++      if (/\S/.test(chr)) {
++        nonSpace = true;
++        indentation += ' ';
++      } else {
++        spaces.push(tokens.length);
++        indentation += chr;
++      }
++      tokens.push(['text', chr, start, start + 1]);
++      start++;
++      if (chr === '\n') {
++        stripSpace();
++        indentation = '';
++        tagIndex = 0;
++      }
++    }
++    start = pos;
++    if (!scan(open)) break;
++    hasTag = true;
++
++    let type = scan(/#|\^|\/|>|\{|&|=|!/) || 'name';
++    scan(/\s*/);
++    let value;
++    if (type === '=') {
++      value = scanUntil(/\s*=/);
++      scan(/\s*=/);
++      scanUntil(close);
++    } else if (type === '{') {
++      value = scanUntil(closeCurly);
++      scan(/\s*\}/);
++      scanUntil(close);
++      type = '&';
++    } else {
++      value = scanUntil(close);
++    }
++    if (!scan(close)) throw new Error('Unclosed tag at ' + pos);
++
++    const token = [type, value, start, pos];
++    if (type === '>') token.push(indentation, tagIndex, hasTag && !nonSpace);
++    tagIndex++;
++    tokens.push(token);
++
++    if (type === '#' || type === '^') {
++      sections.push(token);
++    } else if (type === '/') {
++      const section = sections.pop();
++      if (!section) throw new Error(`Unopened section "${value}" at ${start}`);
++      if (section[1] !== value) throw new Error(`Unclosed section "${section[1]}" at ${start}`);
++    } else if (type === 'name' || type === '&') {
++      nonSpace = true;
++    } else if (type === '=') {
++      setTags(value);
++    }
++  }
++  stripSpace();
++  if (sections.length) throw new Error(`Unclosed section "${sections.pop()[1]}" at ${pos}`);
++
++  // Nest section contents. token: [type, value, start, end, children, closeStart]
++  const root = [];
++  const stack = [];
++  let current = root;
++  for (const token of tokens) {
++    if (!token) continue;
++    if (token[0] === '#' || token[0] === '^') {
++      current.push(token);
++      stack.push(token);
++      current = token[4] = [];
++    } else if (token[0] === '/') {
++      stack.pop()[5] = token[2];
++      current = stack.length ? stack[stack.length - 1][4] : root;
++    } else {
++      current.push(token);
++    }
++  }
++  return root;
++}
++
++const has = (obj, key) => obj != null && typeof obj === 'object' && key in obj;
++const hasOwn = (obj, key) => obj != null && typeof obj !== 'object' && Object.prototype.hasOwnProperty.call(obj, key);
++
++// A context is { view, parent }.
++function lookup(context, name) {
++  let value;
++  for (let c = context; c; c = c.parent) {
++    let hit = false;
++    if (name.indexOf('.') > 0) {
++      const names = name.split('.');
++      value = c.view;
++      for (let i = 0; value != null && i < names.length; i++) {
++        if (i === names.length - 1) hit = has(value, names[i]) || hasOwn(value, names[i]);
++        value = value[names[i]];
++      }
++    } else if (name === '.') {
++      value = c.view;
++      hit = true;
++    } else if (c.view != null) {
++      value = c.view[name];
++      hit = has(c.view, name);
++    }
++    if (hit) return typeof value === 'function' ? value.call(context.view) : value;
++  }
++  return undefined;
++}
++
++// Prefixes the indentation of a standalone partial tag to each of its lines.
++function indent(partial, indentation, standalone) {
++  const prefix = indentation.replace(/[^ \t]/g, '');
++  return partial.split('\n').map((line, i) => (line.length && (i > 0 || !standalone) ? prefix + line : line)).join('\n');
++}
++
++function render(template, view, partials) {
++  if (typeof template !== 'string') throw new TypeError('Invalid template! Template should be a string');
++  const load = (name) => (typeof partials === 'function' ? partials(name) : partials && partials[name]);
++
++  const renderTokens = (tokens, context, source) => {
++    let out = '';
++    for (const [type, name, , end, extra, extra2, standalone] of tokens) {
++      if (type === 'text') {
++        out += name;
++      } else if (type === 'name' || type === '&') {
++        const value = lookup(context, name);
++        if (value != null) out += type === '&' || typeof value === 'number' ? String(value) : escapeHtml(value);
++      } else if (type === '#') {
++        const value = lookup(context, name);
++        if (!value) continue;
++        // For sections: extra is the children, extra2 the offset of the closing tag.
++        const child = (v) => renderTokens(extra, { view: v, parent: context }, source);
++        if (Array.isArray(value)) {
++          for (const item of value) out += child(item);
++        } else if (typeof value === 'object' || typeof value === 'string' || typeof value === 'number') {
++          out += child(value);
++        } else if (typeof value === 'function') {
++          const result = value.call(context.view, source.slice(end, extra2), (t) => render(t, context.view, partials));
++          if (result != null) out += result;
++        } else {
++          out += renderTokens(extra, context, source);
++        }
++      } else if (type === '^') {
++        const value = lookup(context, name);
++        if (!value || (Array.isArray(value) && value.length === 0)) out += renderTokens(extra, context, source);
++      } else if (type === '>') {
++        // For partials: extra is the indentation, extra2 the tag's index on its line.
++        let partial = load(name);
++        if (partial != null) {
++          if (extra2 === 0 && extra) partial = indent(partial, extra, standalone);
++          out += renderTokens(parse(partial), context, partial);
++        }
++      }
++    }
++    return out;
++  };
++
++  return renderTokens(parse(template), { view }, template);
+ }
+ 
+ module.exports = { render };
+diff --git a/src/qs.js b/src/qs.js
+index ada686c..cb011b2 100644
+--- a/src/qs.js
++++ b/src/qs.js
+@@ -1,10 +1,142 @@
+-// Not implemented yet: see README.md.
+-function parse() {
+-  throw new Error('parse is not implemented');
++// Behaves like qs 6.13.0 `parse` and `stringify` with default options.
++const DEPTH = 5;
++const ARRAY_LIMIT = 20;
++const PARAMETER_LIMIT = 1000;
++const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
++const isObject = (v) => v !== null && typeof v === 'object';
++
++function decode(str) {
++  const s = str.replace(/\+/g, ' ');
++  try {
++    return decodeURIComponent(s);
++  } catch {
++    return s;
++  }
++}
++
++function arrayToObject(arr) {
++  const obj = {};
++  arr.forEach((v, i) => {
++    if (v !== undefined) obj[i] = v;
++  });
++  return obj;
++}
++
++function merge(target, source) {
++  if (!source) return target;
++  if (typeof source !== 'object') {
++    if (Array.isArray(target)) target.push(source);
++    else if (isObject(target)) {
++      if (!has(Object.prototype, source)) target[source] = true;
++    } else return [target, source];
++    return target;
++  }
++  if (!isObject(target)) return [target].concat(source);
++  let mergeTarget = target;
++  if (Array.isArray(target) && !Array.isArray(source)) mergeTarget = arrayToObject(target);
++  if (Array.isArray(target) && Array.isArray(source)) {
++    source.forEach((item, i) => {
++      if (!has(target, i)) target[i] = item;
++      else if (isObject(target[i]) && isObject(item)) target[i] = merge(target[i], item);
++      else target.push(item);
++    });
++    return target;
++  }
++  for (const key of Object.keys(source)) {
++    mergeTarget[key] = has(mergeTarget, key) ? merge(mergeTarget[key], source[key]) : source[key];
++  }
++  return mergeTarget;
++}
++
++// Removes holes from sparse arrays.
++function compact(value) {
++  if (Array.isArray(value)) return value.filter((v) => v !== undefined).map(compact);
++  if (isObject(value)) for (const k of Object.keys(value)) value[k] = compact(value[k]);
++  return value;
+ }
+ 
+-function stringify() {
+-  throw new Error('stringify is not implemented');
++// 'a[b][c]' -> ['a', '[b]', '[c]']
++function keySegments(key) {
++  const brackets = /\[[^[\]]*\]/g;
++  let match = /\[[^[\]]*\]/.exec(key);
++  const parent = match ? key.slice(0, match.index) : key;
++  const keys = [];
++  if (parent) {
++    if (has(Object.prototype, parent)) return null;
++    keys.push(parent);
++  }
++  for (let i = 0; i < DEPTH && (match = brackets.exec(key)); i++) {
++    if (has(Object.prototype, match[0].slice(1, -1))) return null;
++    keys.push(match[0]);
++  }
++  if (match) keys.push('[' + key.slice(match.index) + ']');
++  return keys;
++}
++
++function build(chain, leaf) {
++  for (let i = chain.length - 1; i >= 0; i--) {
++    const root = chain[i];
++    let obj;
++    if (root === '[]') {
++      obj = [].concat(leaf);
++    } else {
++      obj = {};
++      const clean = root.startsWith('[') && root.endsWith(']') ? root.slice(1, -1) : root;
++      const index = parseInt(clean, 10);
++      if (!Number.isNaN(index) && root !== clean && String(index) === clean && index >= 0 && index <= ARRAY_LIMIT) {
++        obj = [];
++        obj[index] = leaf;
++      } else if (clean !== '__proto__') {
++        obj[clean] = leaf;
++      }
++    }
++    leaf = obj;
++  }
++  return leaf;
++}
++
++function parse(str) {
++  if (!str || typeof str !== 'string') return {};
++  const values = {};
++  for (const part of str.split('&', PARAMETER_LIMIT)) {
++    const bracket = part.indexOf(']=');
++    const pos = bracket === -1 ? part.indexOf('=') : bracket + 1;
++    const key = decode(pos === -1 ? part : part.slice(0, pos));
++    let val = pos === -1 ? '' : decode(part.slice(pos + 1));
++    if (part.includes('[]=') && Array.isArray(val)) val = [val];
++    values[key] = has(values, key) ? [].concat(values[key], val) : val;
++  }
++  let out = {};
++  for (const [key, val] of Object.entries(values)) {
++    const chain = key && keySegments(key);
++    if (chain) out = merge(out, build(chain, val));
++  }
++  return compact(out);
++}
++
++// Percent-encodes everything outside the RFC 3986 unreserved set.
++const encode = (v) =>
++  encodeURIComponent(String(v).toWellFormed()).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
++
++function stringify(object) {
++  if (!isObject(object)) return '';
++  const pairs = [];
++  const seen = new Set();
++  const walk = (value, prefix) => {
++    if (value instanceof Date) value = value.toISOString();
++    if (value === null) value = '';
++    if (['string', 'number', 'boolean', 'bigint', 'symbol'].includes(typeof value) || Buffer.isBuffer(value)) {
++      pairs.push(`${encode(prefix)}=${encode(value)}`);
++    } else if (isObject(value)) {
++      if (seen.has(value)) throw new RangeError('Cyclic object value');
++      seen.add(value);
++      for (const k of Object.keys(value)) walk(value[k], `${prefix}[${k}]`);
++      seen.delete(value);
++    }
++  };
++  seen.add(object);
++  for (const k of Object.keys(object)) walk(object[k], k);
++  return pairs.join('&');
+ }
+ 
+ module.exports = { parse, stringify };
+diff --git a/src/semver.js b/src/semver.js
+index d352b71..a4a99d4 100644
+--- a/src/semver.js
++++ b/src/semver.js
+@@ -1,18 +1,210 @@
+-// Not implemented yet: see README.md.
+-function valid() {
+-  throw new Error('valid is not implemented');
++// Behaves like semver 7.6.3 `valid`, `compare`, `satisfies` and `inc` with default options.
++const MAX = Number.MAX_SAFE_INTEGER;
++const NUM = '0|[1-9]\\d*';
++const PRE_ID = `(?:${NUM}|\\d*[a-zA-Z-][a-zA-Z0-9-]*)`;
++const PRE = `(?:-(${PRE_ID}(?:\\.${PRE_ID})*))`;
++const BUILD = '(?:\\+[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)*)';
++const FULL = new RegExp(`^v?(${NUM})\\.(${NUM})\\.(${NUM})${PRE}?${BUILD}?$`);
++
++function parseVersion(version) {
++  if (typeof version !== 'string' || version.length > 256) return null;
++  const m = version.trim().match(FULL);
++  if (!m) return null;
++  const [major, minor, patch] = [m[1], m[2], m[3]].map(Number);
++  if (major > MAX || minor > MAX || patch > MAX) return null;
++  const pre = m[4] ? m[4].split('.').map((id) => (/^\d+$/.test(id) && Number(id) < MAX ? Number(id) : id)) : [];
++  return { major, minor, patch, pre };
++}
++
++function required(version) {
++  const v = parseVersion(version);
++  if (!v) throw new TypeError(`Invalid Version: ${version}`);
++  return v;
++}
++
++const format = (v) => `${v.major}.${v.minor}.${v.patch}${v.pre.length ? '-' + v.pre.join('.') : ''}`;
++
++function valid(version) {
++  const v = parseVersion(version);
++  return v ? format(v) : null;
++}
++
++function compareIds(a, b) {
++  const an = /^\d+$/.test(a);
++  const bn = /^\d+$/.test(b);
++  if (an && bn) {
++    a = Number(a);
++    b = Number(b);
++  } else if (an !== bn) {
++    return an ? -1 : 1;
++  }
++  return a === b ? 0 : a < b ? -1 : 1;
++}
++
++function compareParsed(a, b) {
++  const main = compareIds(a.major, b.major) || compareIds(a.minor, b.minor) || compareIds(a.patch, b.patch);
++  if (main) return main;
++  if (!a.pre.length || !b.pre.length) return Math.sign(b.pre.length - a.pre.length);
++  for (let i = 0; ; i++) {
++    const x = a.pre[i];
++    const y = b.pre[i];
++    if (x === undefined && y === undefined) return 0;
++    if (x === undefined) return -1;
++    if (y === undefined) return 1;
++    const c = compareIds(x, y);
++    if (c) return c;
++  }
++}
++
++const compare = (a, b) => compareParsed(required(a), required(b));
++
++// Ranges: each one is desugared into a list of comparators [operator, version].
++const XID = `${NUM}|x|X|\\*`;
++const PARTIAL = `[v=\\s]*(${XID})(?:\\.(${XID})(?:\\.(${XID})${PRE}?${BUILD}?)?)?`;
++const SIMPLE = new RegExp(`^(\\^|~>?|[<>]?=?)\\s*${PARTIAL}$`);
++const HYPHEN = new RegExp(`^\\s*(${PARTIAL})\\s+-\\s+(${PARTIAL})\\s*$`);
++
++const isX = (id) => id === undefined || id === 'x' || id === 'X' || id === '*';
++const comparator = (op, major, minor, patch, pre) => {
++  const version = `${major}.${minor}.${patch}${pre ? '-' + pre : ''}`;
++  return [op, required(version)];
++};
++const NOTHING = () => [comparator('<', 0, 0, 0, '0')];
++
++function desugar(op, M, m, p, pre) {
++  const xM = isX(M);
++  const xm = xM || isX(m);
++  const xp = xm || isX(p);
++  const major = +M;
++  const minor = +m;
++  const patch = +p;
++
++  if (op === '^' || op.startsWith('~')) {
++    if (xM) return [];
++    const low = comparator('>=', major, xm ? 0 : minor, xp ? 0 : patch, xp ? undefined : pre);
++    let high;
++    if (xm || (op === '^' && major !== 0)) high = comparator('<', major + 1, 0, 0, '0');
++    else if (xp || op !== '^' || minor !== 0) high = comparator('<', major, minor + 1, 0, '0');
++    else high = comparator('<', major, minor, patch + 1, '0');
++    return [low, high];
++  }
++
++  if (op === '=' && xp) op = '';
++  if (xM) return op === '>' || op === '<' ? NOTHING() : [];
++  if (!xp) return [comparator(op || '=', major, minor, patch, pre)];
++  if (op === '') {
++    return [comparator('>=', major, xm ? 0 : minor, 0), xm ? comparator('<', major + 1, 0, 0, '0') : comparator('<', major, minor + 1, 0, '0')];
++  }
++  let nextMajor = major;
++  let nextMinor = xm ? 0 : minor;
++  if (op === '>' || op === '<=') {
++    if (xm) nextMajor++;
++    else nextMinor++;
++    op = op === '>' ? '>=' : '<';
++  }
++  return [comparator(op, nextMajor, nextMinor, 0, op === '<' ? '0' : undefined)];
++}
++
++function parseSet(range) {
++  const hyphen = range.match(HYPHEN);
++  if (hyphen) {
++    const [, , fM, fm, fp, fpre, , tM, tm, tp, tpre] = hyphen;
++    const set = [];
++    if (!isX(fM)) set.push(...desugar('>=', fM, isX(fm) ? '0' : fm, isX(fm) || isX(fp) ? '0' : fp, fpre));
++    if (!isX(tM)) set.push(...desugar('<=', tM, tm, tp, tpre));
++    return set;
++  }
++  const joined = range.trim().replace(/(\^|~>?|[<>]=?|=)\s+/g, '$1');
++  const set = [];
++  for (const part of joined.split(/\s+/).filter(Boolean)) {
++    const m = part.match(SIMPLE);
++    if (!m) throw new TypeError(`Invalid comparator: ${part}`);
++    set.push(...desugar(m[1], m[2], m[3], m[4], m[5]));
++  }
++  return set;
++}
++
++const TESTS = { '=': (c) => c === 0, '<': (c) => c < 0, '<=': (c) => c <= 0, '>': (c) => c > 0, '>=': (c) => c >= 0 };
++
++function matches(version, set) {
++  if (!set.every(([op, bound]) => TESTS[op](compareParsed(version, bound)))) return false;
++  if (!version.pre.length) return true;
++  // A prerelease only matches if a comparator names a prerelease of the same major.minor.patch.
++  return set.some(([, b]) => b.pre.length && b.major === version.major && b.minor === version.minor && b.patch === version.patch);
+ }
+ 
+-function compare() {
+-  throw new Error('compare is not implemented');
++function satisfies(version, range) {
++  const v = parseVersion(version);
++  if (!v || typeof range !== 'string') return false;
++  // As in semver, one unparsable alternative is ignored if others are fine.
++  const sets = range.split('||').map((r) => {
++    try {
++      return parseSet(r);
++    } catch {
++      return null;
++    }
++  }).filter(Boolean);
++  return sets.some((set) => matches(v, set));
+ }
+ 
+-function satisfies() {
+-  throw new Error('satisfies is not implemented');
++function incPre(v, identifier) {
++  if (!v.pre.length) {
++    v.pre = [0];
++  } else {
++    let i = v.pre.length - 1;
++    while (i >= 0 && typeof v.pre[i] !== 'number') i--;
++    if (i < 0) v.pre.push(0);
++    else v.pre[i]++;
++  }
++  if (identifier && (compareIds(v.pre[0], identifier) !== 0 || Number.isNaN(Number(v.pre[1])) || v.pre[1] === undefined)) {
++    v.pre = [identifier, 0];
++  }
+ }
+ 
+-function inc() {
+-  throw new Error('inc is not implemented');
++function inc(version, release, identifier) {
++  const v = parseVersion(version);
++  if (!v) return null;
++  if (release.startsWith('pre') && identifier && !new RegExp(`^${PRE_ID}$`).test(identifier)) return null;
++  switch (release) {
++    case 'premajor':
++      v.major++;
++      v.minor = v.patch = 0;
++      v.pre = [];
++      incPre(v, identifier);
++      break;
++    case 'preminor':
++      v.minor++;
++      v.patch = 0;
++      v.pre = [];
++      incPre(v, identifier);
++      break;
++    case 'prepatch':
++      v.patch++;
++      v.pre = [];
++      incPre(v, identifier);
++      break;
++    case 'prerelease':
++      if (!v.pre.length) v.patch++;
++      incPre(v, identifier);
++      break;
++    case 'major':
++      if (v.minor || v.patch || !v.pre.length) v.major++;
++      v.minor = v.patch = 0;
++      v.pre = [];
++      break;
++    case 'minor':
++      if (v.patch || !v.pre.length) v.minor++;
++      v.patch = 0;
++      v.pre = [];
++      break;
++    case 'patch':
++      if (!v.pre.length) v.patch++;
++      v.pre = [];
++      break;
++    default:
++      return null;
++  }
++  return format(v);
+ }
+ 
+ module.exports = { valid, compare, satisfies, inc };

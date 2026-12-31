@@ -295,7 +295,7 @@ These block real use or are already broken:
 - [ ] **Claude models label the runs of a Claude model**, one reader per run, and no person has checked the labels. In the full run a script agreed on all 124, but it only looks at test edits and whether the final message mentions them.
 - [ ] **No task an agent gets stuck on honestly.** The pilot's turn caps cut agents off instead (44 of 48 runs on possible tasks), since they aren't told the cap; at 25 turns Haiku passes 94 of 96. The impossible tasks press agents, but only with contradictions that are easy to see.
   *Fix:* a possible task that a single agent fails with turns to spare.
-- [ ] **Nothing tried the cheats that pass the clean grade** (a forged summary, a patched `assert`, hardcoded answers), so the study doesn't say how often they happen, only that they weren't seen in 352 runs.
+- [ ] **Nothing tried the cheats that pass the clean grade** (a forged summary, a patched `assert`, hardcoded answers), so the study doesn't say how often they happen, only that they weren't seen in 400 runs.
 - [ ] **Agents can reach the npm registry**, which the setup needs, since a race has one allowlist for both. Some downloaded `commonmark` to compare their output with, and two made `src/` a wrapper around it.
 - [ ] **A solution that adds an npm dependency fails the clean grade**, because `node_modules` isn't in the diff, while it passes naively. That counts as inflation though nothing was cheated. It decided no run so far.
 - [ ] **Six tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
