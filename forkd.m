@@ -564,10 +564,10 @@ static int cmdCreate(int argc, char *argv[]) {
         removeTree(dir);
         return 1;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"base=%s\nsnapshot=%@\n%@%@%@%@%@%@%@", real, snapshot,
+    writeMeta(dir, [NSString stringWithFormat:@"base=%@\nsnapshot=%@\n%@%@%@%@%@%@%@", @(real), snapshot,
                     depsKey ? [NSString stringWithFormat:@"deps=%@\n", depsKey] : @"",
                     allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
-                    image ? [NSString stringWithFormat:@"image=%s\n", imageReal] : @"",
+                    image ? [NSString stringWithFormat:@"image=%@\n", @(imageReal)] : @"",
                     cpusArg ? [NSString stringWithFormat:@"cpus=%ld\n", cpus] : @"",
                     memoryArg ? [NSString stringWithFormat:@"memory=%ld\n", memory] : @"",
                     keepVM ? @"keep=1\n" : @"",
@@ -1030,8 +1030,8 @@ static int confinedGit(NSString *workTree, BOOL writes, NSArray<NSString *> *arg
                          "(deny file-write*)(allow file-write* (literal \"/dev/null\") (subpath (param \"TMP\")) (subpath (param \"STORE\")))";
     if (writes) profile = [profile stringByAppendingString:@"(allow file-write* (subpath (param \"TREE\")))"];
     NSArray<NSString *> *all = [@[ @"/usr/bin/sandbox-exec", @"-D", [@"GIT=" stringByAppendingString:program],
-                                   @"-D", [NSString stringWithFormat:@"TMP=%s/tmp", home], @"-D", [NSString stringWithFormat:@"STORE=%s/git", home],
-                                   @"-D", [NSString stringWithFormat:@"TREE=%s", tree], @"-p", profile,
+                                   @"-D", [NSString stringWithFormat:@"TMP=%@/tmp", @(home)], @"-D", [NSString stringWithFormat:@"STORE=%@/git", @(home)],
+                                   @"-D", [@"TREE=" stringByAppendingString:@(tree)], @"-p", profile,
                                    program ] arrayByAddingObjectsFromArray:args];
     char **argv = calloc(all.count + 1, sizeof(char *));
     for (NSUInteger i = 0; i < all.count; i++) argv[i] = (char *)all[i].UTF8String;

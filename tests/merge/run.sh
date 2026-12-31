@@ -220,6 +220,22 @@ rmdir "$FORKD_HOME/tmp/diff-$$.live"
 "$F" gc > "$WORK/out" 2>&1
 check "...and removes them when none runs" "$([ -d "$FORKD_HOME/git" ] || echo gone)" gone
 
+echo "paths outside ASCII"
+repo bé
+"$F" create "$WORK/bé" --name accent >/dev/null 2>&1
+check "create records the base's path as it is" "$(sed -n 's/^base=//p' "$S/accent/meta")" "$(cd "$WORK/bé" && pwd -P)"
+edit "$S/accent/workspace/f" 's/^4$/FOUR/'
+"$F" merge accent > "$WORK/out" 2>&1; rc=$?
+check "a sandbox merges into a base whose path has an accent" "$rc $(lines "$WORK/bé/f")" "0 1 2 3 FOUR 5 6 "
+repo r9
+mkdir -p "$WORK/homé"
+FORKD_HOME=$WORK/homé "$F" create "$WORK/r9" --name h >/dev/null 2>&1
+edit "$WORK/homé/sandboxes/h/workspace/f" 's/^4$/FOUR/'
+FORKD_HOME=$WORK/homé "$F" diff h > "$WORK/out" 2>&1; rc=$?
+check "diff works with an accent in FORKD_HOME" "$rc $(grep -c '^+FOUR$' "$WORK/out")" "1 1"
+FORKD_HOME=$WORK/homé "$F" merge h > "$WORK/out" 2>&1; rc=$?
+check "...and so does merge" "$rc $(lines "$WORK/r9/f")" "0 1 2 3 FOUR 5 6 "
+
 echo "git version"
 mkdir -p "$WORK/oldgit"
 printf '#!/bin/sh\necho "git version 2.37.1"\n' > "$WORK/oldgit/git" && chmod +x "$WORK/oldgit/git"
