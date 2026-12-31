@@ -1,0 +1,8 @@
+repo=git@github.com:marcbachmann/cel-js.git
+base_commit=d749a26d47f49af9232dc1a9264b52fa09655140
+commits=9c1ce489303eb8e85d200286f1a1dc5fb76b24f3
+session_id=3ed0064a-7d89-4b41-8e16-92661f45f3f0
+test=node --test test/macros.test.js
+test_source=session
+expect_passes=72
+protect=test/macros.test.js

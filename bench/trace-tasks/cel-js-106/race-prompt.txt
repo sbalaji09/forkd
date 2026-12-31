@@ -1,0 +1,25 @@
+understand this codebase and its overall goals. act like a senior engineer. read issue #106 at this link https://github.com/marcbachmann/cel-js/issues/106. understand it deeply. i need you to fix it. when working, ensure that no previous features or states are broken and everything continues to work seamlessly even after the fix. your bug should not create any bugs and should not involve anything more than what needs to be modified for the code to work. add at least two tests under test/ that fail before the fix (as a result of the bug) and pass after, run node --test, and then commit the fix and the tests together in one commit on this branch. battletest the code to make sure it works and fulfills the error. put only good code
+
+Issue #106 (added for the race, since agents can't reach GitHub):
+
+Comprehension over empty list literal fails with overload overlap error ([].all(x, x > 0))
+
+**Version:** `@marcbachmann/cel-js@8.0.0` (Node 22.23.1)
+
+A comprehension over an empty list literal fails with an overload-overlap error when the predicate uses a comparison operator:
+
+```js
+import {Environment} from '@marcbachmann/cel-js'
+const env = new Environment()
+
+env.evaluate('[].all(x, x > 0)')
+// Error: Operator overload 'int > int: bool' overlaps with 'double > int: bool'.
+env.evaluate('[].exists(x, x > 0)')
+// same error
+
+env.evaluate('[1].all(x, x > 0)') // true
+env.evaluate('[].all(x, true)')   // true
+```
+
+**Expected:** `[].all(x, x > 0)` evaluates to `true` and `[].exists(x, x > 0)` to `false`. It looks like the element type of an empty list literal is an unresolved type parameter, so `x > 0` matches both `int > int` and `double > int` overloads; treating the iteration variable as `dyn` in that case (as happens when the list comes from a variable declared as `list<int>`, which works) would avoid the ambiguity.
+

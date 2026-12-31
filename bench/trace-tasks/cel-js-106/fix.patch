@@ -1,0 +1,37 @@
+diff --git a/lib/operators.js b/lib/operators.js
+index 3c2c2af..66644bb 100644
+--- a/lib/operators.js
++++ b/lib/operators.js
+@@ -239,21 +239,29 @@ function evaluateUnary(ev, ast, ctx) {
+   return ast.handle(ev.run(ast.args, ctx), ast, ev)
+ }
+ 
++// An unresolved type parameter, e.g. the element type of `[]`, matches every overload,
++// so like dyn it can only be resolved to a single overload at runtime.
++function needsRuntimeType(type) {
++  return type.hasDynType || type.kind === 'param'
++}
++
+ function checkBinary(chk, ast, ctx) {
+   const op = ast.op
+   const left = chk.check((ast.left = ast.args[0]), ctx)
+   const right = chk.check((ast.right = ast.args[1]), ctx)
+   ast.candidates = chk.registry.operatorCandidates(op)
+ 
++  const leftIsDynamic = needsRuntimeType(left)
++  const rightIsDynamic = needsRuntimeType(right)
+   const overload =
+-    left.hasDynType || right.hasDynType ? undefined : ast.candidates.findBinaryOverload(left, right)
++    leftIsDynamic || rightIsDynamic ? undefined : ast.candidates.findBinaryOverload(left, right)
+ 
+   ast.handle = maybeAsync(ast.left, ast.right, overload?.handler || handleBinary)
+   if (overload) return overload.returnType
+ 
+   const type = ast.candidates.checkBinaryOverload(left, right)
+-  if (!left.hasDynType) ast.leftStaticType = left
+-  if (!right.hasDynType) ast.rightStaticType = right
++  if (!leftIsDynamic) ast.leftStaticType = left
++  if (!rightIsDynamic) ast.rightStaticType = right
+   if (type) return type
+ 
+   throw chk.createError(
