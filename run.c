@@ -43,7 +43,7 @@ int usage(void) {
             "  forkd init <repo-dir> [--name <base>]\n"
             "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--secret NAME[=host]]... [--cpus <n>] [--memory <MB>] [--disk <GB>] [--keep-vm]\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
-            "  forkd fork <sandbox-or-checkpoint> [-n <count>] [--secret NAME[=host]]\n"
+            "  forkd fork <sandbox-or-checkpoint> [-n <count>] [--secret NAME[=host]] [--same-start]\n"
             "  forkd disk <sandbox> <GB>          (changes how much the sandbox may hold on the Mac's disk; create's default is 10)\n"
             "  forkd diff <sandbox>\n"
             "  forkd merge <sandbox> [--dry-run] [--markers]\n"
@@ -56,6 +56,7 @@ int usage(void) {
             "             [--setup <command>] [--protect <path>]... [--allow-host <host>]... [--secret NAME[=host]]...\n"
             "             [--name <prefix>] [--jobs <n>] [--test-jobs <n>] [--agent-timeout <s>] [--test-timeout <s>]\n"
             "             [--expect-passes <n>]   (for --test; a task's own test is judged by its exit status)\n"
+            "  forkd grade <sandbox> --test <command> [--protect <path>]... [--expect-passes <n>]\n"
             "  forkd check <base-or-dir> --test <command> --fix <patch> [--protect <path>]... [--runs <n>]\n"
             "  forkd list\n"
             "  forkd daemon [--pool <count>]\n"
@@ -63,6 +64,7 @@ int usage(void) {
             "  forkd run <sandbox> [--allow-host <host>]... [--cwd <dir>] [--env KEY=VALUE]... -- <command> [args...]\n"
             "  forkd shell <sandbox> [--allow-host <host>]... [--cwd <dir>] [--env KEY=VALUE]... [-- <command> [args...]]\n"
             "\n"
+            "  fork --same-start: the children's diffs start where the sandbox's own does, not at its state now.\n"
             "  --allow-host lets the sandbox reach <host> over HTTPS (port 443) and HTTP (port 80); *.example.com matches\n"
             "  subdomains, '*' matches any public host. --cwd and --env apply to that command only.\n"
             "  --secret reads NAME from your environment and gives the sandbox a placeholder instead; the daemon swaps the real\n"
@@ -190,7 +192,8 @@ long long diskLimit(const char *dir) {
 }
 
 static int pausesSandbox(const char *command) {
-    return strcmp(command, "checkpoint") == 0 || strcmp(command, "fork") == 0 || strcmp(command, "merge") == 0;
+    return strcmp(command, "checkpoint") == 0 || strcmp(command, "fork") == 0 || strcmp(command, "merge") == 0 ||
+           strcmp(command, "grade") == 0;
 }
 
 int lockSandbox(const char *name, const char *command) {

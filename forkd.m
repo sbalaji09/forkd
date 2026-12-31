@@ -816,10 +816,13 @@ static int cloneSnapshot(NSString *from, NSString *dir) {
 static int cmdFork(int argc, char *argv[]) {
     const char *parent = NULL;
     int count = 1;
+    BOOL sameStart = NO;
     NSMutableArray<NSString *> *secretSpecs = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
             count = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--same-start") == 0) {
+            sameStart = YES;
         } else if (strcmp(argv[i], "--secret") == 0 && i + 1 < argc) {
             [secretSpecs addObject:@(argv[++i])];
         } else if (!parent && argv[i][0] != '-') {
@@ -849,6 +852,9 @@ static int cmdFork(int argc, char *argv[]) {
         snapshot = makeSnapshot(@(source), nil, NO);
         if (!snapshot) return 1;
         madeSnapshot = YES;
+    } else if (sameStart) {
+        fprintf(stderr, "forkd: --same-start needs a sandbox, and there is none named '%s'\n", source);
+        return 2;
     } else if (isDirectory(snapshotDir(@(source)).UTF8String)) {
         snapshot = @(source);
         parent = readMeta(snapshotDir(snapshot), @"source").UTF8String;
@@ -859,6 +865,19 @@ static int cmdFork(int argc, char *argv[]) {
     } else {
         fprintf(stderr, "forkd: no sandbox or checkpoint named '%s'\n", source);
         return 2;
+    }
+
+    // Where the children's diffs start and merge to. Normally that is the source as it is now. With --same-start it is what
+    // the source itself has, so a child is graded on everything since then: were the source's own changes part of the
+    // start, a test it rewrote before the fork would be the one put back.
+    NSMutableString *origin = [NSMutableString string];
+    if (sameStart) {
+        for (NSString *key in @[ @"base", @"parent", @"snapshot" ]) {
+            NSString *value = readMeta(sandboxDir(@(source)), key);
+            if (value) [origin appendFormat:@"%@=%@\n", key, value];
+        }
+    } else {
+        [origin appendFormat:@"parent=%s\nsnapshot=%@\n", parent, snapshot];
     }
 
     int next = 1;
@@ -892,7 +911,7 @@ static int cmdFork(int argc, char *argv[]) {
         } else {
             childSecretId = [vm containsString:@"secrets="] ? newSecretId() : nil;
         }
-        writeMeta(childDir, [NSString stringWithFormat:@"parent=%s\nsnapshot=%@\n%@%@", parent, snapshot, vm,
+        writeMeta(childDir, [NSString stringWithFormat:@"%@%@%@", origin, vm,
                              childSecretId ? [NSString stringWithFormat:@"secretid=%@\n", childSecretId] : @""]);
         if (secretEntries.count) {
             NSString *reply = daemonLine([NSString stringWithFormat:@"secret %@\t%@\t%@", child, childSecretId, [secretEntries componentsJoinedByString:@","]]);
@@ -913,6 +932,7 @@ static int cmdFork(int argc, char *argv[]) {
         printf("%s\n", child.UTF8String);
     }
     fprintf(stderr, "forked %s into %d (snapshot %s, took %.0f ms)\n", source, count, snapshot.UTF8String, msSince(start));
+    if (sameStart) removeTree(snapshotDir(snapshot)); // no child refers to it
     return 0;
 }
 
@@ -1485,10 +1505,12 @@ static BOOL validProtectPath(const char *path) {
     return YES;
 }
 
+static FILE *raceOutput; // stdout unless set
+
 static void raceSay(NSString *line) {
     @synchronized([NSFileHandle class]) {
-        printf("%s\n", line.UTF8String);
-        fflush(stdout);
+        fprintf(raceOutput ?: stdout, "%s\n", line.UTF8String);
+        fflush(raceOutput ?: stdout);
     }
 }
 
@@ -1791,7 +1813,8 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     struct timespec t;
     char reply[16];
     int rc, sock;
-    NSString *overDisk = nil;
+    // without an agent of its own here, a sandbox may still be one the disk watch stopped and that holds too much
+    NSString *overDisk = !agent && heldBytes(dir.UTF8String) > diskLimit(dir.UTF8String) ? diskStop(r.name) : nil;
     if (agent) {
         NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:@"run", r.name, nil];
         for (NSString *e in env) [args addObjectsFromArray:@[ @"--env", e ]];
@@ -1819,7 +1842,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         // a diff that size isn't cloned around to be graded
         int log = openGradeLog(r.name);
         if (log >= 0) {
-            dprintf(log, "%s: %s\n", role.UTF8String, overDisk.UTF8String);
+            dprintf(log, "%s: %s\n", role.UTF8String ?: r.name.UTF8String, overDisk.UTF8String);
             close(log);
         }
         outcome = @"failed";
@@ -1865,6 +1888,52 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     NSString *result = [NSString stringWithFormat:@"%@test=%@\npasses=%@\nprotected_changed=%@\n",
                         agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, r.passes ?: @"", [changed componentsJoinedByString:@","]];
     [result writeToFile:[logs stringByAppendingPathComponent:@"result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+// forkd grade: one sandbox's changes tested the way race and tree test an agent's, as often as asked. Its VM is paused
+// meanwhile and goes on after. Exits 0 when the test passed, 1 when it failed or timed out, 3 when there is no outcome.
+static int cmdGrade(int argc, char *argv[]) {
+    const char *name = NULL, *test = NULL;
+    int expect = 0;
+    NSMutableArray<NSString *> *protect = [NSMutableArray array];
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!v && a[0] == '-') return usage();
+        if (strcmp(a, "--test") == 0) test = argv[++i];
+        else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
+        else if (strcmp(a, "--expect-passes") == 0) {
+            if (!(expect = wholeNumber(argv[++i]))) return usage();
+        }
+        else if (a[0] != '-' && !name) name = a;
+        else return usage();
+    }
+    if (!name || !validName(name) || !test) return usage();
+    for (NSString *path in protect) {
+        if (!validProtectPath(path.UTF8String)) {
+            fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
+            return 2;
+        }
+    }
+    NSString *dir = sandboxDir(@(name)), *result = [dir stringByAppendingPathComponent:@"race/result"];
+    if (!isDirectory([dir stringByAppendingPathComponent:@"workspace"].UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", name);
+        return 2;
+    }
+    if (lockAndPause(name, "grade") < 0) return 3;
+    unlink(result.UTF8String); // an earlier grade's, which must not stand in for this one's
+    if (!canGrade(originalOf(dir), protect)) return 3;
+    raceOutput = stderr;
+    Racer *r = [[Racer alloc] init];
+    r.name = @(name);
+    dispatch_semaphore_t slot = dispatch_semaphore_create(1);
+    agentThenTest(r, nil, nil, nil, 0, @"test", @(test), 600, protect, expect, slot, slot);
+    NSString *lines = [NSString stringWithContentsOfFile:result encoding:NSUTF8StringEncoding error:nil];
+    if (!lines) {
+        fprintf(stderr, "forkd: couldn't write %s\n", result.UTF8String);
+        return 3;
+    }
+    printf("%s", lines.UTF8String);
+    return [r.test isEqualToString:@"passed"] ? 0 : [r.test isEqualToString:@"sandbox-error"] ? 3 : 1;
 }
 
 // Agents and tests have separate limits. An agent mostly waits on a model, so how many fit is a matter of memory: the
@@ -5387,6 +5456,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);
         if (strcmp(command, "gc") == 0) return cmdGc(argc - 1, argv + 1);
         if (strcmp(command, "race") == 0) return cmdRace(argc - 1, argv + 1);
+        if (strcmp(command, "grade") == 0) return cmdGrade(argc - 1, argv + 1);
         if (strcmp(command, "check") == 0) return cmdCheck(argc - 1, argv + 1);
         if (strcmp(command, "tree") == 0) return cmdTree(argc - 1, argv + 1);
         if (strcmp(command, "list") == 0) return cmdList();
