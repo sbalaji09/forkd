@@ -2,13 +2,13 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: `forkd grade` and the Python API (2026-12-30). All of "Fix first" is done.
+Last updated 2026-12-30: every entry read against the code, and the ones it no longer matches ticked or reworded. All of "Fix first" is done.
 
 ## Fix first
 
 These block real use or are already broken:
 
-1. ~~**Guest build is broken on a fresh clone.**~~ Fixed: `build-guest.sh` looks up the current kernel version in Alpine's package index.
+1. ~~**Guest build is broken on a fresh clone.**~~ Fixed: the kernel package is downloaded by a pinned version and checksum (it was first looked up in Alpine's package index).
 2. ~~**The VM only has busybox.**~~ Fixed: a read-only root disk with Node, npm, git, Python, bash.
 3. ~~**`diff` and `merge` ignore `.gitignore`.**~~ Fixed: both sides are snapshotted with `git add -A`, which applies ignore rules.
 4. ~~**Two `run`s on the same sandbox at once aren't prevented.**~~ Fixed: per-sandbox and store-wide `flock` locks.
@@ -19,47 +19,44 @@ These block real use or are already broken:
 ## Guest build (`build-guest.sh`, M2)
 
 - [ ] **The MIT license (2026-12-30) covers forkd's own code, not the guest** that `make guest` builds on your Mac: the Linux kernel, Debian's packages and Node keep their licenses. Nothing from them is in the repo; shipping a built guest would mean shipping their notices and sources too.
-- [x] **Pinned Alpine package disappears.** Fixed: the version is read from Alpine's `APKINDEX` on every build. Offline builds fall back to the cached package; `KERNEL_VERSION=<ver>` pins one.
-- [ ] **Builds aren't reproducible.** The kernel, busybox and the `alpine:3.24` Docker image all follow whatever Alpine currently publishes, so two builds a month apart can differ. `KERNEL_VERSION` only pins a version while Alpine still hosts it (old ones are deleted).
-  *Fix:* host the exact packages we tested (e.g. as GitHub release assets), or build our own kernel and root image (below).
-- [ ] **Downloads aren't verified.** The kernel package is trusted because it came over HTTPS from Alpine's CDN; its signature and checksum aren't checked. A compromised mirror could ship a different kernel.
-  *Fix:* verify the package against the checksum in `APKINDEX` and Alpine's signing key, or pin SHA-256 hashes of hosted packages.
-- [ ] **Alpine `v3.24` is hard-coded.** When it reaches end of life it stops getting kernel updates.
+- [ ] **The pinned kernel package can disappear.** Alpine drops old builds, and a fresh clone then needs `KERNEL_VERSION` and `KERNEL_SHA256` bumped in `build-guest.sh` (it says so). For a while the version was read from Alpine's index instead; it has been pinned again since 2026-12-12 (78727cd). A package already in `guest/` is reused.
+  *Fix:* host the exact package we tested (e.g. as a GitHub release asset), or build our own kernel (below).
+- [x] **Builds followed whatever Alpine published.** Fixed 2026-12-12 (78727cd): the kernel is pinned by checksum, the Docker images by digest, apt by snapshot date and Node by checksum. What `apk add` installs to compile `init` and copy busybox still follows Alpine 3.24, and rebuilds aren't byte-identical (see "Guest root").
+- [x] **Downloads weren't verified.** Fixed 2026-12-12 (78727cd): the kernel package and Node are checked against SHA-256 checksums in `build-guest.sh`, and the build stops on a mismatch.
+- [ ] **Alpine `v3.24` is hard-coded.** When it reaches end of life it stops getting kernel updates. (The root disk is Debian since 2026-12-12; this is about the kernel and busybox.)
   *Fix:* move with Alpine releases, or our own kernel.
 - [ ] **Needs Docker Desktop running** to compile `init` and fetch busybox.
   *Fix:* cross-compile with `zig cc` or a musl cross toolchain; download the busybox package directly like the kernel.
-- [ ] **Generic Alpine kernel, not the minimal one the README describes.** It's 35 MB uncompressed and needs 11 modules loaded at every boot (vsock ×3, fuse, virtiofs, virtio_blk, ext4 + jbd2, mbcache, crc16, overlay).
+- [ ] **Generic Alpine kernel, not a minimal one.** It's 35 MB uncompressed and needs 14 modules loaded at every boot (vsock ×3, fuse, virtiofs, virtio_blk, ext4 + jbd2, mbcache, crc16, overlay, rng-core, virtio-rng, loop).
   *Fix:* custom kernel config with exactly the needed virtio drivers built in, no modules. Should also cut boot time.
 - [ ] **Guest files must sit next to the `forkd` binary** (`guest/Image`, `guest/initrd`, `guest/rootfs.img`). Moving or installing the binary elsewhere breaks it.
   *Fix:* an install location (e.g. `~/.forkd/guest`) or embed paths at build time.
-- [ ] **The root image is rebuilt only when the package list changes.** Alpine security updates to Node, git etc. aren't picked up until you delete `guest/rootfs.img`. A rebuild takes ~50 s and downloads ~100 MB of packages.
-  *Fix:* rebuild when Alpine's index shows newer versions; cache downloaded packages.
-- [ ] **Module dependency resolution is a shell/awk loop** reading `modules.dep`. Fine for 11 modules; fragile if the list grows.
+- [ ] **The root image is rebuilt only when its Dockerfile in `build-guest.sh` changes**, and that fixes apt to a snapshot date, so Debian's security updates come in only when someone moves the date (see "The pins age").
+- [ ] **Module dependency resolution is a shell/awk loop** reading `modules.dep`. Fine for 14 modules; fragile if the list grows.
   *Fix:* goes away with a custom kernel that has these built in.
 
 ## Guest (`init/init.c`, M2–M3)
 
-- [x] **Only busybox inside the VM.** Fixed: `guest/rootfs.img` (Alpine + Node, npm, git, Python, bash, coreutils, make) is attached read-only to every VM; `init` layers an in-memory overlay on top and switches into it.
-- [ ] **No compiler.** `build-base` (gcc) isn't in the root image, so npm packages with native code and Python C extensions can't build.
-  *Fix:* add `build-base` (~200 MB more), or per-project images.
+- [x] **Only busybox inside the VM.** Fixed: `guest/rootfs.img` (Alpine + Node, npm, git, Python, bash, coreutils, make) is attached read-only to every VM; `init` layers an in-memory overlay on top and switches into it. (Since then the root is Debian, 78727cd, and the overlay writes to the sandbox's own image, 2da307a.)
+- [ ] **No compiler.** gcc isn't in the root image, so npm packages with native code and Python C extensions can't build.
+  *Fix:* add `build-essential`, or per-project images.
 - [ ] **Fixed tool set.** Every VM starts from the same packages; installs are per sandbox (below).
 - [x] **Installs outside `/workspace` didn't persist.** They went into an in-memory overlay and were gone when the VM stopped. Fixed 2026-12-21: the root overlay's writable layer is the sandbox's own ext4 image (`deps/root-upper.img`, a clone of a sparse 4 GB template from `build-guest.sh`), loop-mounted at the first command, so `npm i -g`, `apt-get install`, `/tmp` and the home folder survive a VM stop, go with a fork or checkpoint, and go away with `rm` (`tests/persist`).
 - [ ] **Writes outside `/workspace` still hold VM memory while the VM runs.** They now land on the sandbox's image, but the VM keeps the pages it touched: 200 MB written to `/var/tmp` leaves an idle VM at 342 MB, against 335 MB with the old RAM layer (PERF.md, "Root writes on a per-sandbox image"). Stopping the VM gives it back without losing the files.
 - [ ] **A sandbox's root image only grows.** Deleting files frees space inside the image but not on the Mac; it's at most 4 GB per sandbox, and a write past that fails with "no space".
-  *Fix:* back the writable layer with a per-sandbox disk image instead of RAM.
+  *Fix:* mount the image with `discard`, if a loop device over virtio-fs passes it on (see "Disk limit").
 - [ ] **git's ownership check is turned off** (`safe.directory = *` in the image), because the workspace appears owned by root inside the VM. Fine inside a sandbox, but worth knowing.
-- [ ] **Commands run as root** with a minimal environment (`PATH=/bin`, `HOME=/`).
+- [ ] **Commands run as root**, with `HOME=/root` and Debian's usual `PATH`.
   *Fix:* run as an unprivileged user.
 - [x] **No way to pass environment variables or a working directory.** Fixed: `forkd run`/`shell` take `--cwd DIR` and `--env KEY=VALUE` (repeatable), applied after init's own environment so they win over image `ENV` and `WORKDIR`. A bad `--cwd` fails the command with exit 127. They apply to that command only. Gaps: `forkd mcp`'s `forkd_run` has no cwd or env arguments; the whole command line, env included, is capped at the 64 KB frame size and 256 entries.
 - [ ] **`run` has no stdin.** The command's stdin is `/dev/null`, so `forkd run a1 -- cat < file` reads nothing.
   *Fix:* forward host stdin with `MSG_STDIN` (already exists for `shell`) plus an end-of-input message.
 - [ ] **Background processes hang `run`.** `sh -c 'sleep 100 &'` keeps the output pipes open, so `run` waits for it.
-  *Fix:* put the command in its own process group, stop reading when the main process exits, kill the group.
-- [ ] **No zombie reaping.** Orphaned processes reparent to init (PID 1), which never waits for them.
-  *Fix:* `SIGCHLD` handler or periodic `waitpid(-1, …, WNOHANG)`.
-- [ ] **One command at a time.** `init` handles one vsock connection, then the next. A second connection waits until the first command finishes.
-  *Fix:* `fork` per connection or a `poll` loop over connections. Needed for the daemon.
-- [ ] **stdout and stderr can reorder** relative to each other in `run`, because they travel through separate pipes.
+  *Fix:* stop reading when the main process exits. The command has its own process group, but that is only killed when the client goes away. Until then, redirect its output (see "One VM per sandbox").
+- [x] **No zombie reaping.** Fixed 2026-11-24 (4bd17b5): `init` reaps orphans each time round its main loop, so between commands.
+- [ ] **One command at a time in a VM.** `init` keeps up to 32 connections open (60be08b) but runs one command and then the next, so a second command waits.
+  *Fix:* `fork` per command.
+- [ ] **stdout and stderr can reorder** relative to each other in `run`, because they travel through separate pipes. The Python API's `step()` joins them inside the VM instead.
   *Fix:* timestamps or sequence numbers if anything ever depends on exact order.
 
 ## Protocol (`proto.h`, M2)
@@ -74,13 +71,12 @@ These block real use or are already broken:
 ## Host and VM lifecycle (`forkd.m`, M2–M3)
 
 - [x] **Every `run` cold-boots a fresh VM.** Fixed when `forkd daemon` is running: it keeps booted VMs ready and hands one over per `run`/`shell` (30–60 ms end to end vs ~250 ms cold). Without a daemon, `run` still cold-boots.
-- [x] **Fixed VM size.** Fixed: `forkd create --cpus N --memory MB` stores the size in `meta`; both are checked against what Virtualization.framework allows on this Mac. Gaps: the size is fixed at create (no resize), and a sandbox with a non-default size gets a dedicated VM like an image sandbox: no warm pool (~250 ms first run, then kept), and `fork`/`checkpoint` refuse it because snapshots restore into the default config.
-- [ ] **Blocking I/O on the main thread.** `run`/`shell` block the main queue while streaming, so VM delegate callbacks can't fire until the stream ends.
-  *Fix:* dispatch sources or a reader thread. Required for the daemon, which runs many VMs at once.
-- [ ] **Hard-coded 5 s connect timeout** (50 tries × 100 ms) while waiting for the guest to listen.
+- [x] **Fixed VM size.** Fixed: `forkd create --cpus N --memory MB` stores the size in `meta`; both are checked against what Virtualization.framework allows on this Mac. Gaps: the size is fixed at create (no resize), and a sandbox with a non-default size gets a dedicated VM like an image sandbox: no warm pool (~250 ms first run, then kept). `fork` and `checkpoint` carry the size since 2026-12-04 (d777dd6).
+- [x] **Blocking I/O on the main thread** kept VM callbacks from firing until `run` ended. Fixed 2026-11-24 (dee6609): a `run` without the daemon has its VM on a queue of its own, and the daemon only hands connections over and never streams.
+- [ ] **Hard-coded 5 s connect timeout** (50 tries × 100 ms) while waiting for the guest to listen; the daemon has the same 5 s (100 tries × 50 ms).
   *Fix:* make it configurable, or have the guest connect to the host when ready.
-- [ ] **`console.log` is overwritten on every run**, and concurrent runs on one sandbox write to the same file.
-  *Fix:* per-run logs, or append with a run header.
+- [ ] **`console.log` is overwritten each time a VM boots for the sandbox**, which without the daemon is every run. A VM from the pool logs to `~/.forkd/pool` instead (see "Daemon and warm pool").
+  *Fix:* per-boot logs, or append with a header.
 - [x] **No network at all.** Fixed in M5: HTTPS to allowlisted hosts through forkd's proxy.
 
 ## Network (M5)
@@ -123,8 +119,7 @@ These block real use or are already broken:
 
 ## Escape tests (M5)
 
-- [ ] **The suite leans on api.github.com, which allows 60 unauthenticated requests an hour.** A few checks poll it every half second, so running `make escape-test` and `make image-test` more than about twice in an hour fails 3 checks in `run.sh` (and `--cache`) and 2 in the image test with 403s that have nothing to do with forkd (seen 2026-12-12).
-  *Fix:* point those checks at a host without a rate limit, or at a local TLS server like `tests/escape/tlsserver.py`.
+- [x] **The suite leaned on api.github.com**, which allows 60 unauthenticated requests an hour, so a third run in an hour failed. Fixed 2026-12-12 (9ba21f7): it uses example.com and www.cloudflare.com.
 - [ ] **Run by hand** with `make escape-test`, not on every commit. CI needs an Apple silicon Mac with virtualization, and the controls need internet access.
 - [ ] **Not covered yet:** resource exhaustion (fork bomb, using all memory; filling the disk is in `tests/disk`), a hostile guest sending malformed vsock frames to the host, and the daemon socket. Secret substitution has its own tests (`tests/escape/secrets.sh`, run by `make escape-test`).
 
@@ -145,18 +140,17 @@ These block real use or are already broken:
 
 - [ ] **Started by hand.** `forkd daemon` runs in the foreground; nothing starts it at login or restarts it after a crash.
   *Fix:* a launchd agent (`forkd daemon --install`).
-- [ ] **Warm VMs are single-use.** Every `run` gets a fresh VM that's destroyed afterwards, so a sandbox has no VM that lives across commands (nothing in `/tmp` survives, and two commands can't share one VM).
-  *Fix:* keep a VM per sandbox while it's active, run several commands in it (needs `init` to serve multiple connections).
+- [x] **Warm VMs were single-use:** every `run` got a fresh VM that was destroyed afterwards. Fixed 2026-11-24 (bad01a4): a sandbox keeps its VM between commands (see "One VM per sandbox"). `/tmp` outlasts the VM too since 2026-12-21 (2da307a).
 - [ ] **Idle memory cost:** about 140 MB `phys_footprint` per warm VM at the 2 vCPU / 1 GB default (8 idle: 1,119 MB; 989 MB at the old 1 vCPU / 512 MB), and up to 1 GB each once busy.
   *Fix:* shrink the guest (custom kernel, smaller RAM), memory balloon, or scale the pool down when idle.
-- [ ] **Fixed pool size.** A burst bigger than the pool waits for cold boots (4 runs at once on a pool of 2 took 318 ms total). The pool doesn't grow with demand.
+- [ ] **The pool's size is fixed, and a bigger burst waits for boots.** Since 2026-12-18 (dc2b000) the daemon boots one VM for every waiting client at once, not `--pool` at a time, but each of them still waits for its boot. The pool doesn't learn from demand or shrink when idle.
   *Fix:* grow on sustained demand, shrink when idle.
-- [ ] **Pooled VMs log to `~/.forkd/pool/vm-N.log`** (8 rotating files), not the sandbox's `console.log`. Error messages still point at `console.log`.
+- [ ] **Pooled VMs log to `~/.forkd/pool/vm-N.log`** (4 files per `--pool` VM, reused in turn), not the sandbox's `console.log`, and nothing says which one a sandbox got.
   *Fix:* include the log path in the hand-off reply.
 - [ ] **Changing guest files needs a daemon restart.** Warm VMs were booted from the old `Image`/`initrd`/`rootfs.img`, so after `make guest` the pool serves stale VMs until restarted.
   *Fix:* watch the guest files and recycle the pool when they change.
-- [ ] **A silent client can stall the daemon.** It reads each request with a blocking read on its only thread; a local process that connects and sends nothing freezes hand-offs. Only your own user can connect (socket is mode 0600).
-  *Fix:* non-blocking reads with a timeout.
+- [ ] **A silent client can stall the daemon for 5 s.** It reads each request with a blocking read on its only thread, which gives up after 5 s (since 2026-12-11, 151fa7c; before, never). Only your own user can connect (socket is mode 0600).
+  *Fix:* non-blocking reads.
 - [ ] **A warm VM's first command can wait up to 5 s for its workspace.** The daemon gives a warm VM its workspace share just before the first command, and the share can arrive after the guest mounts `/workspace` (seen in about 1 of 2,500 first commands, more often on a busy host). The guest then mounts again every 10 ms until the share is there; if it isn't after 5 s, the command is refused with exit 127 and says so, rather than running without `/workspace`. Before 2026-12-18 such a command ran in `/` with `/workspace` unreadable ("Connection refused"). `make handoff-test` forces the late share with a test build.
   *Fix:* hand the share over with a reply from the guest once it's mounted, if the framework ever reports when a share change takes effect.
 - [ ] **No retry when VMs fail to boot.** If a warm VM fails to start or never answers, it's logged and the pool simply has one fewer VM until the next hand-off triggers a refill.
@@ -193,9 +187,8 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 
 - [x] **Concurrent use isn't prevented.** Fixed: `sandboxes/<name>/lock` is held by `run`/`shell` for the VM's lifetime and by `fork`/`checkpoint`/`merge`/`rm` while they work; a busy sandbox fails fast with who holds it. `~/.forkd/lock` makes `create`/`fork`/`checkpoint`/`rm`/`gc` run one at a time (closes name races and gc deleting a just-made snapshot). The OS releases locks when a process exits, even on `kill -9`.
 - [ ] **Only one command per sandbox at a time.** A second `run` or `shell` on a busy sandbox is refused rather than sharing the running VM.
-  *Fix:* the daemon keeps one VM per sandbox and runs several commands in it (needs `init` to handle multiple connections).
-- [ ] **Store-wide operations run one at a time.** `rm` of a huge sandbox holds `~/.forkd/lock` while deleting, so a `create` or `fork` waits for it.
-  *Fix:* trash-then-delete-in-background for `rm` (see rm / gc).
+  *Fix:* the daemon already keeps one VM per sandbox; `init` would have to run several commands at once in it.
+- [ ] **Store-wide operations run one at a time**, under `~/.forkd/lock`. `rm` no longer holds it while deleting (fc18041, 2026-12-10), but `gc` does, and so does a `create` that builds a dependency image.
 - [ ] **Locks only bind forkd.** They're advisory: editing `~/.forkd` by hand or with other tools ignores them. `flock` is also unreliable on network filesystems, so `~/.forkd` should stay on a local disk.
 - [x] **No `rm` or `gc`.** Fixed in M4 step 5.
 - [ ] **Clone time scales with file count, not size.** ~0.2 s per directory clone for 17,851 files, and APFS runs parallel clones no faster than one after another. With a dependency image, `node_modules` isn't cloned (a create takes ~26 ms); without one (no `package-lock.json`, other dependency folders, `--image` sandboxes) the whole folder still is.
@@ -207,8 +200,8 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **`rm` of large sandboxes slows the next creates.** `rm` deletes in a background `sh`; until it finishes (~140,000 files for 8 benchmark sandboxes), 8 creates made meanwhile took 5.5 s instead of 2.3 s (measured alternately, 3 rounds each). `make bench` waits for the deletes between reps.
 - [ ] **Repo and `~/.forkd` must be on the same APFS volume** (`clonefile` can't cross volumes). Repos on external drives fail with "Cross-device link".
   *Fix:* fall back to a real copy, or keep a `.forkd` store per volume.
-- [ ] **Can't fork or checkpoint a sandbox while its VM is running.** It's refused (sandbox busy) to avoid snapshotting half-written files, which blocks "fork the agent mid-task".
-  *Fix:* the daemon pauses the VM, snapshots, and resumes it.
+- [ ] **`fork`, `checkpoint` and `merge` wait for a running command to end.** Since 2026-11-24 (bad01a4) they pause a VM that is up between commands, background processes included, so those are no longer refused. An agent that runs inside the VM is one long command, so it still can't be forked mid-task.
+  *Fix:* pause the VM during a command too, instead of waiting for the lock.
 - [ ] **Snapshots aren't read-only.** Nothing stops something from editing a snapshot, which would corrupt every later `diff`/`merge` of its children.
   *Fix:* `chflags uchg` or remove write permission after cloning (children clone from it, so test that clones stay writable).
 - [ ] **Name collisions:** `create --name X` doesn't check whether a checkpoint `X` exists; if both exist, `fork X` picks the sandbox.
@@ -359,7 +352,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 ## Guest root (Debian, 2026-12-12)
 
 - [ ] **The root disk is 471 MB on disk** (Debian 12 slim, the official Node 24.24.0, git, python with pip, venv and pytest, procps and a few other tools; 462 MB before venv and pytest), against 144 MB for the Alpine root. One copy, shared read-only by every VM; idle VM memory and boot time didn't change (134 vs 140 MB, 0.35 vs 0.39 s).
-- [ ] **Tools beyond what's installed aren't there.** Alpine's busybox gave every applet; Debian slim has only the packages listed in `build-guest.sh` (no editors beyond `less`, no compiler). `apt-get install` works in a sandbox with `--allow-host` for the mirror, into its RAM overlay.
+- [ ] **Tools beyond what's installed aren't there.** Alpine's busybox gave every applet; Debian slim has only the packages listed in `build-guest.sh` (no editors beyond `less`, no compiler). `apt-get install` works in a sandbox with `--allow-host` for the mirror, onto its own root image.
 - [x] **The guest's Python was half there.** `python3 -m venv` failed (no `ensurepip`), `pip install` was refused outside a venv (Debian's EXTERNALLY-MANAGED marker), there was no `python` command, and pytest, which `forkd check` counts, wasn't installed. Fixed 2026-12-30 in the root's Dockerfile; `tests/check` runs a pytest task, a venv and a pip install.
 - [ ] **pytest is Debian's 7.2.1.** A project that needs a newer one installs it, in a venv or with `pip install -U pytest`, which needs `--allow-host` for PyPI; a test in `check`, `race` or `tree` has no network, so there it has to come from `--setup` (which `check` doesn't have). Python packages with C extensions and no wheel can't build, since there is no compiler.
 - [ ] **The pins age.** The kernel package is pinned by version and checksum, and Alpine drops old builds from its index, so a fresh clone needs the pin bumped once it's gone. apt reads snapshot.debian.org at a fixed date, so security updates after 2026-12-11 aren't in the root until the date is moved.
@@ -394,15 +387,16 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **`rm --force` leaves orphans.** Children of a removed sandbox keep `parent=<removed>`, so their `merge` fails with "nowhere to merge into". There's no way to re-point them.
   *Fix:* `forkd reparent <child> <new-parent>`, or have `--force` re-point children to the removed sandbox's own parent.
 - [x] **Deleting a big sandbox is slow.** `rm` now renames the sandbox into `tmp/` and a detached `sh` deletes it, so `rm` returns in 12-22 ms even when APFS takes 0.2-1.3 s to free a fragmented root-image clone (Harbor claude-code trials: 706 ms p50 before).
-- [ ] **No report of disk space freed.** Clones share blocks, so a sandbox's "size" isn't what deleting it frees, and APFS has no cheap way to ask.
+- [ ] **`rm` doesn't say how much space it frees.** Clones share blocks, so a sandbox's "size" isn't it. macOS can tell what a file shares with no clone, and `forkd disk` prints that for a sandbox since 2026-12-30.
+  *Fix:* print the same number in `rm`; counting took 57 ms for 18,000 files.
 - [ ] **Disk space from a removed sandbox comes back a moment after `rm` returns**, because a background `sh` finishes the delete. `forkd gc` finishes deletes that a crash or reboot interrupted (the leftovers sit in `tmp/rm-<pid>`).
 - [ ] **Stale temp detection uses process IDs.** `gc` keeps a temp entry if a process with that ID is alive; if the ID got reused by an unrelated process, the stale entry survives until that process exits.
 
 ## `diff` / `merge` (M4)
 
 - [x] **`.gitignore` is ignored.** Fixed: each side is snapshotted into a throwaway git repo with `git add -A` + `git write-tree`, then `git diff` compares the two trees. Ignore rules apply at every folder level, in git and non-git projects; ignored files are never read (20,000 ignored files cost nothing: diff took 0.05 s).
-- [ ] **Every non-ignored file is re-hashed on every diff/merge,** on both sides, into a temp repo that's thrown away. Fine for normal source trees; slow for a large repo with lots of tracked files.
-  *Fix:* a persistent object store in `~/.forkd`, the snapshot's tree ID cached in its `meta` (snapshots never change), and a per-sandbox index so git's stat cache skips unchanged files.
+- [ ] **Every non-ignored file is read and hashed on every diff and merge,** on both sides. Since 2026-12-30 (363d92b) a diff borrows the git objects `create` keeps, so unchanged files aren't written out again, but they are still read.
+  *Fix:* trusting file times would skip that, but an agent can set those and hide a change; the starting side, which no agent can reach, could be cached.
 - [ ] **Your global git ignores apply too** (`core.excludesFile`, e.g. `~/.config/git/ignore`). If you globally ignore `.env` or similar, an agent's change to it won't show in `diff` or be merged.
   *Fix:* run git with `core.excludesFile` set to nothing, or make it an option.
 - [ ] **The repo's own `.git/info/exclude` is not used,** because git runs against a temporary repository, not yours. Only `.gitignore` files in the tree count.
@@ -431,20 +425,19 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [x] **No Docker baseline yet.** Fixed in M1: `make bench` measures worktree + Docker (plain copy and APFS clone) against forkd cold and warm on a Next.js repo; results in the README and `bench/results/`.
 - [ ] **Warm page cache only.** Cold-cache runs need `sudo purge` between runs.
 - [ ] **One repo, one machine.** A Next.js app with 419 MB / 17,846 files of dependencies, on one M4. Bigger dependency trees and other Macs aren't covered.
-- [ ] **Runs drift by up to ~60% between runs minutes apart** on the same machine (2026-12-11, on battery, disk 91% full): forkd warm pool measured 3.4 s to 6.0 s per rep with the same binary in one run, 3.6 s in another. Before/after comparisons should interleave the two binaries rep by rep; `make bench` doesn't do that.
+- [ ] **Runs drift by up to ~60% between runs minutes apart** on the same machine (2026-12-11, on battery, disk 91% full): forkd warm pool measured 3.4 s to 6.0 s per rep with the same binary in one run, 3.6 s in another. Before/after comparisons should interleave the two binaries rep by rep; `make bench` doesn't do that; `bench/interleave.py` and `bench/grade_cost.py` do.
 - [ ] **The 2026-12-11 numbers were taken on battery.** The 2026-11-24 ones may have been on power; the results file records the power source from 2026-12-11 on.
 - [ ] **Docker's memory is hard to pin down.** Docker Desktop's VM resident memory varied from 1.4 to 3.0 GB between runs, so "extra RAM for Docker" is reported as the containers' own usage plus that range, not a single number.
 - [ ] **Apple `container` not measured** (not installed on the benchmark machine).
 - [ ] **The Docker baseline copies dependencies; it doesn't reinstall them** (`npm ci` per agent would be slower and depends on the network), so it's the favourable case for Docker.
-- [ ] **virtio-fs is slow for many small files.** Writing 5,000 small files into `/workspace` took 1.0 s vs 59 ms in VM memory (17×); reading them 489 ms vs 37 ms (13×). `npm install` into the workspace (tens of thousands of files) will feel this. `git status` on a small repo was fast (12 ms).
-  *Fix:* keep `node_modules` and build output on a per-sandbox block device inside the VM instead of virtio-fs; or a shared read-only `node_modules` base with an overlay.
-- [ ] **Untested:** 8 VMs at once, memory use, `npm install` of a real project (needs network, M5).
+- [ ] **virtio-fs is slow for many small files.** Writing 5,000 small files into `/workspace` took 1.0 s vs 59 ms in VM memory (17×); reading them 489 ms vs 37 ms (13×). `git status` on a small repo was fast (12 ms). `node_modules` from a `package-lock.json` is off it since 2026-12-12 (6e0068d, "Dependency images"); the rest of the workspace isn't.
+  *Fix:* an ext4 image per workspace (DISK-LIMIT.md, option 4), which is a redesign of `diff` and `merge`.
+- [x] **Untested: 8 VMs at once, memory use, `npm install` of a real project.** All measured since (PERF.md: 8 `next build`s at once, races of 8 to 64, `npm ci` of a Next.js app into a dependency image).
 - [x] **File ownership through virtio-fs:** checked. Files appear as root (uid 0) inside the VM and as your user on the Mac, including files the VM creates.
 
 ## Per-step latency (`make bench-latency`, PERF step 1)
 
-- [ ] **Waits for the pool to refill between runs.** Every run gets a warm VM, so the numbers are best-case per run. Back-to-back runs faster than a VM boots would drain the pool and show up as "wait for a warm VM"; sustained throughput isn't measured.
-  *Fix:* a second mode that runs without waiting and reports the wait step.
+- [ ] **`--latency` waits for the pool to refill between runs,** so its numbers are best-case per run. `bench/run.py --burst` runs without waiting and reports the wait (3bec150).
 - [ ] **Host clock has 1 µs resolution** (`CLOCK_MONOTONIC` on macOS). Steps under ~5 µs are mostly noise.
 - [ ] **Guest and host clocks aren't compared.** Guest steps are relative to when init got the command, so the trip there and back is one lumped "vsock transit" figure; the two directions can't be split.
 - [ ] **"Process start" includes Python's own fork/exec** (the timestamp is taken in the bench driver before `subprocess.run`), so it slightly overstates forkd's own start-up.
@@ -455,8 +448,8 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 ## VM warm-up (PERF candidate 1)
 
 - [x] **Each VM took ~1 s longer to become ready** (0.26 → 1.29 s) while `getrandom()` waited for the kernel's random pool. Fixed with a virtio entropy device: ready in 0.32 s, burst back to 13.8 runs/s.
-- [ ] **Bursts still outpace the pool.** 40 back-to-back runs with `--pool 4` manage 13.8 runs/s and the longest wait for a VM is ~0.3 s (16.4 runs/s before the warm-up). Bursts (e.g. `fork -n 8` then a `run` in each) still wait for boots.
-  *Fix:* step 2, so most runs don't need a new VM; or a bigger pool.
+- [ ] **Bursts still outpace the pool.** When this was measured, with a fresh VM for every run, 40 back-to-back runs with `--pool 4` managed 13.8 runs/s and the longest wait for a VM was ~0.3 s (16.4 runs/s before the warm-up). Repeat runs in one sandbox now reuse its VM; bursts (e.g. `fork -n 8` then a `run` in each) still wait for boots.
+  *Fix:* a bigger pool.
 - [ ] **Only `true`, `sh`, `bash` and `git` are warmed.** Anything else pays its cold page cache on first use: `node -e 1` 109 ms (65 ms if warmed), `python3 -c 0` 19 ms (8 ms if warmed). Node and python are left out because caching them costs ~130 MB per VM.
   *Fix:* add a line to `warm_up()` in init.c when the memory is worth it, or warm per base (e.g. the project's own toolchain).
 - [ ] **+19 MB per pooled VM** (153 → 172 MB RSS) for the warmed binaries and libraries.
@@ -471,7 +464,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
   *Fix:* an install target that puts both (and `guest/`) together.
 - [ ] **Every command except `run`/`shell` pays one extra exec:** +1.2 ms busy, +2.5 ms after idle (`forkd list` 4.96 → 6.17 ms).
 - [x] **`forkd mcp`'s runs didn't use the fast client.** Fixed: `forkd_run` spawns `forkd`.
-- [ ] **Launch timings depend on CPU idle state and power.** The same binary starts 4–5× slower after 300 ms of idle. These measurements were on battery; power source and idle state aren't controlled in `bench/run.py`.
+- [ ] **Launch timings depend on CPU idle state and power.** The same binary starts 4–5× slower after 300 ms of idle. These measurements were on battery; `bench/run.py` records the power source and takes `--gap` for the idle time, but controls neither the power nor the CPU's state.
 - [ ] **The C client finds `~/.forkd` through `getpwuid()`**, like Foundation's `NSHomeDirectory()` (both ignore `$HOME`). Trailing slashes in `FORKD_HOME` are stripped so client and daemon agree on paths.
 
 ## One VM per sandbox (PERF step 2)
@@ -498,10 +491,10 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 ## Persistent MCP connection (PERF step 4)
 
 - [ ] **The 1 ms target holds only on a busy CPU.** A repeat `forkd_run` is 274 µs p50 back to back, 3.1 ms after 0.3 s of idle. See PERF.md for where it goes.
-- [ ] **`forkd mcp` holds one connection per sandbox it has used,** up to 64 (the least recently used is closed after that). A held connection doesn't keep the VM alive: the idle timer counts commands, and the VM stops 5 minutes after the last one as before. The next call then gets a new VM transparently, so `/tmp`, background processes and installed packages from before the stop are gone; `/workspace` stays.
+- [ ] **`forkd mcp` holds one connection per sandbox it has used,** up to 64 (the least recently used is closed after that). A held connection doesn't keep the VM alive: the idle timer counts commands, and the VM stops 3 s after the last one, or 5 minutes when something still runs (78aa37c). The next call then gets a new VM transparently: background processes are gone, while `/workspace`, `/tmp` and installed packages stay (2da307a).
 - [ ] **A guest accepts at most 32 connections at once.** Each `forkd mcp` process that used the sandbox holds one; a 33rd connection is closed straight away, and that command fails with "lost connection to guest". Only matters with many MCP servers on one sandbox.
 - [ ] **The sandbox lock is taken per command.** Between MCP calls the CLI can use the sandbox; during one it gets "busy (forkd run, pid N)", where N is the MCP server's pid.
-- [ ] **Waiting instead of failing on the lock.** `checkpoint`, `fork` and `merge` wait for any command holding the lock (including an open `shell`, which can be a long wait). `run`, `shell` and MCP commands wait when one of those three holds it and fail with "busy" otherwise. This changed the CLI too.
+- [ ] **Waiting instead of failing on the lock.** `checkpoint`, `fork`, `merge` and `grade` wait for any command holding the lock (including an open `shell`, which can be a long wait). `run`, `shell` and MCP commands wait when one of those four holds it and fail with "busy" otherwise. This changed the CLI too.
 - [ ] **Timeouts close the held connection.** The guest kills the command's process group, the result reports exit code 143 as before (it used to be the killed client's status), and the next call opens a new connection.
 - [ ] **Without the daemon, `forkd_run` still spawns `forkd run`** (a fresh VM per call). `tests/mcp/compare.py` (`make mcp-test`) checks both paths return identical results for stdout, stderr, non-zero exit, no output, truncation, timeout, a blocked connection, a missing sandbox and a bad name.
 - [ ] **Calls are handled one at a time.** Overlapping requests on stdin are answered in order.
@@ -515,9 +508,9 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 - [ ] **A power loss or kernel panic on the Mac can lose the last writes to a root image.** The disk is attached in `fsync` synchronization mode, not Apple's default `full`: a guest flush reaches the drive but doesn't force its write cache. `full` cost ~8 ms per flush and made package installs 3-4x slower than Docker (`research/trial-speed/REPORT.md` on branch `research/trial-speed`). Workspace files live on the Mac's filesystem and are unaffected.
   *Fix:* none planned; sandboxes are disposable. Make it a per-sandbox choice if a long-lived sandbox ever needs `full`.
 - [ ] **Image size is fixed at conversion time** (default 10 GB apparent, as many MB as the third argument says). The file stays sparse (a 10 GB Ubuntu image takes ~83 MB on disk, a python:3.13-slim one ~129 MB), but a guest that fills the disk gets ENOSPC, and it can't be grown afterwards. Clones are copy-on-write on APFS only; on other filesystems `clonefile` fails.
-- [ ] **The root disk is not shrunk or reclaimed.** Blocks the guest wrote and freed stay allocated in the clone until `forkd rm`.
+- [ ] **The root disk is not shrunk or reclaimed.** Blocks the guest wrote and freed stay allocated in the clone until `forkd rm`, and count toward the sandbox's disk limit.
 - [x] **The VM was always 1 CPU and 512 MB.** Fixed with `create --cpus/--memory` (see "Fixed VM size").
-- [ ] **A daemon-booted image sandbox doesn't use the warm pool.** The first run boots a dedicated VM (~250 ms) because pool VMs carry the Alpine disk; later runs reuse it like any kept VM. After an idle or pressure stop, the next run boots again from the same `root.img`.
+- [ ] **A daemon-booted image sandbox doesn't use the warm pool.** The first run boots a dedicated VM (~250 ms) because pool VMs carry the default Debian disk; later runs reuse it like any kept VM. After an idle or pressure stop, the next run boots again from the same `root.img`.
 - [ ] **Image `ENV` and `WORKDIR` are applied by `init`, not by the shell.** `ENTRYPOINT`, `CMD`, `USER` and `VOLUME` are ignored. `ENV` lines with newlines in their values break (one `KEY=VALUE` per line).
 - [ ] **The image must be arm64 and have `/dev`, `/proc`, `/sys` and a kernel-compatible userland** (glibc and musl both work; tested with Ubuntu 24.04 and Debian bookworm).
 - [ ] **`root.img` is read-write, so the one image file must not be attached to two VMs.** The daemon serialises boots per sandbox; a cold `forkd run` racing a daemon boot of the same sandbox is prevented only by the sandbox lock.
@@ -560,4 +553,4 @@ With `forkd daemon` running, a sandbox keeps one VM across `run`/`shell` command
 
 - [ ] **Only apt over plain HTTP is cached.** The claude-code installer's download and anything over HTTPS go direct. The cache serves `ports.ubuntu.com/ubuntu-ports`, `deb.debian.org/debian` and `debian-security`, and `security.debian.org`; any other host or path is refused (403), so an image whose `sources.list` points elsewhere is not sped up.
 - [ ] **The first install fills the cache.** A cold install measured 201 s for claude-code (662 upstream fetches), a warm one 29 s. Run one install before a timed comparison or the first config pays for it. Hit/miss counts come from `aptcache.sh stats` (cumulative since the container was created).
-- [ ] **Docker sets `http_proxy` for the main container only**, through `docker-aptcache.yaml`. Image builds are not proxied. Needs Docker Desktop (`host.docker.internal`).
+- [ ] **Docker's main container gets an apt proxy file, and nothing else does** (`docker-aptcache.yaml` mounts `apt-proxy.conf`; it was `http_proxy` before, which broke Claude Code's installer). Image builds are not proxied. Needs Docker Desktop (`host.docker.internal`).
