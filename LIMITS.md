@@ -294,7 +294,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 ## `forkd check`
 
 - [ ] **A flaky test can pass it.** One that fails 1 run in 10 passes 3 fixed runs 73% of the time and 5 runs 59%. Raise `--runs` (at most 64) for a test you suspect.
-- [ ] **No `--secret` or `--image`.** `--setup` (with `--allow-host`) installs what the test uses, since 2026-12-31; it gets 900 s and the default memory, with no flag. `pip install` of a package that needs `torch` was killed there on two real repos after about 8 minutes, probably for lack of memory (not confirmed).
+- [ ] **No `--secret` or `--image`.** `--setup` (with `--allow-host`) installs what the test uses, since 2026-12-31; it gets 900 s and the default memory, with no flag. `pip install` of a repo that needs `torch` was killed there in 4 of 4 tries, 12 to 14 minutes in with four at once, probably for lack of memory (not confirmed).
 - [ ] **A test gets 600 s**, with no flag; a start run that times out is `can't check`.
 - [ ] **Runs are one at a time**, 2 × N of them, each in a new VM.
 - [ ] **A fix that stops ignoring a file the base folder has can't be applied** ("already exists in working directory"), though an agent that makes the same change is graded.

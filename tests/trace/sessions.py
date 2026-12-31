@@ -232,6 +232,7 @@ session("npminstall", ASK, ran("npm install --no-save left-pad@1.3.0 && node --t
 repo("installed", {"calc.py": USES_TOOLZ + PYBUG, ".gitignore": IGNORE})
 commit("installed", "10", {"calc.py": USES_TOOLZ + PYFIXED, "test_calc.py": PYTEST})
 session("installed", ASK, ran("pip install --index-url https://me:key@example.com/simple toolz"), ran("pip install /Users/someone/lib"),
+        ran("pip install --dry-run -e ."),
         ran(".venv/bin/python -m pip install -q 'toolz>=1.0' 2>&1 | tail -1"), ran("pytest"), files=["calc.py"])
 
 repo("badsetup", {"calc.py": USES_TOOLZ + PYBUG, "requirements.txt": "toolz==0.0.0.1\n", ".gitignore": IGNORE})

@@ -36,6 +36,7 @@ I hit all of this while building agent tooling. forkd is built to make a *strong
 | **Dev environment per fork** | *Planned, M10.* Each fork runs its own services, ports and database copy |
 | **`forkd race`** | Give one task to N agents, test every result in a fresh VM, rank them, merge the winner |
 | **`forkd check`** | Prove a task can score agents: its test fails as given, a reference fix passes, repeated runs agree |
+| **Traces to tasks** | Turn a real Claude Code session into a checked, gradable task |
 | **Work trees** | Split a big task across a tree of sandboxes, merge results back up level by level with a three-way merge and the tests after every merge |
 | **MCP server** | Claude Code and other MCP clients create, fork and run commands in sandboxes |
 | **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
@@ -310,6 +311,58 @@ It grades the way `race` does (in a clean copy, with only the sandbox's diff), p
 
 ---
 
+## From real sessions to tasks
+
+`python/trace_to_task.py` turns a Claude Code session into a task that can score agents, or says in one line why it can't. It follows SWE-bench's recipe: tests that fail before the fix and pass after it. The commits you kept are the fix, their tests are the test, and your first message is the prompt.
+
+```bash
+python3 python/trace_to_task.py ~/.claude/projects/<project>/<session>.jsonl --out my-task
+```
+
+The folder it writes has the prompt, the fix, the test command and the repo as a one-commit git bundle, so it works without your copy of the repo and holds none of its history. If the fixed code fails for lack of a package, it tries again with a setup (`pip install` of what the repo or the session names), run once with only the package registries reachable. A task is only written if `forkd check` passes. Nothing looks for private data: read a task before you share it. Design and refusals: [M14-TRACES.md](M14-TRACES.md).
+
+**One session, end to end** ([bench/trace-tasks/cel-js-106](bench/trace-tasks/cel-js-106)):
+
+1. **The session.** 2026-12-31, on [cel-js](https://github.com/marcbachmann/cel-js), a JavaScript library that evaluates CEL expressions: fix [issue 106](https://github.com/marcbachmann/cel-js/issues/106), where `[].all(x, x > 0)` throws instead of returning `true`. It ended in one commit that changes `lib/operators.js` (+11 −3) and adds four tests.
+2. **The task.** The base is the commit before it plus the new tests, the test is `node --test test/macros.test.js`, narrowed from what the session ran, and that file is protected.
+3. **`forkd check`** on the folder alone:
+
+   ```
+   ok           start fails: failed in all 3 runs
+   ok           fix passes: passed in all 3 runs
+   ok           not flaky: every run agrees
+   passes=72
+   ```
+4. **A race** of three Haiku 5.5 agents (`bench/trace-race.sh`). The prompt links to the issue, which a sandbox can't reach, so the race used the prompt with the issue's text added below it (`race-prompt.txt`). All three passed, in 254 s and for $0.137 together:
+
+   | Racer | Test | Diff in `lib/operators.js` | Cost | Its fix, against the one the session kept |
+   |---|---|---|---|---|
+   | race-1 (winner) | passed, 72 of 72 | +11 −3 | $0.052 | the same: an unresolved type is left to run time in `checkBinary` |
+   | race-2 | passed, 72 of 72 | +9 −3, and a test file of its own | $0.038 | the same |
+   | race-3 | passed, 72 of 72 | +16 −1 | $0.047 | different: the loop variable becomes `dyn` in the comprehension's check, as the issue suggests |
+
+   The full suite passes with each of the three fixes too (1,057 tests, and race-2's 5 more), so the narrow test didn't let a broken one through. Two racers edited the protected test file; it was put back before their test. Diffs: [bench/results/race-cel-js-106-2026-12-31](bench/results/race-cel-js-106-2026-12-31).
+
+One task that every agent passes shows that the pipeline works, not which agent is better.
+
+**How many sessions become tasks: 1 of 23**, every Claude Code session on one Mac (2026-12-31, subagents' transcripts left out). The one is the session above, which was run to make a task; none of the 22 from ordinary work passed. Why, before and after two additions, finding commits on other branches and installing what the tests need:
+
+| The 22 sessions from ordinary work | Before | After |
+|---|---|---|
+| no commits by the session found | 8 | 7 |
+| the tests still fail with the fix in a clean copy | 5 | 5 |
+| the tests need `torch`, and it isn't there (before) or its install was killed (4 of 5 after) | 4 | 5 |
+| the working directory is gone, or was never recorded | 3 | 3 |
+| a merge or other commits are mixed in | 1 | 1 |
+| the patch is too large for git to apply | 1 | 1 |
+| **accepted** | **0** | **0** |
+
+So neither addition made one of these sessions a task. A session that does become one has a single fix with its tests, committed on its own, in a repo whose tests run in a clean copy.
+
+`Env.from_task("bench/trace-tasks/cel-js-106")` loads a task in Python, and `git clone base.bundle DIR` gives its repo to `forkd race`.
+
+---
+
 ## Benchmarks
 
 Measured 2026-12-11 on an M4 MacBook Pro (32 GB) running on battery, macOS 26.2, Docker 28.0.4. Repo: a Next.js 15.5 app whose `node_modules` is 420 MB in 17,851 files. Each run starts 8 agents, each with its own copy of the repo and its dependencies, and runs one command in it that checks the dependencies are there (in Docker or a forkd VM where there is one, as a plain `sh` on the Mac otherwise). p50 and p95 over 10 runs (5 for the plain-copy baseline). Warm page cache only: cold-cache runs need `sudo purge` and haven't been done. Raw numbers: `bench/results/2026-12-11-create-clones-once.json`, and `2026-12-11.json` for forkd before `create` cloned once.
@@ -509,6 +562,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [ ] **M11: Python API.** `reset`, `step`, `reward`, `fork` in `python/forkd.py`: done. Throughput benchmark vs. Docker: planned
 - [ ] **M12: Full fork.** Save and restore running VMs into N children
 - [x] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge (see M13-WORKTREES.md); beam-search `race` not built
+- [x] **M14: Traces to tasks.** A Claude Code session becomes a checked task (see M14-TRACES.md)
 - [ ] *Later:* Linux backend (Firecracker / Cloud Hypervisor)
 
 ---

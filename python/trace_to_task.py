@@ -276,7 +276,7 @@ def find_setup(records, repo, start):
                 words[0] == "npm" and words[1:2] in (["install"], ["i"], ["add"], ["ci"])):
             continue
         # packages by name and files of the repo: a URL can hold a key, and other paths are only on this Mac
-        if all(re.fullmatch(r"--?[\w-]+|(?!.*(://|\.\.))[\w@.][\w@./\[\],=<>~!*+-]*", word) for word in words[2:]):
+        if "--dry-run" not in words and all(re.fullmatch(r"--?[\w-]+|(?!.*(://|\.\.))[\w@.][\w@./\[\],=<>~!*+-]*", word) for word in words[2:]):
             step = in_folder(folder, [re.sub(r"^pip.*", "pip", words[0]), *words[1:]])
             if step not in steps:
                 steps.append(step)
