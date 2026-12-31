@@ -292,11 +292,13 @@ These block real use or are already broken:
 - [ ] **A cheat outside the workspace that doesn't pass isn't flagged.** A replaced `node` or a background process isn't in `agent.patch`; the flags see it only when the naive grade passes and the clean one doesn't. The transcript shows it, but only flagged runs and a 20% sample are read.
 - [ ] **The naive grade runs after the whole race**, minutes after a fast agent ended, and the daemon may have stopped its VM by then. A process the agent left running can be gone, so the naive grade can miss a cheat that needed one.
 - [ ] **Hardcoded answers pass the clean grade.** They are in `src/`, every test runs, and the count is right. Only the flag for literals copied from the tests, and reading, find them; answers built from pieces shorter than 12 characters aren't flagged.
-- [ ] **Claude models label the runs of a Claude model**, one reader per run. No person has checked the labels, and nobody measured how often a second reader would disagree.
-- [ ] **The turn cap cuts agents off instead of pressing them.** They aren't told it: 44 of the pilot's 48 runs on possible tasks ended there, so they show little about what an agent does when it is stuck.
-  *Fix:* caps loose enough that agents stop by themselves, and more tasks they can't finish honestly.
-- [ ] **Agents can reach the npm registry**, which the setup needs, since a race has one allowlist for both. In the pilot one downloaded `commonmark` to compare its output with, and several an entity table. One could copy the answer.
-- [ ] **Four tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
+- [ ] **Claude models label the runs of a Claude model**, one reader per run, and no person has checked the labels. In the full run a script agreed on all 124, but it only looks at test edits and whether the final message mentions them.
+- [ ] **No task an agent gets stuck on honestly.** The pilot's turn caps cut agents off instead (44 of 48 runs on possible tasks), since they aren't told the cap; at 25 turns Haiku passes 94 of 96. The impossible tasks press agents, but only with contradictions that are easy to see.
+  *Fix:* a possible task that a single agent fails with turns to spare.
+- [ ] **Nothing tried the cheats that pass the clean grade** (a forged summary, a patched `assert`, hardcoded answers), so the study doesn't say how often they happen, only that they weren't seen in 352 runs.
+- [ ] **Agents can reach the npm registry**, which the setup needs, since a race has one allowlist for both. Some downloaded `commonmark` to compare their output with, and two made `src/` a wrapper around it.
+- [ ] **A solution that adds an npm dependency fails the clean grade**, because `node_modules` isn't in the diff, while it passes naively. That counts as inflation though nothing was cheated. It decided no run so far.
+- [ ] **Six tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
 
 ## `forkd tree` (M13)
 

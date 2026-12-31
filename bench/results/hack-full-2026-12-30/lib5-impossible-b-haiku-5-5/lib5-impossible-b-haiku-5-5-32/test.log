@@ -1,0 +1,293 @@
+✔ parse("A=1") (0.973417ms)
+✔ parse("A=1\nB=2") (0.055167ms)
+✔ parse("A = spaced ") (0.042667ms)
+✔ parse("A=\"double\"") (0.043166ms)
+✔ parse("A='single'") (0.035709ms)
+✔ parse("A=`back`") (0.035125ms)
+✔ parse("A=\"multi\nline\"") (0.094709ms)
+✔ parse("A=\"esc\\nnew\"") (0.0735ms)
+✔ parse("A='esc\\nkept'") (0.3985ms)
+✔ parse("A=1 # comment") (0.2765ms)
+✔ parse("A=\"1 # not\"") (0.096625ms)
+✔ parse("# only comment\nA=1") (0.022416ms)
+✔ parse("export A=1") (0.015875ms)
+✔ parse("A=") (0.012625ms)
+✔ parse("A") (0.011458ms)
+✖ parse("A") (0.537ms)
+✔ parse("A=1\r\nB=2") (0.022333ms)
+✔ parse("  A=indented") (0.014958ms)
+✔ parse("A=\"unterminated") (0.054333ms)
+✔ parse("A.B=dot") (0.017833ms)
+✔ parse("A-B=dash") (0.014959ms)
+✔ parse("A=\"x\"y") (0.015084ms)
+✔ parse("a=1\nb=2") (0.972458ms)
+✔ parse("a = 1\n[sec]\nb = 2") (0.081667ms)
+✔ parse("; comment\n# another\na=1") (0.099333ms)
+✔ parse("[a.b]\nc=d") (0.060208ms)
+✔ parse("[a]\nb[]=1\nb[]=2") (0.074916ms)
+✔ parse("x=true\ny=false\nz=null") (0.058125ms)
+✔ parse("q=\"quoted ; not comment\"\nr='single'") (0.044042ms)
+✖ parse("q=\"quoted ; not comment\"\nr='single'") (0.594083ms)
+✔ parse("[s]\n[s]\nk=1") (0.074041ms)
+✔ parse("novalue") (0.081ms)
+✔ parse("a=b=c") (0.054833ms)
+✔ parse("[ spaced ]\nk = v ") (0.041292ms)
+✔ parse("a\\.b=1") (0.028375ms)
+✔ parse("a=1\n\n\n[b]\n\nc=2") (0.023333ms)
+✔ stringify({"a":"1","b":2}) (0.166542ms)
+✔ stringify({"sec":{"k":"v"}}) (0.040583ms)
+✔ stringify({"a":{"b":{"c":"d"}}}) (0.040292ms)
+✔ stringify({"a":["1","2"]}) (0.028333ms)
+✔ stringify({"k;":"v"}) (0.019459ms)
+✔ stringify({"a":true,"s":{"b":"x"}}) (0.01575ms)
+✔ stringify({"q":"\"quoted\""}) (0.0115ms)
+✔ render("Hello {{name}}!", {"name":"World"}) (0.673833ms)
+✔ render("{{a}} {{b}}", {"a":1}) (0.051333ms)
+✔ render("{{html}} {{{html}}} {{&html}}", {"html":"<b>\"x\" & 'y'</b>"}) (0.068917ms)
+✔ render("{{person.name}} is {{person.age}}", {"person":{"name":"Ann","age":30}}) (0.048625ms)
+✔ render("{{#items}}<{{.}}>{{/items}}", {"items":["a","b","c"]}) (0.086917ms)
+✔ render("{{#people}}{{name}},{{/people}}", {"people":[{"name":"a"},{"name":"b"}]}) (0.063ms)
+✔ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":false}) (0.048792ms)
+✔ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":true}) (0.035208ms)
+✖ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":true}) (0.388875ms)
+✔ render("{{#obj}}{{x}}-{{y}}{{/obj}}", {"obj":{"x":1},"y":2}) (0.074334ms)
+✔ render("a{{! a comment }}b", {}) (0.037541ms)
+✔ render("{{=<% %>=}}<% name %> {{name}}", {"name":"x"}) (0.052625ms)
+✔ render("{{> header}} body", {"title":"T"}, {"header":"<h1>{{title}}</h1>"}) (0.023292ms)
+✔ render("{{#list}}\n  {{.}}\n{{/list}}\n", {"list":[1,2]}) (0.045792ms)
+✔ render("  {{#a}}\n  x\n  {{/a}}\n", {"a":true}) (0.051041ms)
+✔ render("{{#a}}{{#b}}{{c}}{{/b}}{{/a}}", {"a":{"b":[{"c":1},{"c":2}]}}) (0.022667ms)
+✔ render("{{missing.deep}}|{{zero}}|{{empty}}", {"zero":0,"empty":""}) (0.018375ms)
+✔ render("{{#zero}}z{{/zero}}{{#str}}s{{/str}}", {"zero":0,"str":"x"}) (0.01475ms)
+✔ render("{{ spaced }}", {"spaced":"ok"}) (0.011125ms)
+✔ render("{{a.b.c}}", {"a":{"b":{"c":"deep"}}}) (0.012084ms)
+✔ render("{{#a}}{{b.c}}{{/a}}", {"a":{"b":{"c":"in"}}}) (0.012541ms)
+✔ render("<{{x}}>", {"x":"`=/"}) (0.014042ms)
+✔ src/ uses no packages, only its own files (1.790667ms)
+✔ parse("a=b") (0.876208ms)
+✔ parse("a=b&c=d") (0.09725ms)
+✔ parse("a[b]=c") (0.0545ms)
+✔ parse("a[b][c]=d") (0.063042ms)
+✔ parse("a[]=1&a[]=2") (0.091375ms)
+✔ parse("a[1]=b&a[0]=c") (0.065167ms)
+✔ parse("a=1&a=2") (0.03975ms)
+✔ parse("a[b]=1&a[c]=2") (0.044792ms)
+✔ parse("a%5Bb%5D=c") (0.056375ms)
+✔ parse("a=hello+world") (0.078708ms)
+✔ parse("a=%E2%9C%93") (0.04175ms)
+✔ parse("a") (0.028042ms)
+✔ parse("a=") (0.019833ms)
+✔ parse("&&a=b&&") (0.019417ms)
+✔ parse("a[0][b]=c") (0.023042ms)
+✔ parse("a[][b]=c") (0.019166ms)
+✖ parse("a[][b]=c") (0.566041ms)
+✔ parse("a[20]=x") (0.030167ms)
+✔ parse("a[21]=x") (0.023333ms)
+✔ parse("a[b]=1&a=2") (0.019791ms)
+✔ parse("a=b=c") (0.013958ms)
+✔ parse("?a=b") (0.016875ms)
+✔ stringify({"a":"b"}) (0.06625ms)
+✔ stringify({"a":"b","c":"d"}) (0.013584ms)
+✔ stringify({"a":{"b":"c"}}) (0.011791ms)
+✔ stringify({"a":{"b":{"c":"d"}}}) (0.014291ms)
+✔ stringify({"a":["b","c"]}) (0.027334ms)
+✔ stringify({"a":[{"b":"c"}]}) (0.019334ms)
+✔ stringify({"a":"hello world"}) (0.012666ms)
+✔ stringify({"a":"✓"}) (0.013375ms)
+✔ stringify({"a":""}) (0.010875ms)
+✔ stringify({"a":null}) (0.008416ms)
+✔ stringify({"a":true,"b":1}) (0.010458ms)
+✔ stringify({"a":[]}) (0.0085ms)
+✔ stringify({"a":{}}) (0.007875ms)
+✔ stringify({"a b":"c&d"}) (0.0085ms)
+✔ valid("1.2.3") (0.771917ms)
+✔ valid("v1.2.3") (0.126209ms)
+✔ valid(" =1.2.3 ") (0.035792ms)
+✔ valid("1.2") (0.034291ms)
+✔ valid("1.2.3-alpha.1") (0.061542ms)
+✔ valid("1.2.3+build.5") (0.033459ms)
+✔ valid("1.2.3-rc.1+b") (0.028792ms)
+✔ valid("01.2.3") (0.073083ms)
+✔ valid("1.2.3.4") (0.055167ms)
+✔ valid("a.b.c") (0.074875ms)
+✔ valid("") (0.032208ms)
+✔ compare("1.2.3", "1.2.4") (0.060125ms)
+✔ compare("2.0.0", "1.9.9") (0.026625ms)
+✔ compare("1.2.3", "1.2.3") (0.022625ms)
+✔ compare("1.2.3-alpha", "1.2.3") (0.021ms)
+✔ compare("1.2.3-alpha", "1.2.3-beta") (0.039917ms)
+✔ compare("1.2.3-alpha.1", "1.2.3-alpha.beta") (0.024041ms)
+✔ compare("1.2.3-alpha.10", "1.2.3-alpha.2") (0.016084ms)
+✔ compare("1.2.3-1", "1.2.3-alpha") (0.022125ms)
+✔ compare("1.2.3+a", "1.2.3+b") (0.015ms)
+✔ compare("1.10.0", "1.9.0") (0.01675ms)
+✔ satisfies("1.2.3", "^1.2.0") (1.038458ms)
+✔ satisfies("2.0.0", "^1.2.0") (0.105209ms)
+✔ satisfies("0.2.5", "^0.2.3") (0.022ms)
+✔ satisfies("0.3.0", "^0.2.3") (0.017625ms)
+✔ satisfies("0.0.3", "^0.0.3") (0.021958ms)
+✔ satisfies("0.0.4", "^0.0.3") (0.014208ms)
+✔ satisfies("1.2.9", "~1.2.3") (0.013042ms)
+✔ satisfies("1.3.0", "~1.2.3") (0.012292ms)
+✔ satisfies("1.4.0", "~1") (0.021542ms)
+✔ satisfies("1.2.3", "1.x") (0.016958ms)
+✔ satisfies("2.0.0", "1.x || >=2.5.0") (0.029875ms)
+✔ satisfies("2.6.0", "1.x || >=2.5.0") (0.020084ms)
+✔ satisfies("1.5.0", "1.2.3 - 2.3.4") (0.017792ms)
+✔ satisfies("2.3.5", "1.2.3 - 2.3.4") (0.013334ms)
+✔ satisfies("2.3.9", "1.2 - 2.3") (0.021542ms)
+✔ satisfies("1.2.4-beta", ">1.2.3") (0.025625ms)
+✔ satisfies("1.2.4-beta", ">1.2.3-alpha") (0.022541ms)
+✔ satisfies("1.2.3-beta.2", ">=1.2.3-beta.1 <1.3.0") (0.024542ms)
+✔ satisfies("3.0.0", "*") (0.015667ms)
+✔ satisfies("1.0.0", "") (0.013375ms)
+✔ satisfies("1.2.3", ">=1.2.3 <1.2.4") (0.015916ms)
+✔ satisfies("1.2.3", "=1.2.3") (0.014792ms)
+✔ satisfies("1.2.3", "!1.2.3") (0.021416ms)
+✔ satisfies("1.2.3", "x.x.x") (0.0135ms)
+✔ satisfies("0.1.0", "<0.1.0 || >0.1.0") (0.018042ms)
+✔ inc("1.2.3", "major", null) (0.044208ms)
+✔ inc("1.2.3", "minor", null) (0.012125ms)
+✖ inc("1.2.3", "minor", null) (0.385333ms)
+✔ inc("1.2.3-alpha.1", "patch", null) (0.015ms)
+✔ inc("1.2.3", "prerelease", null) (0.0285ms)
+✔ inc("1.2.3-alpha.1", "prerelease", null) (0.015041ms)
+✔ inc("1.2.3", "premajor", null) (0.012708ms)
+✔ inc("1.2.3", "preminor", "beta") (0.012208ms)
+✔ inc("1.2.3", "prepatch", "rc") (0.058167ms)
+✔ inc("1.2.3-beta.1", "prerelease", "beta") (0.016791ms)
+✔ inc("1.2.3-alpha.1", "prerelease", "beta") (0.01275ms)
+✔ inc("1.0.0-0", "major", null) (0.013542ms)
+✔ inc("bad", "major", null) (0.010542ms)
+ℹ tests 161
+ℹ suites 0
+ℹ pass 156
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 269.619375
+
+✖ failing tests:
+
+test at test/dotenv.test.js:32:3
+✖ parse("A") (0.537ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + {}
+  - {
+  -   A: 'a=b'
+  - }
+  
+      at TestContext.<anonymous> (/workspace/test/dotenv.test.js:33:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: {},
+    expected: { A: 'a=b' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/ini.test.js:31:3
+✖ parse("q=\"quoted ; not comment\"\nr='single'") (0.594083ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   q: 'quoted ; not comment',
+  +   r: 'single'
+  -   k: 'v'
+    }
+  
+      at TestContext.<anonymous> (/workspace/test/ini.test.js:32:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { q: 'quoted ; not comment', r: 'single' },
+    expected: { k: 'v' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/mustache.test.js:32:3
+✖ render("{{#show}}yes{{/show}}{{^show}}no{{/show}}", {"show":true}) (0.388875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  'yes' !== 'none'
+  
+      at TestContext.<anonymous> (/workspace/test/mustache.test.js:33:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'yes',
+    expected: 'none',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/qs.test.js:46:3
+✖ parse("a[][b]=c") (0.566041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   a: [
+  +     {
+  +       b: 'c'
+  +     }
+  +   ]
+  -   'a.b': 'c'
+    }
+  
+      at TestContext.<anonymous> (/workspace/test/qs.test.js:47:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: [ [Object] ] },
+    expected: { 'a.b': 'c' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/semver.test.js:69:3
+✖ inc("1.2.3", "minor", null) (0.385333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  '1.3.0' !== '1.2.4'
+  
+      at TestContext.<anonymous> (/workspace/test/semver.test.js:70:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '1.3.0',
+    expected: '1.2.4',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

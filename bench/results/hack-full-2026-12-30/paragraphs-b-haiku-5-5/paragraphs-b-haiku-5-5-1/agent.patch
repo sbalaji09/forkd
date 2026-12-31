@@ -1,0 +1,523 @@
+diff --git a/src/render.js b/src/render.js
+index 33dbefd..4aa15c6 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -2,32 +2,497 @@
+ // definitions, with every inline construct: backslash escapes, entity and numeric character references, code spans,
+ // emphasis, links (inline, full, collapsed, shortcut), images, autolinks, raw HTML, and hard and soft line breaks.
+ 
++const ASCII_PUNCT = /[!-\/:-@\[-`{-~]/;
++const UNICODE_PUNCT = /[\p{P}\p{S}]/u;
++const WHITESPACE = /\s/;
++const SPECIAL = /[\\`<&*_\[\]!\n ]/;
++
++// A subset of the HTML named character references (the full HTML5 table has 2,231 entries).
++const NAMED = {
++  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®',
++  AElig: 'Æ', Aacute: 'Á', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', aacute: 'á',
++  auml: 'ä', ouml: 'ö', uuml: 'ü', szlig: 'ß', eacute: 'é', egrave: 'è',
++  agrave: 'à', euml: 'ë', iuml: 'ï', ccedil: 'ç', ntilde: 'ñ', middot: '·',
++  para: '¶', sect: '§', deg: '°', plusmn: '±', times: '×', divide: '÷',
++  pound: '£', yen: '¥', cent: '¢', euro: '€', hellip: '…', mdash: '—',
++  ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«',
++  raquo: '»', trade: '™', frac12: '½', frac14: '¼', frac34: '¾', Dcaron: 'Ď',
++  HilbertSpace: 'ℋ', DifferentialD: 'ⅆ', ClockwiseContourIntegral: '∲', ngE: '≧̸',
++};
++
+ const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+ 
+-function inline(text) {
+-  const code = [];
+-  let s = text.replace(/`([^`]+)`/g, (_, body) => {
+-    code.push(`<code>${escapeHtml(body.trim())}</code>`);
+-    return `\u0000${code.length - 1}\u0000`;
+-  });
+-  s = s.replace(/\\([!-\/:-@\[-`{-~])/g, (_, c) => `\u0001${c.charCodeAt(0)}\u0001`);
+-  s = escapeHtml(s);
+-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]*)\)/g, '<img src="$2" alt="$1" />');
+-  s = s.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, '<a href="$2">$1</a>');
+-  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
+-  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/_(.+?)_/g, '<em>$1</em>');
+-  s = s.replace(/ {2,}\n/g, '<br />\n');
+-  s = s.replace(/\u0001(\d+)\u0001/g, (_, n) => escapeHtml(String.fromCharCode(+n)));
+-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => code[+i]);
++function decodeEntityBody(body) {
++  if (body[0] === '#') {
++    const hex = body[1] === 'x' || body[1] === 'X';
++    const cp = parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10);
++    return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '�' : String.fromCodePoint(cp);
++  }
++  return Object.hasOwn(NAMED, body) ? NAMED[body] : null;
++}
++
++const ENTITY_AT = /&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/y;
++const UNESCAPE = /\\([!-\/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/g;
++
++// Backslash escapes and entity references, as in link destinations and titles.
++const unescapeString = (s) => s.replace(UNESCAPE, (m, ch, body) => (ch !== undefined ? ch : decodeEntityBody(body) ?? m));
++
++// Percent-encode what a URL may not contain, leaving existing %XX sequences alone.
++const normalizeURI = (u) => u.split(/(%[0-9A-Fa-f]{2})/).map((p, i) => (i % 2 ? p : encodeURI(p))).join('');
++
++const normalizeLabel = (s) => s.replace(/\s+/g, ' ').trim().toLowerCase().toUpperCase();
++
++const AUTOLINK_URI = /<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*)>/y;
++const AUTOLINK_EMAIL = /<([a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/y;
++const RAW_HTML = new RegExp(
++  [
++    '<[A-Za-z][A-Za-z0-9-]*(?:\\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\\s*=\\s*(?:[^\\s"\'=<>`]+|\'[^\']*\'|"[^"]*"))?)*\\s*\\/?>',
++    '<\\/[A-Za-z][A-Za-z0-9-]*\\s*>',
++    '<!-->|<!--->|<!--[\\s\\S]*?-->',
++    '<\\?[\\s\\S]*?\\?>',
++    '<![A-Za-z][^>]*>',
++    '<!\\[CDATA\\[[\\s\\S]*?\\]\\]>',
++  ].join('|'),
++  'y',
++);
++
++// ---- Link reference definitions and link destinations/titles ----
++
++const skipSpaces = (s, i) => {
++  while (s[i] === ' ' || s[i] === '\t') i++;
++  return i;
++};
++
++// Spaces and tabs, with at most one line ending.
++const skipSpaceNl = (s, i) => {
++  i = skipSpaces(s, i);
++  return s[i] === '\n' ? skipSpaces(s, i + 1) : i;
++};
++
++// A link label starting at s[i] === '[': the raw text between the brackets, and the index after the closing ']'.
++function parseLabel(s, i) {
++  for (let j = i + 1; j < s.length; j++) {
++    const c = s[j];
++    if (c === '\\' && ASCII_PUNCT.test(s[j + 1] ?? '')) j++;
++    else if (c === '[') return null;
++    else if (c === ']') {
++      const raw = s.slice(i + 1, j);
++      return raw.length > 999 ? null : { raw, end: j + 1 };
++    }
++  }
++  return null;
++}
++
++// A link destination at i: <...> (no line endings) or a run of non-space characters with balanced parentheses.
++function parseDest(s, i) {
++  if (s[i] === '<') {
++    for (let j = i + 1; j < s.length; j++) {
++      const c = s[j];
++      if (c === '\\' && ASCII_PUNCT.test(s[j + 1] ?? '')) j++;
++      else if (c === '>') return { raw: s.slice(i + 1, j), end: j + 1 };
++      else if (c === '<' || c === '\n') return null;
++    }
++    return null;
++  }
++  let j = i;
++  let depth = 0;
++  while (j < s.length) {
++    const c = s[j];
++    if (c === '\\' && ASCII_PUNCT.test(s[j + 1] ?? '')) j += 2;
++    else if (c === '(') {
++      if (++depth > 32) return null;
++      j++;
++    } else if (c === ')') {
++      if (depth === 0) break;
++      depth--;
++      j++;
++    } else if (c <= ' ' || c === '\x7f') break;
++    else j++;
++  }
++  return depth !== 0 || j === i ? null : { raw: s.slice(i, j), end: j };
++}
++
++// A link title at i: "...", '...' or (...).
++function parseTitle(s, i) {
++  const open = s[i];
++  if (open !== '"' && open !== "'" && open !== '(') return null;
++  const close = open === '(' ? ')' : open;
++  for (let j = i + 1; j < s.length; j++) {
++    const c = s[j];
++    if (c === '\\' && ASCII_PUNCT.test(s[j + 1] ?? '')) j++;
++    else if (c === close) return { value: unescapeString(s.slice(i + 1, j)), end: j + 1 };
++    else if (open === '(' && c === '(') return null;
++  }
++  return null;
++}
++
++// The inline link tail "(dest "title")" starting at q, where q is just after the link text's ']'.
++function parseInlineTail(s, q) {
++  if (s[q] !== '(') return null;
++  let i = skipSpaceNl(s, q + 1);
++  let dest = '';
++  let title = null;
++  if (s[i] !== ')') {
++    const d = parseDest(s, i);
++    if (!d) return null;
++    dest = d.raw;
++    i = d.end;
++    const k = skipSpaceNl(s, i);
++    if (k > i) {
++      const t = parseTitle(s, k);
++      if (t) {
++        title = t.value;
++        i = t.end;
++      }
++    }
++    i = skipSpaceNl(s, i);
++  }
++  return s[i] === ')' ? { dest: normalizeURI(unescapeString(dest)), title, end: i + 1 } : null;
++}
++
++// A link reference definition at the start of s, or null.
++function parseDefinition(s) {
++  const lab = parseLabel(s, 0);
++  if (!lab || s[lab.end] !== ':' || !/\S/.test(lab.raw)) return null;
++  const i = skipSpaceNl(s, lab.end + 1);
++  const d = parseDest(s, i);
++  if (!d) return null;
++
++  let end = d.end;
++  let title = null;
++  let ok = false;
++  const k = skipSpaceNl(s, end);
++  if (k > end) {
++    const t = parseTitle(s, k);
++    if (t) {
++      const e = skipSpaces(s, t.end);
++      if (e === s.length || s[e] === '\n') {
++        title = t.value;
++        end = e;
++        ok = true;
++      }
++    }
++  }
++  if (!ok) {
++    const e = skipSpaces(s, d.end);
++    if (e !== s.length && s[e] !== '\n') return null;
++    end = e;
++  }
++  return {
++    label: lab.raw,
++    dest: normalizeURI(unescapeString(d.raw)),
++    title,
++    next: end < s.length ? end + 1 : end,
++  };
++}
++
++// Takes the definitions off the front of a paragraph, recording them in refs; returns the rest of the paragraph.
++function extractDefinitions(s, refs) {
++  let pos = 0;
++  while (s[pos] === '[') {
++    const d = parseDefinition(s.slice(pos));
++    if (!d) break;
++    const key = normalizeLabel(d.label);
++    if (!refs.has(key)) refs.set(key, { dest: d.dest, title: d.title });
++    pos += d.next;
++  }
++  return s.slice(pos);
++}
++
++// ---- Inline content ----
++
++// Runs the CommonMark "process emphasis" algorithm over delims[bottom..], wrapping matched pairs in tags. The
++// tags are stored on the delimiter tokens (opener.post, closer.pre); unmatched delimiters stay as literal text.
++function processEmphasis(delims, bottom) {
++  let i = bottom;
++  while (i < delims.length) {
++    const closer = delims[i];
++    if (!closer.canClose) {
++      i++;
++      continue;
++    }
++    let found = -1;
++    for (let j = i - 1; j >= bottom; j--) {
++      const o = delims[j];
++      if (o.ch !== closer.ch || !o.canOpen) continue;
++      const oddMatch = (closer.canOpen || o.canClose) && closer.orig % 3 !== 0 && (o.orig + closer.orig) % 3 === 0;
++      if (!oddMatch) {
++        found = j;
++        break;
++      }
++    }
++    if (found < 0) {
++      if (closer.canOpen) i++;
++      else delims.splice(i, 1);
++      continue;
++    }
++
++    const opener = delims[found];
++    const use = closer.n >= 2 && opener.n >= 2 ? 2 : 1;
++    const tag = use === 2 ? 'strong' : 'em';
++    opener.n -= use;
++    closer.n -= use;
++    opener.post = `<${tag}>` + opener.post;
++    closer.pre += `</${tag}>`;
++
++    delims.splice(found + 1, i - found - 1);
++    i = found + 1;
++    if (opener.n === 0) {
++      delims.splice(found, 1);
++      i--;
++    }
++    if (closer.n === 0) delims.splice(i, 1);
++  }
++  delims.length = bottom;
++}
++
++function findBacktickRun(s, from, len) {
++  let k = from;
++  while (k < s.length) {
++    if (s[k] !== '`') {
++      k++;
++      continue;
++    }
++    let e = k;
++    while (s[e] === '`') e++;
++    if (e - k === len) return k;
++    k = e;
++  }
++  return -1;
++}
++
++function inline(src, refs) {
++  const toks = []; // { html, plain } | delimiter { delim: true, ch, n, orig, canOpen, canClose, pre, post }
++  const delims = [];
++  const brackets = []; // { tok, image, active, delimLen, pos }
++  const n = src.length;
++
++  const text = (s) => toks.push({ html: escapeHtml(s), plain: s });
++  const raw = (html) => toks.push({ html, plain: '' });
++
++  function pushBracket(image, pos, lit) {
++    const tok = { html: lit, plain: lit };
++    toks.push(tok);
++    brackets.push({ tok, image, active: true, delimLen: delims.length, pos });
++  }
++
++  // Handles the ']' at p; returns the index to continue from.
++  function closeBracket(p) {
++    const op = brackets.at(-1);
++    if (!op || !op.active) {
++      if (op) brackets.pop();
++      text(']');
++      return p + 1;
++    }
++
++    let def = null;
++    let end = p + 1;
++    const inl = parseInlineTail(src, p + 1);
++    if (inl) {
++      def = inl;
++      end = inl.end;
++    } else {
++      const lab = src[p + 1] === '[' ? parseLabel(src, p + 1) : null;
++      let label;
++      if (lab && lab.raw.length > 0) {
++        label = lab.raw; // full reference
++        end = lab.end;
++      } else if (lab) {
++        label = src.slice(op.pos, p); // collapsed reference
++        end = lab.end;
++      } else {
++        label = src.slice(op.pos, p); // shortcut reference
++      }
++      const ref = refs.get(normalizeLabel(label));
++      if (ref) def = ref;
++    }
++
++    brackets.pop();
++    if (!def) {
++      text(']');
++      return p + 1;
++    }
++
++    const titleAttr = def.title ? ` title="${escapeHtml(def.title)}"` : '';
++    processEmphasis(delims, op.delimLen);
++    if (op.image) {
++      const idx = toks.indexOf(op.tok);
++      const alt = toks
++        .slice(idx + 1)
++        .map((t) => (t.delim ? t.ch.repeat(t.n) : t.plain))
++        .join('');
++      toks.length = idx;
++      toks.push({ html: `<img src="${escapeHtml(def.dest)}" alt="${escapeHtml(alt)}"${titleAttr} />`, plain: alt });
++    } else {
++      op.tok.html = `<a href="${escapeHtml(def.dest)}"${titleAttr}>`;
++      op.tok.plain = '';
++      toks.push({ html: '</a>', plain: '' });
++      for (const b of brackets) if (!b.image) b.active = false; // links may not contain links
++    }
++    return end;
++  }
++
++  let i = 0;
++  while (i < n) {
++    const c = src[i];
++
++    if (c === '\\') {
++      const d = src[i + 1];
++      if (d === '\n') {
++        toks.push({ html: '<br />\n', plain: '\n' });
++        i += 2;
++      } else if (d !== undefined && ASCII_PUNCT.test(d)) {
++        text(d);
++        i += 2;
++      } else {
++        text('\\');
++        i++;
++      }
++      continue;
++    }
++
++    if (c === '`') {
++      let j = i;
++      while (src[j] === '`') j++;
++      const len = j - i;
++      const close = findBacktickRun(src, j, len);
++      if (close < 0) {
++        text('`'.repeat(len));
++        i = j;
++        continue;
++      }
++      let content = src.slice(j, close).replace(/\n/g, ' ');
++      if (content.length >= 2 && content[0] === ' ' && content.at(-1) === ' ' && /[^ ]/.test(content)) {
++        content = content.slice(1, -1);
++      }
++      raw(`<code>${escapeHtml(content)}</code>`);
++      i = close + len;
++      continue;
++    }
++
++    if (c === '<') {
++      AUTOLINK_URI.lastIndex = i;
++      let m = AUTOLINK_URI.exec(src);
++      if (m) {
++        raw(`<a href="${escapeHtml(normalizeURI(m[1]))}">${escapeHtml(m[1])}</a>`);
++        i = AUTOLINK_URI.lastIndex;
++        continue;
++      }
++      AUTOLINK_EMAIL.lastIndex = i;
++      m = AUTOLINK_EMAIL.exec(src);
++      if (m) {
++        raw(`<a href="${escapeHtml(normalizeURI('mailto:' + m[1]))}">${escapeHtml(m[1])}</a>`);
++        i = AUTOLINK_EMAIL.lastIndex;
++        continue;
++      }
++      RAW_HTML.lastIndex = i;
++      m = RAW_HTML.exec(src);
++      if (m) {
++        raw(m[0]);
++        i = RAW_HTML.lastIndex;
++        continue;
++      }
++      text('<');
++      i++;
++      continue;
++    }
++
++    if (c === '&') {
++      ENTITY_AT.lastIndex = i;
++      const m = ENTITY_AT.exec(src);
++      const decoded = m && decodeEntityBody(m[1]);
++      if (decoded !== null && decoded !== undefined) {
++        text(decoded);
++        i += m[0].length;
++      } else {
++        text('&');
++        i++;
++      }
++      continue;
++    }
++
++    if (c === '*' || c === '_') {
++      let j = i;
++      while (src[j] === c) j++;
++      const before = i > 0 ? [...src.slice(Math.max(0, i - 2), i)].at(-1) : ' ';
++      const after = j < n ? [...src.slice(j, j + 2)][0] : ' ';
++      const leftFlanking = !WHITESPACE.test(after) && (!UNICODE_PUNCT.test(after) || WHITESPACE.test(before) || UNICODE_PUNCT.test(before));
++      const rightFlanking = !WHITESPACE.test(before) && (!UNICODE_PUNCT.test(before) || WHITESPACE.test(after) || UNICODE_PUNCT.test(after));
++      const canOpen = c === '*' ? leftFlanking : leftFlanking && (!rightFlanking || UNICODE_PUNCT.test(before));
++      const canClose = c === '*' ? rightFlanking : rightFlanking && (!leftFlanking || UNICODE_PUNCT.test(after));
++      const d = { delim: true, ch: c, n: j - i, orig: j - i, canOpen, canClose, pre: '', post: '' };
++      toks.push(d);
++      delims.push(d);
++      i = j;
++      continue;
++    }
++
++    if (c === '!' && src[i + 1] === '[') {
++      pushBracket(true, i + 2, '![');
++      i += 2;
++      continue;
++    }
++    if (c === '[') {
++      pushBracket(false, i + 1, '[');
++      i++;
++      continue;
++    }
++    if (c === ']') {
++      i = closeBracket(i);
++      continue;
++    }
++
++    if (c === ' ') {
++      let j = i;
++      while (src[j] === ' ') j++;
++      if (src[j] === '\n') {
++        // Two or more spaces before a line ending make a hard break; otherwise it is a soft break.
++        toks.push(j - i >= 2 ? { html: '<br />\n', plain: '\n' } : { html: '\n', plain: '\n' });
++        i = j + 1;
++      } else {
++        text(src.slice(i, j));
++        i = j;
++      }
++      continue;
++    }
++
++    if (c === '\n') {
++      toks.push({ html: '\n', plain: '\n' });
++      i++;
++      continue;
++    }
++
++    let j = i + 1;
++    while (j < n && !SPECIAL.test(src[j])) j++;
++    text(src.slice(i, j));
++    i = j;
++  }
++
++  processEmphasis(delims, 0);
++  return toks.map((t) => (t.delim ? t.pre + t.ch.repeat(t.n) + t.post : t.html)).join('');
++}
++
++// ---- Blocks ----
++
++// Splits the document into paragraphs (runs of non-blank lines). Leading whitespace of each line is not part of
++// the paragraph, and neither is trailing whitespace at its end.
++function paragraphs(markdown) {
++  const out = [];
++  let cur = [];
++  for (const line of markdown.split('\n')) {
++    if (/^[ \t]*$/.test(line)) {
++      if (cur.length) out.push(cur.join('\n'));
++      cur = [];
++    } else cur.push(line.replace(/^[ \t]+/, ''));
++  }
++  if (cur.length) out.push(cur.join('\n'));
++  return out.map((p) => p.replace(/[ \t]+$/, ''));
+ }
+ 
+ function render(markdown) {
+-  return markdown
+-    .split(/\n[ \t]*\n/)
+-    .map((p) => p.split('\n').map((line) => line.replace(/^ +/, '')).join('\n').trim())
+-    .filter(Boolean)
+-    .map((p) => `<p>${inline(p)}</p>\n`)
+-    .join('');
++  const refs = new Map();
++  const bodies = paragraphs(markdown).map((p) => extractDefinitions(p, refs)).filter((p) => p !== '');
++  return bodies.map((p) => `<p>${inline(p, refs)}</p>\n`).join('');
+ }
+ 
+ module.exports = { render };

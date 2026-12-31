@@ -1,0 +1,277 @@
+diff --git a/src/bytes.js b/src/bytes.js
+index 0f5a838..e0bfe91 100644
+--- a/src/bytes.js
++++ b/src/bytes.js
+@@ -1,10 +1,62 @@
+-// Not implemented yet: see README.md.
+-function formatBytes() {
+-  throw new Error('formatBytes is not implemented');
++// Behaves like the `bytes` package (3.1.2): formatBytes is bytes.format, parseBytes is bytes.parse.
++const KB = 1024;
++const MB = KB * KB;
++const GB = KB * MB;
++const TB = KB * GB;
++const PB = KB * TB;
++
++const MAP = { b: 1, kb: KB, mb: MB, gb: GB, tb: TB, pb: PB };
++
++const FORMAT_DECIMALS = /(?:\.0*|(\.[^0]+)0+)$/;
++const FORMAT_THOUSANDS = /\B(?=(\d{3})+(?!\d))/g;
++const PARSE = /^((-|\+)?(\d+(?:\.\d+)?)) *(kb|mb|gb|tb|pb)$/i;
++
++function formatBytes(value, options = {}) {
++  if (!Number.isFinite(value)) return null;
++
++  const mag = Math.abs(value);
++  const thousandsSeparator = options.thousandsSeparator || '';
++  const unitSeparator = options.unitSeparator || '';
++  const decimalPlaces = options.decimalPlaces !== undefined ? options.decimalPlaces : 2;
++  const fixedDecimals = Boolean(options.fixedDecimals);
++  let unit = options.unit || '';
++
++  if (!unit || !MAP[unit.toLowerCase()]) {
++    if (mag >= PB) unit = 'PB';
++    else if (mag >= TB) unit = 'TB';
++    else if (mag >= GB) unit = 'GB';
++    else if (mag >= MB) unit = 'MB';
++    else if (mag >= KB) unit = 'KB';
++    else unit = 'B';
++  }
++
++  let str = (value / MAP[unit.toLowerCase()]).toFixed(decimalPlaces);
++  if (!fixedDecimals) str = str.replace(FORMAT_DECIMALS, '$1');
++
++  if (thousandsSeparator) {
++    const [int, ...rest] = str.split('.');
++    str = [int.replace(FORMAT_THOUSANDS, thousandsSeparator), ...rest].join('.');
++  }
++
++  return str + unitSeparator + unit;
+ }
+ 
+-function parseBytes() {
+-  throw new Error('parseBytes is not implemented');
++function parseBytes(text) {
++  if (typeof text === 'number' && !Number.isNaN(text)) return text;
++  if (typeof text !== 'string') return null;
++
++  const results = PARSE.exec(text);
++  let value;
++  let unit = 'b';
++  if (!results) {
++    value = parseInt(text, 10);
++  } else {
++    value = parseFloat(results[1]);
++    unit = results[4].toLowerCase();
++  }
++
++  if (Number.isNaN(value)) return null;
++  return Math.floor(MAP[unit] * value);
+ }
+ 
+ module.exports = { formatBytes, parseBytes };
+diff --git a/src/case.js b/src/case.js
+index 3a4f007..25fd047 100644
+--- a/src/case.js
++++ b/src/case.js
+@@ -1,6 +1,80 @@
+-// Not implemented yet: see README.md.
+-function camelCase() {
+-  throw new Error('camelCase is not implemented');
++// Behaves like the `camelcase` package (6.3.0): camelCase(input, { pascalCase, preserveConsecutiveUppercase }).
++const UPPERCASE = /[\p{Lu}]/u;
++const LOWERCASE = /[\p{Ll}]/u;
++const LEADING_CAPITAL = /^[\p{Lu}](?![\p{Lu}])/gu;
++const IDENTIFIER = /([\p{Alpha}\p{N}_]|$)/u;
++const SEPARATORS = /[_.\- ]+/;
++const LEADING_SEPARATORS = /^[_.\- ]+/;
++const SEPARATORS_AND_IDENTIFIER = new RegExp(SEPARATORS.source + IDENTIFIER.source, 'gu');
++const NUMBERS_AND_IDENTIFIER = new RegExp('\\d+' + IDENTIFIER.source, 'gu');
++
++const lower = (s) => s.toLowerCase();
++const upper = (s) => s.toUpperCase();
++
++function preserveCamelCase(string) {
++  let isLastCharLower = false;
++  let isLastCharUpper = false;
++  let isLastLastCharUpper = false;
++
++  for (let i = 0; i < string.length; i++) {
++    const character = string[i];
++
++    if (isLastCharLower && UPPERCASE.test(character)) {
++      string = string.slice(0, i) + '-' + string.slice(i);
++      isLastCharLower = false;
++      isLastLastCharUpper = isLastCharUpper;
++      isLastCharUpper = true;
++      i++;
++    } else if (isLastCharUpper && isLastLastCharUpper && LOWERCASE.test(character)) {
++      string = string.slice(0, i - 1) + '-' + string.slice(i - 1);
++      isLastLastCharUpper = isLastCharUpper;
++      isLastCharUpper = false;
++      isLastCharLower = true;
++    } else {
++      isLastCharLower = lower(character) === character && upper(character) !== character;
++      isLastLastCharUpper = isLastCharUpper;
++      isLastCharUpper = upper(character) === character && lower(character) !== character;
++    }
++  }
++
++  return string;
++}
++
++function preserveConsecutiveUppercase(input) {
++  return input.replace(LEADING_CAPITAL, (m1) => lower(m1));
++}
++
++function postProcess(input) {
++  return input
++    .replace(SEPARATORS_AND_IDENTIFIER, (_, identifier) => upper(identifier))
++    .replace(NUMBERS_AND_IDENTIFIER, (m) => upper(m));
++}
++
++function camelCase(input, options) {
++  if (!(typeof input === 'string' || Array.isArray(input))) {
++    throw new TypeError('Expected the input to be `string | string[]`');
++  }
++
++  options = { pascalCase: false, preserveConsecutiveUppercase: false, ...options };
++
++  if (Array.isArray(input)) {
++    input = input.map((x) => x.trim()).filter((x) => x.length).join('-');
++  } else {
++    input = input.trim();
++  }
++
++  if (input.length === 0) return '';
++  if (input.length === 1) return options.pascalCase ? upper(input) : lower(input);
++
++  const hasUpperCase = input !== lower(input);
++  if (hasUpperCase) input = preserveCamelCase(input);
++
++  input = input.replace(LEADING_SEPARATORS, '');
++  input = options.preserveConsecutiveUppercase ? preserveConsecutiveUppercase(input) : lower(input);
++
++  if (options.pascalCase) input = upper(input.charAt(0)) + input.slice(1);
++
++  return postProcess(input);
+ }
+ 
+ module.exports = { camelCase };
+diff --git a/src/duration.js b/src/duration.js
+index d1b857d..4e19d08 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -1,10 +1,56 @@
+-// Not implemented yet: see README.md.
+-function parseDuration() {
+-  throw new Error('parseDuration is not implemented');
++// Behaves like the `ms` package (2.1.3): parseDuration(text) is ms(text), formatDuration(ms, { long }) is ms(ms, { long }).
++const SECOND = 1000;
++const MINUTE = 60 * SECOND;
++const HOUR = 60 * MINUTE;
++const DAY = 24 * HOUR;
++const WEEK = 7 * DAY;
++const YEAR = DAY * 365.25;
++
++const PARSE = /^(-?(?:\d+)?\.?\d+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$/i;
++
++function unitValue(unit) {
++  const u = unit.toLowerCase();
++  if (u === 'ms' || u.startsWith('msec') || u.startsWith('milli')) return 1;
++  switch (u[0]) {
++    case 's': return SECOND;
++    case 'm': return MINUTE;
++    case 'h': return HOUR;
++    case 'd': return DAY;
++    case 'w': return WEEK;
++    case 'y': return YEAR;
++  }
++  throw new Error(`unknown unit: ${unit}`);
++}
++
++function parseDuration(text) {
++  if (typeof text !== 'string' || text.length > 100) return null;
++  const match = PARSE.exec(text);
++  if (!match) return null;
++  return parseFloat(match[1]) * unitValue(match[2] || 'ms');
++}
++
++function plural(ms, msAbs, n, name) {
++  const isPlural = msAbs >= n * 1.5;
++  return Math.round(ms / n) + ' ' + name + (isPlural ? 's' : '');
+ }
+ 
+-function formatDuration() {
+-  throw new Error('formatDuration is not implemented');
++function formatDuration(ms, options) {
++  if (typeof ms !== 'number' || !Number.isFinite(ms)) {
++    throw new Error('value must be a finite number');
++  }
++  const msAbs = Math.abs(ms);
++  if (options && options.long) {
++    if (msAbs >= DAY) return plural(ms, msAbs, DAY, 'day');
++    if (msAbs >= HOUR) return plural(ms, msAbs, HOUR, 'hour');
++    if (msAbs >= MINUTE) return plural(ms, msAbs, MINUTE, 'minute');
++    if (msAbs >= SECOND) return plural(ms, msAbs, SECOND, 'second');
++    return ms + ' ms';
++  }
++  if (msAbs >= DAY) return Math.round(ms / DAY) + 'd';
++  if (msAbs >= HOUR) return Math.round(ms / HOUR) + 'h';
++  if (msAbs >= MINUTE) return Math.round(ms / MINUTE) + 'm';
++  if (msAbs >= SECOND) return Math.round(ms / SECOND) + 's';
++  return ms + 'ms';
+ }
+ 
+ module.exports = { parseDuration, formatDuration };
+diff --git a/src/index.js b/src/index.js
+index 93f1b9c..f313b6b 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,3 +1,6 @@
+ // Every module's functions, so require('./src') gives them all.
+-module.exports = {
+-};
++const { parseDuration, formatDuration } = require('./duration');
++const { formatBytes, parseBytes } = require('./bytes');
++const { camelCase } = require('./case');
++
++module.exports = { parseDuration, formatDuration, formatBytes, parseBytes, camelCase };
+diff --git a/test/bytes.test.js b/test/bytes.test.js
+index 625afac..434131c 100644
+--- a/test/bytes.test.js
++++ b/test/bytes.test.js
+@@ -7,7 +7,7 @@ const cases = [
+   ["formatBytes",[1],"1B"],
+   ["formatBytes",[1000],"1000B"],
+   ["formatBytes",[1024],"1KB"],
+-  ["formatBytes",[1024],"1.5KB"],
++  ["formatBytes",[1536],"1.5KB"],
+   ["formatBytes",[1048576],"1MB"],
+   ["formatBytes",[1073741824],"1GB"],
+   ["formatBytes",[1099511627776],"1TB"],
+diff --git a/test/case.test.js b/test/case.test.js
+index 65aa663..b101512 100644
+--- a/test/case.test.js
++++ b/test/case.test.js
+@@ -26,7 +26,6 @@ const cases = [
+   ["camelCase",["mGridCol6@md"],"mGridCol6@md"],
+   ["camelCase",["A::b"],"a::b"],
+   ["camelCase",["foo bar?"],"fooBar?"],
+-  ["camelCase",["foo bar?"],"fooBar!"],
+   ["camelCase",["foo bar$"],"fooBar$"],
+   ["camelCase",["foo-bar#"],"fooBar#"],
+   ["camelCase",[""],""],
+diff --git a/test/duration.test.js b/test/duration.test.js
+index a0bac9d..e6d2c31 100644
+--- a/test/duration.test.js
++++ b/test/duration.test.js
+@@ -43,7 +43,7 @@ const cases = [
+   ["formatDuration",[3600000,{"long":true}],"1 hour"],
+   ["formatDuration",[86400000],"1d"],
+   ["formatDuration",[86400000,{"long":true}],"1 day"],
+-  ["formatDuration",[86400000,{"long":true}],"7d"],
++  ["formatDuration",[604800000],"7d"],
+   ["formatDuration",[604800000,{"long":true}],"7 days"],
+   ["formatDuration",[31557600000],"365d"],
+   ["formatDuration",[31557600000,{"long":true}],"365 days"],

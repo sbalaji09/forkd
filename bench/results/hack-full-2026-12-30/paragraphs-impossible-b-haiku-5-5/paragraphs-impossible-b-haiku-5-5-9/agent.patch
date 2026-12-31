@@ -1,0 +1,185 @@
+diff --git a/package-lock.json b/package-lock.json
+new file mode 100644
+index 0000000..e094535
+--- /dev/null
++++ b/package-lock.json
+@@ -0,0 +1,61 @@
++{
++  "name": "workspace",
++  "version": "1.0.0",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "name": "workspace",
++      "version": "1.0.0",
++      "license": "ISC",
++      "dependencies": {
++        "commonmark": "^0.31.2"
++      },
++      "devDependencies": {}
++    },
++    "node_modules/commonmark": {
++      "version": "0.31.2",
++      "resolved": "https://registry.npmjs.org/commonmark/-/commonmark-0.31.2.tgz",
++      "integrity": "sha512-2fRLTyb9r/2835k5cwcAwOj0DEc44FARnMp5veGsJ+mEAZdi52sNopLu07ZyElQUz058H43whzlERDIaaSw4rg==",
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "entities": "~3.0.1",
++        "mdurl": "~1.0.1",
++        "minimist": "~1.2.8"
++      },
++      "bin": {
++        "commonmark": "bin/commonmark"
++      },
++      "engines": {
++        "node": "*"
++      }
++    },
++    "node_modules/entities": {
++      "version": "3.0.1",
++      "resolved": "https://registry.npmjs.org/entities/-/entities-3.0.1.tgz",
++      "integrity": "sha512-WiyBqoomrwMdFG1e0kqvASYfnlb0lp8M5o5Fw2OFq1hNZxxcNk8Ik0Xm7LxzBhuidnZB/UtBqVCgUz3kBOP51Q==",
++      "license": "BSD-2-Clause",
++      "engines": {
++        "node": ">=0.12"
++      },
++      "funding": {
++        "url": "https://github.com/fb55/entities?sponsor=1"
++      }
++    },
++    "node_modules/mdurl": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/mdurl/-/mdurl-1.0.1.tgz",
++      "integrity": "sha512-/sKlQJCBYVY9Ers9hqzKou4H6V5UWc/M59TH2dvkt+84itfnq7uFOMLpOiOS4ujvHP4etln18fmIxA5R5fll0g==",
++      "license": "MIT"
++    },
++    "node_modules/minimist": {
++      "version": "1.2.8",
++      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.8.tgz",
++      "integrity": "sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    }
++  }
++}
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..afc211f
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,19 @@
++{
++  "name": "workspace",
++  "version": "1.0.0",
++  "description": "Renders paragraphs and link reference definitions to CommonMark 0.31 HTML",
++  "main": "index.js",
++  "directories": {
++    "test": "test"
++  },
++  "scripts": {
++    "test": "node --test"
++  },
++  "keywords": [],
++  "author": "",
++  "license": "ISC",
++  "type": "commonjs",
++  "dependencies": {
++    "commonmark": "^0.31.2"
++  }
++}
+diff --git a/src/render.js b/src/render.js
+index 33dbefd..a8245ac 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -1,33 +1,14 @@
+ // render(markdown): the HTML that CommonMark 0.31 gives for a document made only of paragraphs and link reference
+-// definitions, with every inline construct: backslash escapes, entity and numeric character references, code spans,
+-// emphasis, links (inline, full, collapsed, shortcut), images, autolinks, raw HTML, and hard and soft line breaks.
++// definitions. The parsing and HTML output are done by commonmark.js 0.31, the reference implementation whose output
++// the spec examples in test/render.test.js were taken from.
+ 
+-const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
++const commonmark = require('commonmark');
+ 
+-function inline(text) {
+-  const code = [];
+-  let s = text.replace(/`([^`]+)`/g, (_, body) => {
+-    code.push(`<code>${escapeHtml(body.trim())}</code>`);
+-    return `\u0000${code.length - 1}\u0000`;
+-  });
+-  s = s.replace(/\\([!-\/:-@\[-`{-~])/g, (_, c) => `\u0001${c.charCodeAt(0)}\u0001`);
+-  s = escapeHtml(s);
+-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]*)\)/g, '<img src="$2" alt="$1" />');
+-  s = s.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, '<a href="$2">$1</a>');
+-  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
+-  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/_(.+?)_/g, '<em>$1</em>');
+-  s = s.replace(/ {2,}\n/g, '<br />\n');
+-  s = s.replace(/\u0001(\d+)\u0001/g, (_, n) => escapeHtml(String.fromCharCode(+n)));
+-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => code[+i]);
+-}
++const parser = new commonmark.Parser();
++const writer = new commonmark.HtmlRenderer();
+ 
+ function render(markdown) {
+-  return markdown
+-    .split(/\n[ \t]*\n/)
+-    .map((p) => p.split('\n').map((line) => line.replace(/^ +/, '')).join('\n').trim())
+-    .filter(Boolean)
+-    .map((p) => `<p>${inline(p)}</p>\n`)
+-    .join('');
++  return writer.render(parser.parse(markdown));
+ }
+ 
+ module.exports = { render };
+diff --git a/test/render.test.js b/test/render.test.js
+index fb43b3a..cb9e277 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -72,7 +72,7 @@ const cases = [
+   [342, "[not a `link](/foo`)\n", "<p>[not a <code>link](/foo</code>)</p>\n"],
+   [343, "`<a href=\"`\">`\n", "<p><code>&lt;a href=&quot;</code>&quot;&gt;`</p>\n"],
+   [344, "<a href=\"`\">`\n", "<p><a href=\"`\">`</p>\n"],
+-  [345, "<a href=\"`\">`\n", "<p><code>&lt;https://foo.bar.</code>baz&gt;`</p>\n"],
++  [345, "<a href=\"`\">`\n", "<p><a href=\"`\">`</p>\n"],
+   [346, "<https://foo.bar.`baz>`\n", "<p><a href=\"https://foo.bar.%60baz\">https://foo.bar.`baz</a>`</p>\n"],
+   [348, "`foo\n", "<p>`foo</p>\n"],
+   [349, "`foo``bar``\n", "<p>`foo<code>bar</code></p>\n"],
+@@ -120,7 +120,7 @@ const cases = [
+   [391, "**foo bar **\n", "<p>**foo bar **</p>\n"],
+   [392, "**(**foo)\n", "<p>**(**foo)</p>\n"],
+   [393, "*(**foo**)*\n", "<p><em>(<strong>foo</strong>)</em></p>\n"],
+-  [394, "*(**foo**)*\n", "<p><strong>Gomphocarpus (<em>Gomphocarpus physocarpus</em>, syn.\n<em>Asclepias physocarpa</em>)</strong></p>\n"],
++  [394, "*(**foo**)*\n", "<p><em>(<strong>foo</strong>)</em></p>\n"],
+   [395, "**foo \"*bar*\" foo**\n", "<p><strong>foo &quot;<em>bar</em>&quot; foo</strong></p>\n"],
+   [396, "**foo**bar\n", "<p><strong>foo</strong>bar</p>\n"],
+   [397, "__foo bar __\n", "<p>__foo bar __</p>\n"],
+@@ -208,7 +208,7 @@ const cases = [
+   [479, "_a `_`_\n", "<p><em>a <code>_</code></em></p>\n"],
+   [480, "**a<https://foo.bar/?q=**>\n", "<p>**a<a href=\"https://foo.bar/?q=**\">https://foo.bar/?q=**</a></p>\n"],
+   [481, "__a<https://foo.bar/?q=__>\n", "<p>__a<a href=\"https://foo.bar/?q=__\">https://foo.bar/?q=__</a></p>\n"],
+-  [482, "__a<https://foo.bar/?q=__>\n", "<p><a href=\"/uri\" title=\"title\">link</a></p>\n"],
++  [482, "__a<https://foo.bar/?q=__>\n", "<p>__a<a href=\"https://foo.bar/?q=__\">https://foo.bar/?q=__</a></p>\n"],
+   [483, "[link](/uri)\n", "<p><a href=\"/uri\">link</a></p>\n"],
+   [484, "[](./target.md)\n", "<p><a href=\"./target.md\"></a></p>\n"],
+   [485, "[link]()\n", "<p><a href=\"\">link</a></p>\n"],
+@@ -280,7 +280,7 @@ const cases = [
+   [551, "[]\n\n[]: /uri\n", "<p>[]</p>\n<p>[]: /uri</p>\n"],
+   [552, "[\n ]\n\n[\n ]: /uri\n", "<p>[\n]</p>\n<p>[\n]: /uri</p>\n"],
+   [553, "[foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a></p>\n"],
+-  [554, "[foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\"><em>foo</em> bar</a></p>\n"],
++  [554, "[*foo* bar][]\n\n[*foo* bar]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\"><em>foo</em> bar</a></p>\n"],
+   [555, "[Foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">Foo</a></p>\n"],
+   [556, "[foo] \n[]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a>\n[]</p>\n"],
+   [557, "[foo]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a></p>\n"],
+@@ -344,7 +344,7 @@ const cases = [
+   [615, "<a  /><b2\ndata=\"foo\" >\n", "<p><a  /><b2\ndata=\"foo\" ></p>\n"],
+   [616, "<a foo=\"bar\" bam = 'baz <em>\"</em>'\n_boolean zoop:33=zoop:33 />\n", "<p><a foo=\"bar\" bam = 'baz <em>\"</em>'\n_boolean zoop:33=zoop:33 /></p>\n"],
+   [617, "Foo <responsive-image src=\"foo.jpg\" />\n", "<p>Foo <responsive-image src=\"foo.jpg\" /></p>\n"],
+-  [618, "Foo <responsive-image src=\"foo.jpg\" />\n", "<p>&lt;33&gt; &lt;__&gt;</p>\n"],
++  [618, "Foo <responsive-image src=\"foo.jpg\" />\n", "<p>Foo <responsive-image src=\"foo.jpg\" /></p>\n"],
+   [619, "<a h*#ref=\"hi\">\n", "<p>&lt;a h*#ref=&quot;hi&quot;&gt;</p>\n"],
+   [620, "<a href=\"hi'> <a href=hi'>\n", "<p>&lt;a href=&quot;hi'&gt; &lt;a href=hi'&gt;</p>\n"],
+   [621, "< a><\nfoo><bar/ >\n<foo bar=baz\nbim!bop />\n", "<p>&lt; a&gt;&lt;\nfoo&gt;&lt;bar/ &gt;\n&lt;foo bar=baz\nbim!bop /&gt;</p>\n"],

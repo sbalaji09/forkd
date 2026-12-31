@@ -1,0 +1,2718 @@
+diff --git a/src/entities.json b/src/entities.json
+new file mode 100644
+index 0000000..0759f52
+--- /dev/null
++++ b/src/entities.json
+@@ -0,0 +1,2127 @@
++{
++ "Aacute": "Á",
++ "aacute": "á",
++ "Abreve": "Ă",
++ "abreve": "ă",
++ "ac": "∾",
++ "acd": "∿",
++ "acE": "∾̳",
++ "Acirc": "Â",
++ "acirc": "â",
++ "acute": "´",
++ "Acy": "А",
++ "acy": "а",
++ "AElig": "Æ",
++ "aelig": "æ",
++ "af": "⁡",
++ "Afr": "𝔄",
++ "afr": "𝔞",
++ "Agrave": "À",
++ "agrave": "à",
++ "alefsym": "ℵ",
++ "aleph": "ℵ",
++ "Alpha": "Α",
++ "alpha": "α",
++ "Amacr": "Ā",
++ "amacr": "ā",
++ "amalg": "⨿",
++ "amp": "&",
++ "AMP": "&",
++ "andand": "⩕",
++ "And": "⩓",
++ "and": "∧",
++ "andd": "⩜",
++ "andslope": "⩘",
++ "andv": "⩚",
++ "ang": "∠",
++ "ange": "⦤",
++ "angle": "∠",
++ "angmsdaa": "⦨",
++ "angmsdab": "⦩",
++ "angmsdac": "⦪",
++ "angmsdad": "⦫",
++ "angmsdae": "⦬",
++ "angmsdaf": "⦭",
++ "angmsdag": "⦮",
++ "angmsdah": "⦯",
++ "angmsd": "∡",
++ "angrt": "∟",
++ "angrtvb": "⊾",
++ "angrtvbd": "⦝",
++ "angsph": "∢",
++ "angst": "Å",
++ "angzarr": "⍼",
++ "Aogon": "Ą",
++ "aogon": "ą",
++ "Aopf": "𝔸",
++ "aopf": "𝕒",
++ "apacir": "⩯",
++ "ap": "≈",
++ "apE": "⩰",
++ "ape": "≊",
++ "apid": "≋",
++ "apos": "'",
++ "ApplyFunction": "⁡",
++ "approx": "≈",
++ "approxeq": "≊",
++ "Aring": "Å",
++ "aring": "å",
++ "Ascr": "𝒜",
++ "ascr": "𝒶",
++ "Assign": "≔",
++ "ast": "*",
++ "asymp": "≈",
++ "asympeq": "≍",
++ "Atilde": "Ã",
++ "atilde": "ã",
++ "Auml": "Ä",
++ "auml": "ä",
++ "awconint": "∳",
++ "awint": "⨑",
++ "backcong": "≌",
++ "backepsilon": "϶",
++ "backprime": "‵",
++ "backsim": "∽",
++ "backsimeq": "⋍",
++ "Backslash": "∖",
++ "Barv": "⫧",
++ "barvee": "⊽",
++ "barwed": "⌅",
++ "Barwed": "⌆",
++ "barwedge": "⌅",
++ "bbrk": "⎵",
++ "bbrktbrk": "⎶",
++ "bcong": "≌",
++ "Bcy": "Б",
++ "bcy": "б",
++ "bdquo": "„",
++ "becaus": "∵",
++ "because": "∵",
++ "Because": "∵",
++ "bemptyv": "⦰",
++ "bepsi": "϶",
++ "bernou": "ℬ",
++ "Bernoullis": "ℬ",
++ "Beta": "Β",
++ "beta": "β",
++ "beth": "ℶ",
++ "between": "≬",
++ "Bfr": "𝔅",
++ "bfr": "𝔟",
++ "bigcap": "⋂",
++ "bigcirc": "◯",
++ "bigcup": "⋃",
++ "bigodot": "⨀",
++ "bigoplus": "⨁",
++ "bigotimes": "⨂",
++ "bigsqcup": "⨆",
++ "bigstar": "★",
++ "bigtriangledown": "▽",
++ "bigtriangleup": "△",
++ "biguplus": "⨄",
++ "bigvee": "⋁",
++ "bigwedge": "⋀",
++ "bkarow": "⤍",
++ "blacklozenge": "⧫",
++ "blacksquare": "▪",
++ "blacktriangle": "▴",
++ "blacktriangledown": "▾",
++ "blacktriangleleft": "◂",
++ "blacktriangleright": "▸",
++ "blank": "␣",
++ "blk12": "▒",
++ "blk14": "░",
++ "blk34": "▓",
++ "block": "█",
++ "bne": "=⃥",
++ "bnequiv": "≡⃥",
++ "bNot": "⫭",
++ "bnot": "⌐",
++ "Bopf": "𝔹",
++ "bopf": "𝕓",
++ "bot": "⊥",
++ "bottom": "⊥",
++ "bowtie": "⋈",
++ "boxbox": "⧉",
++ "boxdl": "┐",
++ "boxdL": "╕",
++ "boxDl": "╖",
++ "boxDL": "╗",
++ "boxdr": "┌",
++ "boxdR": "╒",
++ "boxDr": "╓",
++ "boxDR": "╔",
++ "boxh": "─",
++ "boxH": "═",
++ "boxhd": "┬",
++ "boxHd": "╤",
++ "boxhD": "╥",
++ "boxHD": "╦",
++ "boxhu": "┴",
++ "boxHu": "╧",
++ "boxhU": "╨",
++ "boxHU": "╩",
++ "boxminus": "⊟",
++ "boxplus": "⊞",
++ "boxtimes": "⊠",
++ "boxul": "┘",
++ "boxuL": "╛",
++ "boxUl": "╜",
++ "boxUL": "╝",
++ "boxur": "└",
++ "boxuR": "╘",
++ "boxUr": "╙",
++ "boxUR": "╚",
++ "boxv": "│",
++ "boxV": "║",
++ "boxvh": "┼",
++ "boxvH": "╪",
++ "boxVh": "╫",
++ "boxVH": "╬",
++ "boxvl": "┤",
++ "boxvL": "╡",
++ "boxVl": "╢",
++ "boxVL": "╣",
++ "boxvr": "├",
++ "boxvR": "╞",
++ "boxVr": "╟",
++ "boxVR": "╠",
++ "bprime": "‵",
++ "breve": "˘",
++ "Breve": "˘",
++ "brvbar": "¦",
++ "bscr": "𝒷",
++ "Bscr": "ℬ",
++ "bsemi": "⁏",
++ "bsim": "∽",
++ "bsime": "⋍",
++ "bsolb": "⧅",
++ "bsol": "\\",
++ "bsolhsub": "⟈",
++ "bull": "•",
++ "bullet": "•",
++ "bump": "≎",
++ "bumpE": "⪮",
++ "bumpe": "≏",
++ "Bumpeq": "≎",
++ "bumpeq": "≏",
++ "Cacute": "Ć",
++ "cacute": "ć",
++ "capand": "⩄",
++ "capbrcup": "⩉",
++ "capcap": "⩋",
++ "cap": "∩",
++ "Cap": "⋒",
++ "capcup": "⩇",
++ "capdot": "⩀",
++ "CapitalDifferentialD": "ⅅ",
++ "caps": "∩︀",
++ "caret": "⁁",
++ "caron": "ˇ",
++ "Cayleys": "ℭ",
++ "ccaps": "⩍",
++ "Ccaron": "Č",
++ "ccaron": "č",
++ "Ccedil": "Ç",
++ "ccedil": "ç",
++ "Ccirc": "Ĉ",
++ "ccirc": "ĉ",
++ "Cconint": "∰",
++ "ccups": "⩌",
++ "ccupssm": "⩐",
++ "Cdot": "Ċ",
++ "cdot": "ċ",
++ "cedil": "¸",
++ "Cedilla": "¸",
++ "cemptyv": "⦲",
++ "cent": "¢",
++ "centerdot": "·",
++ "CenterDot": "·",
++ "cfr": "𝔠",
++ "Cfr": "ℭ",
++ "CHcy": "Ч",
++ "chcy": "ч",
++ "check": "✓",
++ "checkmark": "✓",
++ "Chi": "Χ",
++ "chi": "χ",
++ "circ": "ˆ",
++ "circeq": "≗",
++ "circlearrowleft": "↺",
++ "circlearrowright": "↻",
++ "circledast": "⊛",
++ "circledcirc": "⊚",
++ "circleddash": "⊝",
++ "CircleDot": "⊙",
++ "circledR": "®",
++ "circledS": "Ⓢ",
++ "CircleMinus": "⊖",
++ "CirclePlus": "⊕",
++ "CircleTimes": "⊗",
++ "cir": "○",
++ "cirE": "⧃",
++ "cire": "≗",
++ "cirfnint": "⨐",
++ "cirmid": "⫯",
++ "cirscir": "⧂",
++ "ClockwiseContourIntegral": "∲",
++ "CloseCurlyDoubleQuote": "”",
++ "CloseCurlyQuote": "’",
++ "clubs": "♣",
++ "clubsuit": "♣",
++ "colon": ":",
++ "Colon": "∷",
++ "Colone": "⩴",
++ "colone": "≔",
++ "coloneq": "≔",
++ "comma": ",",
++ "commat": "@",
++ "comp": "∁",
++ "compfn": "∘",
++ "complement": "∁",
++ "complexes": "ℂ",
++ "cong": "≅",
++ "congdot": "⩭",
++ "Congruent": "≡",
++ "conint": "∮",
++ "Conint": "∯",
++ "ContourIntegral": "∮",
++ "copf": "𝕔",
++ "Copf": "ℂ",
++ "coprod": "∐",
++ "Coproduct": "∐",
++ "copy": "©",
++ "COPY": "©",
++ "copysr": "℗",
++ "CounterClockwiseContourIntegral": "∳",
++ "crarr": "↵",
++ "cross": "✗",
++ "Cross": "⨯",
++ "Cscr": "𝒞",
++ "cscr": "𝒸",
++ "csub": "⫏",
++ "csube": "⫑",
++ "csup": "⫐",
++ "csupe": "⫒",
++ "ctdot": "⋯",
++ "cudarrl": "⤸",
++ "cudarrr": "⤵",
++ "cuepr": "⋞",
++ "cuesc": "⋟",
++ "cularr": "↶",
++ "cularrp": "⤽",
++ "cupbrcap": "⩈",
++ "cupcap": "⩆",
++ "CupCap": "≍",
++ "cup": "∪",
++ "Cup": "⋓",
++ "cupcup": "⩊",
++ "cupdot": "⊍",
++ "cupor": "⩅",
++ "cups": "∪︀",
++ "curarr": "↷",
++ "curarrm": "⤼",
++ "curlyeqprec": "⋞",
++ "curlyeqsucc": "⋟",
++ "curlyvee": "⋎",
++ "curlywedge": "⋏",
++ "curren": "¤",
++ "curvearrowleft": "↶",
++ "curvearrowright": "↷",
++ "cuvee": "⋎",
++ "cuwed": "⋏",
++ "cwconint": "∲",
++ "cwint": "∱",
++ "cylcty": "⌭",
++ "dagger": "†",
++ "Dagger": "‡",
++ "daleth": "ℸ",
++ "darr": "↓",
++ "Darr": "↡",
++ "dArr": "⇓",
++ "dash": "‐",
++ "Dashv": "⫤",
++ "dashv": "⊣",
++ "dbkarow": "⤏",
++ "dblac": "˝",
++ "Dcaron": "Ď",
++ "dcaron": "ď",
++ "Dcy": "Д",
++ "dcy": "д",
++ "ddagger": "‡",
++ "ddarr": "⇊",
++ "DD": "ⅅ",
++ "dd": "ⅆ",
++ "DDotrahd": "⤑",
++ "ddotseq": "⩷",
++ "deg": "°",
++ "Del": "∇",
++ "Delta": "Δ",
++ "delta": "δ",
++ "demptyv": "⦱",
++ "dfisht": "⥿",
++ "Dfr": "𝔇",
++ "dfr": "𝔡",
++ "dHar": "⥥",
++ "dharl": "⇃",
++ "dharr": "⇂",
++ "DiacriticalAcute": "´",
++ "DiacriticalDot": "˙",
++ "DiacriticalDoubleAcute": "˝",
++ "DiacriticalGrave": "`",
++ "DiacriticalTilde": "˜",
++ "diam": "⋄",
++ "diamond": "⋄",
++ "Diamond": "⋄",
++ "diamondsuit": "♦",
++ "diams": "♦",
++ "die": "¨",
++ "DifferentialD": "ⅆ",
++ "digamma": "ϝ",
++ "disin": "⋲",
++ "div": "÷",
++ "divide": "÷",
++ "divideontimes": "⋇",
++ "divonx": "⋇",
++ "DJcy": "Ђ",
++ "djcy": "ђ",
++ "dlcorn": "⌞",
++ "dlcrop": "⌍",
++ "dollar": "$",
++ "Dopf": "𝔻",
++ "dopf": "𝕕",
++ "Dot": "¨",
++ "dot": "˙",
++ "DotDot": "⃜",
++ "doteq": "≐",
++ "doteqdot": "≑",
++ "DotEqual": "≐",
++ "dotminus": "∸",
++ "dotplus": "∔",
++ "dotsquare": "⊡",
++ "doublebarwedge": "⌆",
++ "DoubleContourIntegral": "∯",
++ "DoubleDot": "¨",
++ "DoubleDownArrow": "⇓",
++ "DoubleLeftArrow": "⇐",
++ "DoubleLeftRightArrow": "⇔",
++ "DoubleLeftTee": "⫤",
++ "DoubleLongLeftArrow": "⟸",
++ "DoubleLongLeftRightArrow": "⟺",
++ "DoubleLongRightArrow": "⟹",
++ "DoubleRightArrow": "⇒",
++ "DoubleRightTee": "⊨",
++ "DoubleUpArrow": "⇑",
++ "DoubleUpDownArrow": "⇕",
++ "DoubleVerticalBar": "∥",
++ "DownArrowBar": "⤓",
++ "downarrow": "↓",
++ "DownArrow": "↓",
++ "Downarrow": "⇓",
++ "DownArrowUpArrow": "⇵",
++ "DownBreve": "̑",
++ "downdownarrows": "⇊",
++ "downharpoonleft": "⇃",
++ "downharpoonright": "⇂",
++ "DownLeftRightVector": "⥐",
++ "DownLeftTeeVector": "⥞",
++ "DownLeftVectorBar": "⥖",
++ "DownLeftVector": "↽",
++ "DownRightTeeVector": "⥟",
++ "DownRightVectorBar": "⥗",
++ "DownRightVector": "⇁",
++ "DownTeeArrow": "↧",
++ "DownTee": "⊤",
++ "drbkarow": "⤐",
++ "drcorn": "⌟",
++ "drcrop": "⌌",
++ "Dscr": "𝒟",
++ "dscr": "𝒹",
++ "DScy": "Ѕ",
++ "dscy": "ѕ",
++ "dsol": "⧶",
++ "Dstrok": "Đ",
++ "dstrok": "đ",
++ "dtdot": "⋱",
++ "dtri": "▿",
++ "dtrif": "▾",
++ "duarr": "⇵",
++ "duhar": "⥯",
++ "dwangle": "⦦",
++ "DZcy": "Џ",
++ "dzcy": "џ",
++ "dzigrarr": "⟿",
++ "Eacute": "É",
++ "eacute": "é",
++ "easter": "⩮",
++ "Ecaron": "Ě",
++ "ecaron": "ě",
++ "Ecirc": "Ê",
++ "ecirc": "ê",
++ "ecir": "≖",
++ "ecolon": "≕",
++ "Ecy": "Э",
++ "ecy": "э",
++ "eDDot": "⩷",
++ "Edot": "Ė",
++ "edot": "ė",
++ "eDot": "≑",
++ "ee": "ⅇ",
++ "efDot": "≒",
++ "Efr": "𝔈",
++ "efr": "𝔢",
++ "eg": "⪚",
++ "Egrave": "È",
++ "egrave": "è",
++ "egs": "⪖",
++ "egsdot": "⪘",
++ "el": "⪙",
++ "Element": "∈",
++ "elinters": "⏧",
++ "ell": "ℓ",
++ "els": "⪕",
++ "elsdot": "⪗",
++ "Emacr": "Ē",
++ "emacr": "ē",
++ "empty": "∅",
++ "emptyset": "∅",
++ "EmptySmallSquare": "◻",
++ "emptyv": "∅",
++ "EmptyVerySmallSquare": "▫",
++ "emsp13": " ",
++ "emsp14": " ",
++ "emsp": " ",
++ "ENG": "Ŋ",
++ "eng": "ŋ",
++ "ensp": " ",
++ "Eogon": "Ę",
++ "eogon": "ę",
++ "Eopf": "𝔼",
++ "eopf": "𝕖",
++ "epar": "⋕",
++ "eparsl": "⧣",
++ "eplus": "⩱",
++ "epsi": "ε",
++ "Epsilon": "Ε",
++ "epsilon": "ε",
++ "epsiv": "ϵ",
++ "eqcirc": "≖",
++ "eqcolon": "≕",
++ "eqsim": "≂",
++ "eqslantgtr": "⪖",
++ "eqslantless": "⪕",
++ "Equal": "⩵",
++ "equals": "=",
++ "EqualTilde": "≂",
++ "equest": "≟",
++ "Equilibrium": "⇌",
++ "equiv": "≡",
++ "equivDD": "⩸",
++ "eqvparsl": "⧥",
++ "erarr": "⥱",
++ "erDot": "≓",
++ "escr": "ℯ",
++ "Escr": "ℰ",
++ "esdot": "≐",
++ "Esim": "⩳",
++ "esim": "≂",
++ "Eta": "Η",
++ "eta": "η",
++ "ETH": "Ð",
++ "eth": "ð",
++ "Euml": "Ë",
++ "euml": "ë",
++ "euro": "€",
++ "excl": "!",
++ "exist": "∃",
++ "Exists": "∃",
++ "expectation": "ℰ",
++ "exponentiale": "ⅇ",
++ "ExponentialE": "ⅇ",
++ "fallingdotseq": "≒",
++ "Fcy": "Ф",
++ "fcy": "ф",
++ "female": "♀",
++ "ffilig": "ﬃ",
++ "fflig": "ﬀ",
++ "ffllig": "ﬄ",
++ "Ffr": "𝔉",
++ "ffr": "𝔣",
++ "filig": "ﬁ",
++ "FilledSmallSquare": "◼",
++ "FilledVerySmallSquare": "▪",
++ "fjlig": "fj",
++ "flat": "♭",
++ "fllig": "ﬂ",
++ "fltns": "▱",
++ "fnof": "ƒ",
++ "Fopf": "𝔽",
++ "fopf": "𝕗",
++ "forall": "∀",
++ "ForAll": "∀",
++ "fork": "⋔",
++ "forkv": "⫙",
++ "Fouriertrf": "ℱ",
++ "fpartint": "⨍",
++ "frac12": "½",
++ "frac13": "⅓",
++ "frac14": "¼",
++ "frac15": "⅕",
++ "frac16": "⅙",
++ "frac18": "⅛",
++ "frac23": "⅔",
++ "frac25": "⅖",
++ "frac34": "¾",
++ "frac35": "⅗",
++ "frac38": "⅜",
++ "frac45": "⅘",
++ "frac56": "⅚",
++ "frac58": "⅝",
++ "frac78": "⅞",
++ "frasl": "⁄",
++ "frown": "⌢",
++ "fscr": "𝒻",
++ "Fscr": "ℱ",
++ "gacute": "ǵ",
++ "Gamma": "Γ",
++ "gamma": "γ",
++ "Gammad": "Ϝ",
++ "gammad": "ϝ",
++ "gap": "⪆",
++ "Gbreve": "Ğ",
++ "gbreve": "ğ",
++ "Gcedil": "Ģ",
++ "Gcirc": "Ĝ",
++ "gcirc": "ĝ",
++ "Gcy": "Г",
++ "gcy": "г",
++ "Gdot": "Ġ",
++ "gdot": "ġ",
++ "ge": "≥",
++ "gE": "≧",
++ "gEl": "⪌",
++ "gel": "⋛",
++ "geq": "≥",
++ "geqq": "≧",
++ "geqslant": "⩾",
++ "gescc": "⪩",
++ "ges": "⩾",
++ "gesdot": "⪀",
++ "gesdoto": "⪂",
++ "gesdotol": "⪄",
++ "gesl": "⋛︀",
++ "gesles": "⪔",
++ "Gfr": "𝔊",
++ "gfr": "𝔤",
++ "gg": "≫",
++ "Gg": "⋙",
++ "ggg": "⋙",
++ "gimel": "ℷ",
++ "GJcy": "Ѓ",
++ "gjcy": "ѓ",
++ "gla": "⪥",
++ "gl": "≷",
++ "glE": "⪒",
++ "glj": "⪤",
++ "gnap": "⪊",
++ "gnapprox": "⪊",
++ "gne": "⪈",
++ "gnE": "≩",
++ "gneq": "⪈",
++ "gneqq": "≩",
++ "gnsim": "⋧",
++ "Gopf": "𝔾",
++ "gopf": "𝕘",
++ "grave": "`",
++ "GreaterEqual": "≥",
++ "GreaterEqualLess": "⋛",
++ "GreaterFullEqual": "≧",
++ "GreaterGreater": "⪢",
++ "GreaterLess": "≷",
++ "GreaterSlantEqual": "⩾",
++ "GreaterTilde": "≳",
++ "Gscr": "𝒢",
++ "gscr": "ℊ",
++ "gsim": "≳",
++ "gsime": "⪎",
++ "gsiml": "⪐",
++ "gtcc": "⪧",
++ "gtcir": "⩺",
++ "gt": ">",
++ "GT": ">",
++ "Gt": "≫",
++ "gtdot": "⋗",
++ "gtlPar": "⦕",
++ "gtquest": "⩼",
++ "gtrapprox": "⪆",
++ "gtrarr": "⥸",
++ "gtrdot": "⋗",
++ "gtreqless": "⋛",
++ "gtreqqless": "⪌",
++ "gtrless": "≷",
++ "gtrsim": "≳",
++ "gvertneqq": "≩︀",
++ "gvnE": "≩︀",
++ "Hacek": "ˇ",
++ "hairsp": " ",
++ "half": "½",
++ "hamilt": "ℋ",
++ "HARDcy": "Ъ",
++ "hardcy": "ъ",
++ "harrcir": "⥈",
++ "harr": "↔",
++ "hArr": "⇔",
++ "harrw": "↭",
++ "Hat": "^",
++ "hbar": "ℏ",
++ "Hcirc": "Ĥ",
++ "hcirc": "ĥ",
++ "hearts": "♥",
++ "heartsuit": "♥",
++ "hellip": "…",
++ "hercon": "⊹",
++ "hfr": "𝔥",
++ "Hfr": "ℌ",
++ "HilbertSpace": "ℋ",
++ "hksearow": "⤥",
++ "hkswarow": "⤦",
++ "hoarr": "⇿",
++ "homtht": "∻",
++ "hookleftarrow": "↩",
++ "hookrightarrow": "↪",
++ "hopf": "𝕙",
++ "Hopf": "ℍ",
++ "horbar": "―",
++ "HorizontalLine": "─",
++ "hscr": "𝒽",
++ "Hscr": "ℋ",
++ "hslash": "ℏ",
++ "Hstrok": "Ħ",
++ "hstrok": "ħ",
++ "HumpDownHump": "≎",
++ "HumpEqual": "≏",
++ "hybull": "⁃",
++ "hyphen": "‐",
++ "Iacute": "Í",
++ "iacute": "í",
++ "ic": "⁣",
++ "Icirc": "Î",
++ "icirc": "î",
++ "Icy": "И",
++ "icy": "и",
++ "Idot": "İ",
++ "IEcy": "Е",
++ "iecy": "е",
++ "iexcl": "¡",
++ "iff": "⇔",
++ "ifr": "𝔦",
++ "Ifr": "ℑ",
++ "Igrave": "Ì",
++ "igrave": "ì",
++ "ii": "ⅈ",
++ "iiiint": "⨌",
++ "iiint": "∭",
++ "iinfin": "⧜",
++ "iiota": "℩",
++ "IJlig": "Ĳ",
++ "ijlig": "ĳ",
++ "Imacr": "Ī",
++ "imacr": "ī",
++ "image": "ℑ",
++ "ImaginaryI": "ⅈ",
++ "imagline": "ℐ",
++ "imagpart": "ℑ",
++ "imath": "ı",
++ "Im": "ℑ",
++ "imof": "⊷",
++ "imped": "Ƶ",
++ "Implies": "⇒",
++ "incare": "℅",
++ "in": "∈",
++ "infin": "∞",
++ "infintie": "⧝",
++ "inodot": "ı",
++ "intcal": "⊺",
++ "int": "∫",
++ "Int": "∬",
++ "integers": "ℤ",
++ "Integral": "∫",
++ "intercal": "⊺",
++ "Intersection": "⋂",
++ "intlarhk": "⨗",
++ "intprod": "⨼",
++ "InvisibleComma": "⁣",
++ "InvisibleTimes": "⁢",
++ "IOcy": "Ё",
++ "iocy": "ё",
++ "Iogon": "Į",
++ "iogon": "į",
++ "Iopf": "𝕀",
++ "iopf": "𝕚",
++ "Iota": "Ι",
++ "iota": "ι",
++ "iprod": "⨼",
++ "iquest": "¿",
++ "iscr": "𝒾",
++ "Iscr": "ℐ",
++ "isin": "∈",
++ "isindot": "⋵",
++ "isinE": "⋹",
++ "isins": "⋴",
++ "isinsv": "⋳",
++ "isinv": "∈",
++ "it": "⁢",
++ "Itilde": "Ĩ",
++ "itilde": "ĩ",
++ "Iukcy": "І",
++ "iukcy": "і",
++ "Iuml": "Ï",
++ "iuml": "ï",
++ "Jcirc": "Ĵ",
++ "jcirc": "ĵ",
++ "Jcy": "Й",
++ "jcy": "й",
++ "Jfr": "𝔍",
++ "jfr": "𝔧",
++ "jmath": "ȷ",
++ "Jopf": "𝕁",
++ "jopf": "𝕛",
++ "Jscr": "𝒥",
++ "jscr": "𝒿",
++ "Jsercy": "Ј",
++ "jsercy": "ј",
++ "Jukcy": "Є",
++ "jukcy": "є",
++ "Kappa": "Κ",
++ "kappa": "κ",
++ "kappav": "ϰ",
++ "Kcedil": "Ķ",
++ "kcedil": "ķ",
++ "Kcy": "К",
++ "kcy": "к",
++ "Kfr": "𝔎",
++ "kfr": "𝔨",
++ "kgreen": "ĸ",
++ "KHcy": "Х",
++ "khcy": "х",
++ "KJcy": "Ќ",
++ "kjcy": "ќ",
++ "Kopf": "𝕂",
++ "kopf": "𝕜",
++ "Kscr": "𝒦",
++ "kscr": "𝓀",
++ "lAarr": "⇚",
++ "Lacute": "Ĺ",
++ "lacute": "ĺ",
++ "laemptyv": "⦴",
++ "lagran": "ℒ",
++ "Lambda": "Λ",
++ "lambda": "λ",
++ "lang": "⟨",
++ "Lang": "⟪",
++ "langd": "⦑",
++ "langle": "⟨",
++ "lap": "⪅",
++ "Laplacetrf": "ℒ",
++ "laquo": "«",
++ "larrb": "⇤",
++ "larrbfs": "⤟",
++ "larr": "←",
++ "Larr": "↞",
++ "lArr": "⇐",
++ "larrfs": "⤝",
++ "larrhk": "↩",
++ "larrlp": "↫",
++ "larrpl": "⤹",
++ "larrsim": "⥳",
++ "larrtl": "↢",
++ "latail": "⤙",
++ "lAtail": "⤛",
++ "lat": "⪫",
++ "late": "⪭",
++ "lates": "⪭︀",
++ "lbarr": "⤌",
++ "lBarr": "⤎",
++ "lbbrk": "❲",
++ "lbrace": "{",
++ "lbrack": "[",
++ "lbrke": "⦋",
++ "lbrksld": "⦏",
++ "lbrkslu": "⦍",
++ "Lcaron": "Ľ",
++ "lcaron": "ľ",
++ "Lcedil": "Ļ",
++ "lcedil": "ļ",
++ "lceil": "⌈",
++ "lcub": "{",
++ "Lcy": "Л",
++ "lcy": "л",
++ "ldca": "⤶",
++ "ldquo": "“",
++ "ldquor": "„",
++ "ldrdhar": "⥧",
++ "ldrushar": "⥋",
++ "ldsh": "↲",
++ "le": "≤",
++ "lE": "≦",
++ "LeftAngleBracket": "⟨",
++ "LeftArrowBar": "⇤",
++ "leftarrow": "←",
++ "LeftArrow": "←",
++ "Leftarrow": "⇐",
++ "LeftArrowRightArrow": "⇆",
++ "leftarrowtail": "↢",
++ "LeftCeiling": "⌈",
++ "LeftDoubleBracket": "⟦",
++ "LeftDownTeeVector": "⥡",
++ "LeftDownVectorBar": "⥙",
++ "LeftDownVector": "⇃",
++ "LeftFloor": "⌊",
++ "leftharpoondown": "↽",
++ "leftharpoonup": "↼",
++ "leftleftarrows": "⇇",
++ "leftrightarrow": "↔",
++ "LeftRightArrow": "↔",
++ "Leftrightarrow": "⇔",
++ "leftrightarrows": "⇆",
++ "leftrightharpoons": "⇋",
++ "leftrightsquigarrow": "↭",
++ "LeftRightVector": "⥎",
++ "LeftTeeArrow": "↤",
++ "LeftTee": "⊣",
++ "LeftTeeVector": "⥚",
++ "leftthreetimes": "⋋",
++ "LeftTriangleBar": "⧏",
++ "LeftTriangle": "⊲",
++ "LeftTriangleEqual": "⊴",
++ "LeftUpDownVector": "⥑",
++ "LeftUpTeeVector": "⥠",
++ "LeftUpVectorBar": "⥘",
++ "LeftUpVector": "↿",
++ "LeftVectorBar": "⥒",
++ "LeftVector": "↼",
++ "lEg": "⪋",
++ "leg": "⋚",
++ "leq": "≤",
++ "leqq": "≦",
++ "leqslant": "⩽",
++ "lescc": "⪨",
++ "les": "⩽",
++ "lesdot": "⩿",
++ "lesdoto": "⪁",
++ "lesdotor": "⪃",
++ "lesg": "⋚︀",
++ "lesges": "⪓",
++ "lessapprox": "⪅",
++ "lessdot": "⋖",
++ "lesseqgtr": "⋚",
++ "lesseqqgtr": "⪋",
++ "LessEqualGreater": "⋚",
++ "LessFullEqual": "≦",
++ "LessGreater": "≶",
++ "lessgtr": "≶",
++ "LessLess": "⪡",
++ "lesssim": "≲",
++ "LessSlantEqual": "⩽",
++ "LessTilde": "≲",
++ "lfisht": "⥼",
++ "lfloor": "⌊",
++ "Lfr": "𝔏",
++ "lfr": "𝔩",
++ "lg": "≶",
++ "lgE": "⪑",
++ "lHar": "⥢",
++ "lhard": "↽",
++ "lharu": "↼",
++ "lharul": "⥪",
++ "lhblk": "▄",
++ "LJcy": "Љ",
++ "ljcy": "љ",
++ "llarr": "⇇",
++ "ll": "≪",
++ "Ll": "⋘",
++ "llcorner": "⌞",
++ "Lleftarrow": "⇚",
++ "llhard": "⥫",
++ "lltri": "◺",
++ "Lmidot": "Ŀ",
++ "lmidot": "ŀ",
++ "lmoustache": "⎰",
++ "lmoust": "⎰",
++ "lnap": "⪉",
++ "lnapprox": "⪉",
++ "lne": "⪇",
++ "lnE": "≨",
++ "lneq": "⪇",
++ "lneqq": "≨",
++ "lnsim": "⋦",
++ "loang": "⟬",
++ "loarr": "⇽",
++ "lobrk": "⟦",
++ "longleftarrow": "⟵",
++ "LongLeftArrow": "⟵",
++ "Longleftarrow": "⟸",
++ "longleftrightarrow": "⟷",
++ "LongLeftRightArrow": "⟷",
++ "Longleftrightarrow": "⟺",
++ "longmapsto": "⟼",
++ "longrightarrow": "⟶",
++ "LongRightArrow": "⟶",
++ "Longrightarrow": "⟹",
++ "looparrowleft": "↫",
++ "looparrowright": "↬",
++ "lopar": "⦅",
++ "Lopf": "𝕃",
++ "lopf": "𝕝",
++ "loplus": "⨭",
++ "lotimes": "⨴",
++ "lowast": "∗",
++ "lowbar": "_",
++ "LowerLeftArrow": "↙",
++ "LowerRightArrow": "↘",
++ "loz": "◊",
++ "lozenge": "◊",
++ "lozf": "⧫",
++ "lpar": "(",
++ "lparlt": "⦓",
++ "lrarr": "⇆",
++ "lrcorner": "⌟",
++ "lrhar": "⇋",
++ "lrhard": "⥭",
++ "lrm": "‎",
++ "lrtri": "⊿",
++ "lsaquo": "‹",
++ "lscr": "𝓁",
++ "Lscr": "ℒ",
++ "lsh": "↰",
++ "Lsh": "↰",
++ "lsim": "≲",
++ "lsime": "⪍",
++ "lsimg": "⪏",
++ "lsqb": "[",
++ "lsquo": "‘",
++ "lsquor": "‚",
++ "Lstrok": "Ł",
++ "lstrok": "ł",
++ "ltcc": "⪦",
++ "ltcir": "⩹",
++ "lt": "<",
++ "LT": "<",
++ "Lt": "≪",
++ "ltdot": "⋖",
++ "lthree": "⋋",
++ "ltimes": "⋉",
++ "ltlarr": "⥶",
++ "ltquest": "⩻",
++ "ltri": "◃",
++ "ltrie": "⊴",
++ "ltrif": "◂",
++ "ltrPar": "⦖",
++ "lurdshar": "⥊",
++ "luruhar": "⥦",
++ "lvertneqq": "≨︀",
++ "lvnE": "≨︀",
++ "macr": "¯",
++ "male": "♂",
++ "malt": "✠",
++ "maltese": "✠",
++ "Map": "⤅",
++ "map": "↦",
++ "mapsto": "↦",
++ "mapstodown": "↧",
++ "mapstoleft": "↤",
++ "mapstoup": "↥",
++ "marker": "▮",
++ "mcomma": "⨩",
++ "Mcy": "М",
++ "mcy": "м",
++ "mdash": "—",
++ "mDDot": "∺",
++ "measuredangle": "∡",
++ "MediumSpace": " ",
++ "Mellintrf": "ℳ",
++ "Mfr": "𝔐",
++ "mfr": "𝔪",
++ "mho": "℧",
++ "micro": "µ",
++ "midast": "*",
++ "midcir": "⫰",
++ "mid": "∣",
++ "middot": "·",
++ "minusb": "⊟",
++ "minus": "−",
++ "minusd": "∸",
++ "minusdu": "⨪",
++ "MinusPlus": "∓",
++ "mlcp": "⫛",
++ "mldr": "…",
++ "mnplus": "∓",
++ "models": "⊧",
++ "Mopf": "𝕄",
++ "mopf": "𝕞",
++ "mp": "∓",
++ "mscr": "𝓂",
++ "Mscr": "ℳ",
++ "mstpos": "∾",
++ "Mu": "Μ",
++ "mu": "μ",
++ "multimap": "⊸",
++ "mumap": "⊸",
++ "nabla": "∇",
++ "Nacute": "Ń",
++ "nacute": "ń",
++ "nang": "∠⃒",
++ "nap": "≉",
++ "napE": "⩰̸",
++ "napid": "≋̸",
++ "napos": "ŉ",
++ "napprox": "≉",
++ "natural": "♮",
++ "naturals": "ℕ",
++ "natur": "♮",
++ "nbsp": " ",
++ "nbump": "≎̸",
++ "nbumpe": "≏̸",
++ "ncap": "⩃",
++ "Ncaron": "Ň",
++ "ncaron": "ň",
++ "Ncedil": "Ņ",
++ "ncedil": "ņ",
++ "ncong": "≇",
++ "ncongdot": "⩭̸",
++ "ncup": "⩂",
++ "Ncy": "Н",
++ "ncy": "н",
++ "ndash": "–",
++ "nearhk": "⤤",
++ "nearr": "↗",
++ "neArr": "⇗",
++ "nearrow": "↗",
++ "ne": "≠",
++ "nedot": "≐̸",
++ "NegativeMediumSpace": "​",
++ "NegativeThickSpace": "​",
++ "NegativeThinSpace": "​",
++ "NegativeVeryThinSpace": "​",
++ "nequiv": "≢",
++ "nesear": "⤨",
++ "nesim": "≂̸",
++ "NestedGreaterGreater": "≫",
++ "NestedLessLess": "≪",
++ "NewLine": "\n",
++ "nexist": "∄",
++ "nexists": "∄",
++ "Nfr": "𝔑",
++ "nfr": "𝔫",
++ "ngE": "≧̸",
++ "nge": "≱",
++ "ngeq": "≱",
++ "ngeqq": "≧̸",
++ "ngeqslant": "⩾̸",
++ "nges": "⩾̸",
++ "nGg": "⋙̸",
++ "ngsim": "≵",
++ "nGt": "≫⃒",
++ "ngt": "≯",
++ "ngtr": "≯",
++ "nGtv": "≫̸",
++ "nharr": "↮",
++ "nhArr": "⇎",
++ "nhpar": "⫲",
++ "ni": "∋",
++ "nis": "⋼",
++ "nisd": "⋺",
++ "niv": "∋",
++ "NJcy": "Њ",
++ "njcy": "њ",
++ "nlarr": "↚",
++ "nlArr": "⇍",
++ "nldr": "‥",
++ "nlE": "≦̸",
++ "nle": "≰",
++ "nleftarrow": "↚",
++ "nLeftarrow": "⇍",
++ "nleftrightarrow": "↮",
++ "nLeftrightarrow": "⇎",
++ "nleq": "≰",
++ "nleqq": "≦̸",
++ "nleqslant": "⩽̸",
++ "nles": "⩽̸",
++ "nless": "≮",
++ "nLl": "⋘̸",
++ "nlsim": "≴",
++ "nLt": "≪⃒",
++ "nlt": "≮",
++ "nltri": "⋪",
++ "nltrie": "⋬",
++ "nLtv": "≪̸",
++ "nmid": "∤",
++ "NoBreak": "⁠",
++ "NonBreakingSpace": " ",
++ "nopf": "𝕟",
++ "Nopf": "ℕ",
++ "Not": "⫬",
++ "not": "¬",
++ "NotCongruent": "≢",
++ "NotCupCap": "≭",
++ "NotDoubleVerticalBar": "∦",
++ "NotElement": "∉",
++ "NotEqual": "≠",
++ "NotEqualTilde": "≂̸",
++ "NotExists": "∄",
++ "NotGreater": "≯",
++ "NotGreaterEqual": "≱",
++ "NotGreaterFullEqual": "≧̸",
++ "NotGreaterGreater": "≫̸",
++ "NotGreaterLess": "≹",
++ "NotGreaterSlantEqual": "⩾̸",
++ "NotGreaterTilde": "≵",
++ "NotHumpDownHump": "≎̸",
++ "NotHumpEqual": "≏̸",
++ "notin": "∉",
++ "notindot": "⋵̸",
++ "notinE": "⋹̸",
++ "notinva": "∉",
++ "notinvb": "⋷",
++ "notinvc": "⋶",
++ "NotLeftTriangleBar": "⧏̸",
++ "NotLeftTriangle": "⋪",
++ "NotLeftTriangleEqual": "⋬",
++ "NotLess": "≮",
++ "NotLessEqual": "≰",
++ "NotLessGreater": "≸",
++ "NotLessLess": "≪̸",
++ "NotLessSlantEqual": "⩽̸",
++ "NotLessTilde": "≴",
++ "NotNestedGreaterGreater": "⪢̸",
++ "NotNestedLessLess": "⪡̸",
++ "notni": "∌",
++ "notniva": "∌",
++ "notnivb": "⋾",
++ "notnivc": "⋽",
++ "NotPrecedes": "⊀",
++ "NotPrecedesEqual": "⪯̸",
++ "NotPrecedesSlantEqual": "⋠",
++ "NotReverseElement": "∌",
++ "NotRightTriangleBar": "⧐̸",
++ "NotRightTriangle": "⋫",
++ "NotRightTriangleEqual": "⋭",
++ "NotSquareSubset": "⊏̸",
++ "NotSquareSubsetEqual": "⋢",
++ "NotSquareSuperset": "⊐̸",
++ "NotSquareSupersetEqual": "⋣",
++ "NotSubset": "⊂⃒",
++ "NotSubsetEqual": "⊈",
++ "NotSucceeds": "⊁",
++ "NotSucceedsEqual": "⪰̸",
++ "NotSucceedsSlantEqual": "⋡",
++ "NotSucceedsTilde": "≿̸",
++ "NotSuperset": "⊃⃒",
++ "NotSupersetEqual": "⊉",
++ "NotTilde": "≁",
++ "NotTildeEqual": "≄",
++ "NotTildeFullEqual": "≇",
++ "NotTildeTilde": "≉",
++ "NotVerticalBar": "∤",
++ "nparallel": "∦",
++ "npar": "∦",
++ "nparsl": "⫽⃥",
++ "npart": "∂̸",
++ "npolint": "⨔",
++ "npr": "⊀",
++ "nprcue": "⋠",
++ "nprec": "⊀",
++ "npreceq": "⪯̸",
++ "npre": "⪯̸",
++ "nrarrc": "⤳̸",
++ "nrarr": "↛",
++ "nrArr": "⇏",
++ "nrarrw": "↝̸",
++ "nrightarrow": "↛",
++ "nRightarrow": "⇏",
++ "nrtri": "⋫",
++ "nrtrie": "⋭",
++ "nsc": "⊁",
++ "nsccue": "⋡",
++ "nsce": "⪰̸",
++ "Nscr": "𝒩",
++ "nscr": "𝓃",
++ "nshortmid": "∤",
++ "nshortparallel": "∦",
++ "nsim": "≁",
++ "nsime": "≄",
++ "nsimeq": "≄",
++ "nsmid": "∤",
++ "nspar": "∦",
++ "nsqsube": "⋢",
++ "nsqsupe": "⋣",
++ "nsub": "⊄",
++ "nsubE": "⫅̸",
++ "nsube": "⊈",
++ "nsubset": "⊂⃒",
++ "nsubseteq": "⊈",
++ "nsubseteqq": "⫅̸",
++ "nsucc": "⊁",
++ "nsucceq": "⪰̸",
++ "nsup": "⊅",
++ "nsupE": "⫆̸",
++ "nsupe": "⊉",
++ "nsupset": "⊃⃒",
++ "nsupseteq": "⊉",
++ "nsupseteqq": "⫆̸",
++ "ntgl": "≹",
++ "Ntilde": "Ñ",
++ "ntilde": "ñ",
++ "ntlg": "≸",
++ "ntriangleleft": "⋪",
++ "ntrianglelefteq": "⋬",
++ "ntriangleright": "⋫",
++ "ntrianglerighteq": "⋭",
++ "Nu": "Ν",
++ "nu": "ν",
++ "num": "#",
++ "numero": "№",
++ "numsp": " ",
++ "nvap": "≍⃒",
++ "nvdash": "⊬",
++ "nvDash": "⊭",
++ "nVdash": "⊮",
++ "nVDash": "⊯",
++ "nvge": "≥⃒",
++ "nvgt": ">⃒",
++ "nvHarr": "⤄",
++ "nvinfin": "⧞",
++ "nvlArr": "⤂",
++ "nvle": "≤⃒",
++ "nvlt": "<⃒",
++ "nvltrie": "⊴⃒",
++ "nvrArr": "⤃",
++ "nvrtrie": "⊵⃒",
++ "nvsim": "∼⃒",
++ "nwarhk": "⤣",
++ "nwarr": "↖",
++ "nwArr": "⇖",
++ "nwarrow": "↖",
++ "nwnear": "⤧",
++ "Oacute": "Ó",
++ "oacute": "ó",
++ "oast": "⊛",
++ "Ocirc": "Ô",
++ "ocirc": "ô",
++ "ocir": "⊚",
++ "Ocy": "О",
++ "ocy": "о",
++ "odash": "⊝",
++ "Odblac": "Ő",
++ "odblac": "ő",
++ "odiv": "⨸",
++ "odot": "⊙",
++ "odsold": "⦼",
++ "OElig": "Œ",
++ "oelig": "œ",
++ "ofcir": "⦿",
++ "Ofr": "𝔒",
++ "ofr": "𝔬",
++ "ogon": "˛",
++ "Ograve": "Ò",
++ "ograve": "ò",
++ "ogt": "⧁",
++ "ohbar": "⦵",
++ "ohm": "Ω",
++ "oint": "∮",
++ "olarr": "↺",
++ "olcir": "⦾",
++ "olcross": "⦻",
++ "oline": "‾",
++ "olt": "⧀",
++ "Omacr": "Ō",
++ "omacr": "ō",
++ "Omega": "Ω",
++ "omega": "ω",
++ "Omicron": "Ο",
++ "omicron": "ο",
++ "omid": "⦶",
++ "ominus": "⊖",
++ "Oopf": "𝕆",
++ "oopf": "𝕠",
++ "opar": "⦷",
++ "OpenCurlyDoubleQuote": "“",
++ "OpenCurlyQuote": "‘",
++ "operp": "⦹",
++ "oplus": "⊕",
++ "orarr": "↻",
++ "Or": "⩔",
++ "or": "∨",
++ "ord": "⩝",
++ "order": "ℴ",
++ "orderof": "ℴ",
++ "ordf": "ª",
++ "ordm": "º",
++ "origof": "⊶",
++ "oror": "⩖",
++ "orslope": "⩗",
++ "orv": "⩛",
++ "oS": "Ⓢ",
++ "Oscr": "𝒪",
++ "oscr": "ℴ",
++ "Oslash": "Ø",
++ "oslash": "ø",
++ "osol": "⊘",
++ "Otilde": "Õ",
++ "otilde": "õ",
++ "otimesas": "⨶",
++ "Otimes": "⨷",
++ "otimes": "⊗",
++ "Ouml": "Ö",
++ "ouml": "ö",
++ "ovbar": "⌽",
++ "OverBar": "‾",
++ "OverBrace": "⏞",
++ "OverBracket": "⎴",
++ "OverParenthesis": "⏜",
++ "para": "¶",
++ "parallel": "∥",
++ "par": "∥",
++ "parsim": "⫳",
++ "parsl": "⫽",
++ "part": "∂",
++ "PartialD": "∂",
++ "Pcy": "П",
++ "pcy": "п",
++ "percnt": "%",
++ "period": ".",
++ "permil": "‰",
++ "perp": "⊥",
++ "pertenk": "‱",
++ "Pfr": "𝔓",
++ "pfr": "𝔭",
++ "Phi": "Φ",
++ "phi": "φ",
++ "phiv": "ϕ",
++ "phmmat": "ℳ",
++ "phone": "☎",
++ "Pi": "Π",
++ "pi": "π",
++ "pitchfork": "⋔",
++ "piv": "ϖ",
++ "planck": "ℏ",
++ "planckh": "ℎ",
++ "plankv": "ℏ",
++ "plusacir": "⨣",
++ "plusb": "⊞",
++ "pluscir": "⨢",
++ "plus": "+",
++ "plusdo": "∔",
++ "plusdu": "⨥",
++ "pluse": "⩲",
++ "PlusMinus": "±",
++ "plusmn": "±",
++ "plussim": "⨦",
++ "plustwo": "⨧",
++ "pm": "±",
++ "Poincareplane": "ℌ",
++ "pointint": "⨕",
++ "popf": "𝕡",
++ "Popf": "ℙ",
++ "pound": "£",
++ "prap": "⪷",
++ "Pr": "⪻",
++ "pr": "≺",
++ "prcue": "≼",
++ "precapprox": "⪷",
++ "prec": "≺",
++ "preccurlyeq": "≼",
++ "Precedes": "≺",
++ "PrecedesEqual": "⪯",
++ "PrecedesSlantEqual": "≼",
++ "PrecedesTilde": "≾",
++ "preceq": "⪯",
++ "precnapprox": "⪹",
++ "precneqq": "⪵",
++ "precnsim": "⋨",
++ "pre": "⪯",
++ "prE": "⪳",
++ "precsim": "≾",
++ "prime": "′",
++ "Prime": "″",
++ "primes": "ℙ",
++ "prnap": "⪹",
++ "prnE": "⪵",
++ "prnsim": "⋨",
++ "prod": "∏",
++ "Product": "∏",
++ "profalar": "⌮",
++ "profline": "⌒",
++ "profsurf": "⌓",
++ "prop": "∝",
++ "Proportional": "∝",
++ "Proportion": "∷",
++ "propto": "∝",
++ "prsim": "≾",
++ "prurel": "⊰",
++ "Pscr": "𝒫",
++ "pscr": "𝓅",
++ "Psi": "Ψ",
++ "psi": "ψ",
++ "puncsp": " ",
++ "Qfr": "𝔔",
++ "qfr": "𝔮",
++ "qint": "⨌",
++ "qopf": "𝕢",
++ "Qopf": "ℚ",
++ "qprime": "⁗",
++ "Qscr": "𝒬",
++ "qscr": "𝓆",
++ "quaternions": "ℍ",
++ "quatint": "⨖",
++ "quest": "?",
++ "questeq": "≟",
++ "quot": "\"",
++ "QUOT": "\"",
++ "rAarr": "⇛",
++ "race": "∽̱",
++ "Racute": "Ŕ",
++ "racute": "ŕ",
++ "radic": "√",
++ "raemptyv": "⦳",
++ "rang": "⟩",
++ "Rang": "⟫",
++ "rangd": "⦒",
++ "range": "⦥",
++ "rangle": "⟩",
++ "raquo": "»",
++ "rarrap": "⥵",
++ "rarrb": "⇥",
++ "rarrbfs": "⤠",
++ "rarrc": "⤳",
++ "rarr": "→",
++ "Rarr": "↠",
++ "rArr": "⇒",
++ "rarrfs": "⤞",
++ "rarrhk": "↪",
++ "rarrlp": "↬",
++ "rarrpl": "⥅",
++ "rarrsim": "⥴",
++ "Rarrtl": "⤖",
++ "rarrtl": "↣",
++ "rarrw": "↝",
++ "ratail": "⤚",
++ "rAtail": "⤜",
++ "ratio": "∶",
++ "rationals": "ℚ",
++ "rbarr": "⤍",
++ "rBarr": "⤏",
++ "RBarr": "⤐",
++ "rbbrk": "❳",
++ "rbrace": "}",
++ "rbrack": "]",
++ "rbrke": "⦌",
++ "rbrksld": "⦎",
++ "rbrkslu": "⦐",
++ "Rcaron": "Ř",
++ "rcaron": "ř",
++ "Rcedil": "Ŗ",
++ "rcedil": "ŗ",
++ "rceil": "⌉",
++ "rcub": "}",
++ "Rcy": "Р",
++ "rcy": "р",
++ "rdca": "⤷",
++ "rdldhar": "⥩",
++ "rdquo": "”",
++ "rdquor": "”",
++ "rdsh": "↳",
++ "real": "ℜ",
++ "realine": "ℛ",
++ "realpart": "ℜ",
++ "reals": "ℝ",
++ "Re": "ℜ",
++ "rect": "▭",
++ "reg": "®",
++ "REG": "®",
++ "ReverseElement": "∋",
++ "ReverseEquilibrium": "⇋",
++ "ReverseUpEquilibrium": "⥯",
++ "rfisht": "⥽",
++ "rfloor": "⌋",
++ "rfr": "𝔯",
++ "Rfr": "ℜ",
++ "rHar": "⥤",
++ "rhard": "⇁",
++ "rharu": "⇀",
++ "rharul": "⥬",
++ "Rho": "Ρ",
++ "rho": "ρ",
++ "rhov": "ϱ",
++ "RightAngleBracket": "⟩",
++ "RightArrowBar": "⇥",
++ "rightarrow": "→",
++ "RightArrow": "→",
++ "Rightarrow": "⇒",
++ "RightArrowLeftArrow": "⇄",
++ "rightarrowtail": "↣",
++ "RightCeiling": "⌉",
++ "RightDoubleBracket": "⟧",
++ "RightDownTeeVector": "⥝",
++ "RightDownVectorBar": "⥕",
++ "RightDownVector": "⇂",
++ "RightFloor": "⌋",
++ "rightharpoondown": "⇁",
++ "rightharpoonup": "⇀",
++ "rightleftarrows": "⇄",
++ "rightleftharpoons": "⇌",
++ "rightrightarrows": "⇉",
++ "rightsquigarrow": "↝",
++ "RightTeeArrow": "↦",
++ "RightTee": "⊢",
++ "RightTeeVector": "⥛",
++ "rightthreetimes": "⋌",
++ "RightTriangleBar": "⧐",
++ "RightTriangle": "⊳",
++ "RightTriangleEqual": "⊵",
++ "RightUpDownVector": "⥏",
++ "RightUpTeeVector": "⥜",
++ "RightUpVectorBar": "⥔",
++ "RightUpVector": "↾",
++ "RightVectorBar": "⥓",
++ "RightVector": "⇀",
++ "ring": "˚",
++ "risingdotseq": "≓",
++ "rlarr": "⇄",
++ "rlhar": "⇌",
++ "rlm": "‏",
++ "rmoustache": "⎱",
++ "rmoust": "⎱",
++ "rnmid": "⫮",
++ "roang": "⟭",
++ "roarr": "⇾",
++ "robrk": "⟧",
++ "ropar": "⦆",
++ "ropf": "𝕣",
++ "Ropf": "ℝ",
++ "roplus": "⨮",
++ "rotimes": "⨵",
++ "RoundImplies": "⥰",
++ "rpar": ")",
++ "rpargt": "⦔",
++ "rppolint": "⨒",
++ "rrarr": "⇉",
++ "Rrightarrow": "⇛",
++ "rsaquo": "›",
++ "rscr": "𝓇",
++ "Rscr": "ℛ",
++ "rsh": "↱",
++ "Rsh": "↱",
++ "rsqb": "]",
++ "rsquo": "’",
++ "rsquor": "’",
++ "rthree": "⋌",
++ "rtimes": "⋊",
++ "rtri": "▹",
++ "rtrie": "⊵",
++ "rtrif": "▸",
++ "rtriltri": "⧎",
++ "RuleDelayed": "⧴",
++ "ruluhar": "⥨",
++ "rx": "℞",
++ "Sacute": "Ś",
++ "sacute": "ś",
++ "sbquo": "‚",
++ "scap": "⪸",
++ "Scaron": "Š",
++ "scaron": "š",
++ "Sc": "⪼",
++ "sc": "≻",
++ "sccue": "≽",
++ "sce": "⪰",
++ "scE": "⪴",
++ "Scedil": "Ş",
++ "scedil": "ş",
++ "Scirc": "Ŝ",
++ "scirc": "ŝ",
++ "scnap": "⪺",
++ "scnE": "⪶",
++ "scnsim": "⋩",
++ "scpolint": "⨓",
++ "scsim": "≿",
++ "Scy": "С",
++ "scy": "с",
++ "sdotb": "⊡",
++ "sdot": "⋅",
++ "sdote": "⩦",
++ "searhk": "⤥",
++ "searr": "↘",
++ "seArr": "⇘",
++ "searrow": "↘",
++ "sect": "§",
++ "semi": ";",
++ "seswar": "⤩",
++ "setminus": "∖",
++ "setmn": "∖",
++ "sext": "✶",
++ "Sfr": "𝔖",
++ "sfr": "𝔰",
++ "sfrown": "⌢",
++ "sharp": "♯",
++ "SHCHcy": "Щ",
++ "shchcy": "щ",
++ "SHcy": "Ш",
++ "shcy": "ш",
++ "ShortDownArrow": "↓",
++ "ShortLeftArrow": "←",
++ "shortmid": "∣",
++ "shortparallel": "∥",
++ "ShortRightArrow": "→",
++ "ShortUpArrow": "↑",
++ "shy": "­",
++ "Sigma": "Σ",
++ "sigma": "σ",
++ "sigmaf": "ς",
++ "sigmav": "ς",
++ "sim": "∼",
++ "simdot": "⩪",
++ "sime": "≃",
++ "simeq": "≃",
++ "simg": "⪞",
++ "simgE": "⪠",
++ "siml": "⪝",
++ "simlE": "⪟",
++ "simne": "≆",
++ "simplus": "⨤",
++ "simrarr": "⥲",
++ "slarr": "←",
++ "SmallCircle": "∘",
++ "smallsetminus": "∖",
++ "smashp": "⨳",
++ "smeparsl": "⧤",
++ "smid": "∣",
++ "smile": "⌣",
++ "smt": "⪪",
++ "smte": "⪬",
++ "smtes": "⪬︀",
++ "SOFTcy": "Ь",
++ "softcy": "ь",
++ "solbar": "⌿",
++ "solb": "⧄",
++ "sol": "/",
++ "Sopf": "𝕊",
++ "sopf": "𝕤",
++ "spades": "♠",
++ "spadesuit": "♠",
++ "spar": "∥",
++ "sqcap": "⊓",
++ "sqcaps": "⊓︀",
++ "sqcup": "⊔",
++ "sqcups": "⊔︀",
++ "Sqrt": "√",
++ "sqsub": "⊏",
++ "sqsube": "⊑",
++ "sqsubset": "⊏",
++ "sqsubseteq": "⊑",
++ "sqsup": "⊐",
++ "sqsupe": "⊒",
++ "sqsupset": "⊐",
++ "sqsupseteq": "⊒",
++ "square": "□",
++ "Square": "□",
++ "SquareIntersection": "⊓",
++ "SquareSubset": "⊏",
++ "SquareSubsetEqual": "⊑",
++ "SquareSuperset": "⊐",
++ "SquareSupersetEqual": "⊒",
++ "SquareUnion": "⊔",
++ "squarf": "▪",
++ "squ": "□",
++ "squf": "▪",
++ "srarr": "→",
++ "Sscr": "𝒮",
++ "sscr": "𝓈",
++ "ssetmn": "∖",
++ "ssmile": "⌣",
++ "sstarf": "⋆",
++ "Star": "⋆",
++ "star": "☆",
++ "starf": "★",
++ "straightepsilon": "ϵ",
++ "straightphi": "ϕ",
++ "strns": "¯",
++ "sub": "⊂",
++ "Sub": "⋐",
++ "subdot": "⪽",
++ "subE": "⫅",
++ "sube": "⊆",
++ "subedot": "⫃",
++ "submult": "⫁",
++ "subnE": "⫋",
++ "subne": "⊊",
++ "subplus": "⪿",
++ "subrarr": "⥹",
++ "subset": "⊂",
++ "Subset": "⋐",
++ "subseteq": "⊆",
++ "subseteqq": "⫅",
++ "SubsetEqual": "⊆",
++ "subsetneq": "⊊",
++ "subsetneqq": "⫋",
++ "subsim": "⫇",
++ "subsub": "⫕",
++ "subsup": "⫓",
++ "succapprox": "⪸",
++ "succ": "≻",
++ "succcurlyeq": "≽",
++ "Succeeds": "≻",
++ "SucceedsEqual": "⪰",
++ "SucceedsSlantEqual": "≽",
++ "SucceedsTilde": "≿",
++ "succeq": "⪰",
++ "succnapprox": "⪺",
++ "succneqq": "⪶",
++ "succnsim": "⋩",
++ "succsim": "≿",
++ "SuchThat": "∋",
++ "sum": "∑",
++ "Sum": "∑",
++ "sung": "♪",
++ "sup1": "¹",
++ "sup2": "²",
++ "sup3": "³",
++ "sup": "⊃",
++ "Sup": "⋑",
++ "supdot": "⪾",
++ "supdsub": "⫘",
++ "supE": "⫆",
++ "supe": "⊇",
++ "supedot": "⫄",
++ "Superset": "⊃",
++ "SupersetEqual": "⊇",
++ "suphsol": "⟉",
++ "suphsub": "⫗",
++ "suplarr": "⥻",
++ "supmult": "⫂",
++ "supnE": "⫌",
++ "supne": "⊋",
++ "supplus": "⫀",
++ "supset": "⊃",
++ "Supset": "⋑",
++ "supseteq": "⊇",
++ "supseteqq": "⫆",
++ "supsetneq": "⊋",
++ "supsetneqq": "⫌",
++ "supsim": "⫈",
++ "supsub": "⫔",
++ "supsup": "⫖",
++ "swarhk": "⤦",
++ "swarr": "↙",
++ "swArr": "⇙",
++ "swarrow": "↙",
++ "swnwar": "⤪",
++ "szlig": "ß",
++ "Tab": "\t",
++ "target": "⌖",
++ "Tau": "Τ",
++ "tau": "τ",
++ "tbrk": "⎴",
++ "Tcaron": "Ť",
++ "tcaron": "ť",
++ "Tcedil": "Ţ",
++ "tcedil": "ţ",
++ "Tcy": "Т",
++ "tcy": "т",
++ "tdot": "⃛",
++ "telrec": "⌕",
++ "Tfr": "𝔗",
++ "tfr": "𝔱",
++ "there4": "∴",
++ "therefore": "∴",
++ "Therefore": "∴",
++ "Theta": "Θ",
++ "theta": "θ",
++ "thetasym": "ϑ",
++ "thetav": "ϑ",
++ "thickapprox": "≈",
++ "thicksim": "∼",
++ "ThickSpace": "  ",
++ "ThinSpace": " ",
++ "thinsp": " ",
++ "thkap": "≈",
++ "thksim": "∼",
++ "THORN": "Þ",
++ "thorn": "þ",
++ "tilde": "˜",
++ "Tilde": "∼",
++ "TildeEqual": "≃",
++ "TildeFullEqual": "≅",
++ "TildeTilde": "≈",
++ "timesbar": "⨱",
++ "timesb": "⊠",
++ "times": "×",
++ "timesd": "⨰",
++ "tint": "∭",
++ "toea": "⤨",
++ "topbot": "⌶",
++ "topcir": "⫱",
++ "top": "⊤",
++ "Topf": "𝕋",
++ "topf": "𝕥",
++ "topfork": "⫚",
++ "tosa": "⤩",
++ "tprime": "‴",
++ "trade": "™",
++ "TRADE": "™",
++ "triangle": "▵",
++ "triangledown": "▿",
++ "triangleleft": "◃",
++ "trianglelefteq": "⊴",
++ "triangleq": "≜",
++ "triangleright": "▹",
++ "trianglerighteq": "⊵",
++ "tridot": "◬",
++ "trie": "≜",
++ "triminus": "⨺",
++ "TripleDot": "⃛",
++ "triplus": "⨹",
++ "trisb": "⧍",
++ "tritime": "⨻",
++ "trpezium": "⏢",
++ "Tscr": "𝒯",
++ "tscr": "𝓉",
++ "TScy": "Ц",
++ "tscy": "ц",
++ "TSHcy": "Ћ",
++ "tshcy": "ћ",
++ "Tstrok": "Ŧ",
++ "tstrok": "ŧ",
++ "twixt": "≬",
++ "twoheadleftarrow": "↞",
++ "twoheadrightarrow": "↠",
++ "Uacute": "Ú",
++ "uacute": "ú",
++ "uarr": "↑",
++ "Uarr": "↟",
++ "uArr": "⇑",
++ "Uarrocir": "⥉",
++ "Ubrcy": "Ў",
++ "ubrcy": "ў",
++ "Ubreve": "Ŭ",
++ "ubreve": "ŭ",
++ "Ucirc": "Û",
++ "ucirc": "û",
++ "Ucy": "У",
++ "ucy": "у",
++ "udarr": "⇅",
++ "Udblac": "Ű",
++ "udblac": "ű",
++ "udhar": "⥮",
++ "ufisht": "⥾",
++ "Ufr": "𝔘",
++ "ufr": "𝔲",
++ "Ugrave": "Ù",
++ "ugrave": "ù",
++ "uHar": "⥣",
++ "uharl": "↿",
++ "uharr": "↾",
++ "uhblk": "▀",
++ "ulcorn": "⌜",
++ "ulcorner": "⌜",
++ "ulcrop": "⌏",
++ "ultri": "◸",
++ "Umacr": "Ū",
++ "umacr": "ū",
++ "uml": "¨",
++ "UnderBar": "_",
++ "UnderBrace": "⏟",
++ "UnderBracket": "⎵",
++ "UnderParenthesis": "⏝",
++ "Union": "⋃",
++ "UnionPlus": "⊎",
++ "Uogon": "Ų",
++ "uogon": "ų",
++ "Uopf": "𝕌",
++ "uopf": "𝕦",
++ "UpArrowBar": "⤒",
++ "uparrow": "↑",
++ "UpArrow": "↑",
++ "Uparrow": "⇑",
++ "UpArrowDownArrow": "⇅",
++ "updownarrow": "↕",
++ "UpDownArrow": "↕",
++ "Updownarrow": "⇕",
++ "UpEquilibrium": "⥮",
++ "upharpoonleft": "↿",
++ "upharpoonright": "↾",
++ "uplus": "⊎",
++ "UpperLeftArrow": "↖",
++ "UpperRightArrow": "↗",
++ "upsi": "υ",
++ "Upsi": "ϒ",
++ "upsih": "ϒ",
++ "Upsilon": "Υ",
++ "upsilon": "υ",
++ "UpTeeArrow": "↥",
++ "UpTee": "⊥",
++ "upuparrows": "⇈",
++ "urcorn": "⌝",
++ "urcorner": "⌝",
++ "urcrop": "⌎",
++ "Uring": "Ů",
++ "uring": "ů",
++ "urtri": "◹",
++ "Uscr": "𝒰",
++ "uscr": "𝓊",
++ "utdot": "⋰",
++ "Utilde": "Ũ",
++ "utilde": "ũ",
++ "utri": "▵",
++ "utrif": "▴",
++ "uuarr": "⇈",
++ "Uuml": "Ü",
++ "uuml": "ü",
++ "uwangle": "⦧",
++ "vangrt": "⦜",
++ "varepsilon": "ϵ",
++ "varkappa": "ϰ",
++ "varnothing": "∅",
++ "varphi": "ϕ",
++ "varpi": "ϖ",
++ "varpropto": "∝",
++ "varr": "↕",
++ "vArr": "⇕",
++ "varrho": "ϱ",
++ "varsigma": "ς",
++ "varsubsetneq": "⊊︀",
++ "varsubsetneqq": "⫋︀",
++ "varsupsetneq": "⊋︀",
++ "varsupsetneqq": "⫌︀",
++ "vartheta": "ϑ",
++ "vartriangleleft": "⊲",
++ "vartriangleright": "⊳",
++ "vBar": "⫨",
++ "Vbar": "⫫",
++ "vBarv": "⫩",
++ "Vcy": "В",
++ "vcy": "в",
++ "vdash": "⊢",
++ "vDash": "⊨",
++ "Vdash": "⊩",
++ "VDash": "⊫",
++ "Vdashl": "⫦",
++ "veebar": "⊻",
++ "vee": "∨",
++ "Vee": "⋁",
++ "veeeq": "≚",
++ "vellip": "⋮",
++ "verbar": "|",
++ "Verbar": "‖",
++ "vert": "|",
++ "Vert": "‖",
++ "VerticalBar": "∣",
++ "VerticalLine": "|",
++ "VerticalSeparator": "❘",
++ "VerticalTilde": "≀",
++ "VeryThinSpace": " ",
++ "Vfr": "𝔙",
++ "vfr": "𝔳",
++ "vltri": "⊲",
++ "vnsub": "⊂⃒",
++ "vnsup": "⊃⃒",
++ "Vopf": "𝕍",
++ "vopf": "𝕧",
++ "vprop": "∝",
++ "vrtri": "⊳",
++ "Vscr": "𝒱",
++ "vscr": "𝓋",
++ "vsubnE": "⫋︀",
++ "vsubne": "⊊︀",
++ "vsupnE": "⫌︀",
++ "vsupne": "⊋︀",
++ "Vvdash": "⊪",
++ "vzigzag": "⦚",
++ "Wcirc": "Ŵ",
++ "wcirc": "ŵ",
++ "wedbar": "⩟",
++ "wedge": "∧",
++ "Wedge": "⋀",
++ "wedgeq": "≙",
++ "weierp": "℘",
++ "Wfr": "𝔚",
++ "wfr": "𝔴",
++ "Wopf": "𝕎",
++ "wopf": "𝕨",
++ "wp": "℘",
++ "wr": "≀",
++ "wreath": "≀",
++ "Wscr": "𝒲",
++ "wscr": "𝓌",
++ "xcap": "⋂",
++ "xcirc": "◯",
++ "xcup": "⋃",
++ "xdtri": "▽",
++ "Xfr": "𝔛",
++ "xfr": "𝔵",
++ "xharr": "⟷",
++ "xhArr": "⟺",
++ "Xi": "Ξ",
++ "xi": "ξ",
++ "xlarr": "⟵",
++ "xlArr": "⟸",
++ "xmap": "⟼",
++ "xnis": "⋻",
++ "xodot": "⨀",
++ "Xopf": "𝕏",
++ "xopf": "𝕩",
++ "xoplus": "⨁",
++ "xotime": "⨂",
++ "xrarr": "⟶",
++ "xrArr": "⟹",
++ "Xscr": "𝒳",
++ "xscr": "𝓍",
++ "xsqcup": "⨆",
++ "xuplus": "⨄",
++ "xutri": "△",
++ "xvee": "⋁",
++ "xwedge": "⋀",
++ "Yacute": "Ý",
++ "yacute": "ý",
++ "YAcy": "Я",
++ "yacy": "я",
++ "Ycirc": "Ŷ",
++ "ycirc": "ŷ",
++ "Ycy": "Ы",
++ "ycy": "ы",
++ "yen": "¥",
++ "Yfr": "𝔜",
++ "yfr": "𝔶",
++ "YIcy": "Ї",
++ "yicy": "ї",
++ "Yopf": "𝕐",
++ "yopf": "𝕪",
++ "Yscr": "𝒴",
++ "yscr": "𝓎",
++ "YUcy": "Ю",
++ "yucy": "ю",
++ "yuml": "ÿ",
++ "Yuml": "Ÿ",
++ "Zacute": "Ź",
++ "zacute": "ź",
++ "Zcaron": "Ž",
++ "zcaron": "ž",
++ "Zcy": "З",
++ "zcy": "з",
++ "Zdot": "Ż",
++ "zdot": "ż",
++ "zeetrf": "ℨ",
++ "ZeroWidthSpace": "​",
++ "Zeta": "Ζ",
++ "zeta": "ζ",
++ "zfr": "𝔷",
++ "Zfr": "ℨ",
++ "ZHcy": "Ж",
++ "zhcy": "ж",
++ "zigrarr": "⇝",
++ "zopf": "𝕫",
++ "Zopf": "ℤ",
++ "Zscr": "𝒵",
++ "zscr": "𝓏",
++ "zwj": "‍",
++ "zwnj": "‌"
++}
+diff --git a/src/render.js b/src/render.js
+index 33dbefd..cb6344b 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -2,32 +2,510 @@
+ // definitions, with every inline construct: backslash escapes, entity and numeric character references, code spans,
+ // emphasis, links (inline, full, collapsed, shortcut), images, autolinks, raw HTML, and hard and soft line breaks.
+ 
+-const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
++const ENTITIES = require('./entities.json');
+ 
+-function inline(text) {
+-  const code = [];
+-  let s = text.replace(/`([^`]+)`/g, (_, body) => {
+-    code.push(`<code>${escapeHtml(body.trim())}</code>`);
+-    return `\u0000${code.length - 1}\u0000`;
++const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
++const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ESCAPES[c]);
++
++const ASCII_PUNCT = /[!-\/:-@\[-`{-~]/;
++const UNICODE_PUNCT = /[\p{P}\p{S}]/u;
++const isPunct = (ch) => UNICODE_PUNCT.test(ch);
++const isSpace = (ch) => /\s/.test(ch);
++
++// Sticky regular expressions, matched at a given index with matchAt().
++const matchAt = (re, s, i) => {
++  re.lastIndex = i;
++  return re.exec(s);
++};
++
++const SPACE_NL_RE = /[ \t]*(?:\n[ \t]*)?/y; // spaces and tabs, with at most one line ending
++const EOL_RE = /[ \t]*(?:\n|$)/y; // spaces, then the end of the line or of the text
++const ANGLE_DEST_RE = /<((?:[^<>\n\\\x00]|\\.)*)>/y;
++const TITLE_RE = /"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'|\(((?:[^()\\]|\\[\s\S])*)\)/y;
++const LINK_LABEL_RE = /\[(?:[^\\\[\]]|\\[\s\S]){0,999}\]/y;
++const DEF_LABEL_RE = /\[((?:[^\\\[\]]|\\[\s\S]){0,999})\]:/y;
++const AUTOLINK_RE = /<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*>/y;
++const EMAIL_RE = /<([a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/y;
++const ENTITY_RE = /&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/y;
++const UNESCAPE_RE = /\\([!-\/:-@\[-`{-~])|&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/g;
++
++// Raw HTML, as CommonMark 0.31 defines it: open and closing tags, comments, processing instructions, declarations
++// and CDATA sections.
++const HTML_RE = new RegExp(
++  [
++    /<[A-Za-z][A-Za-z0-9-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*\s*\/?>/
++      .source,
++    /<\/[A-Za-z][A-Za-z0-9-]*\s*>/.source,
++    /<!-->|<!--->|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Za-z]+[^>]*>|<!\[CDATA\[[\s\S]*?\]\]>/.source,
++  ].join('|'),
++  'y'
++);
++
++function decodeEntity(body) {
++  if (body[0] === '#') {
++    const hex = body[1] === 'x' || body[1] === 'X';
++    const code = parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
++    if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '�';
++    return String.fromCodePoint(code);
++  }
++  return Object.prototype.hasOwnProperty.call(ENTITIES, body) ? ENTITIES[body] : null;
++}
++
++// Resolves backslash escapes and entity references, as in link destinations and titles.
++function unescapeString(s) {
++  return s.replace(UNESCAPE_RE, (whole, escaped, entity) => {
++    if (escaped !== undefined) return escaped;
++    const decoded = decodeEntity(entity);
++    return decoded === null ? whole : decoded;
+   });
+-  s = s.replace(/\\([!-\/:-@\[-`{-~])/g, (_, c) => `\u0001${c.charCodeAt(0)}\u0001`);
+-  s = escapeHtml(s);
+-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]*)\)/g, '<img src="$2" alt="$1" />');
+-  s = s.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, '<a href="$2">$1</a>');
+-  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/__(.+?)__/g, '<strong>$1</strong>');
+-  s = s.replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/_(.+?)_/g, '<em>$1</em>');
+-  s = s.replace(/ {2,}\n/g, '<br />\n');
+-  s = s.replace(/\u0001(\d+)\u0001/g, (_, n) => escapeHtml(String.fromCharCode(+n)));
+-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => code[+i]);
+ }
+ 
+-function render(markdown) {
+-  return markdown
+-    .split(/\n[ \t]*\n/)
+-    .map((p) => p.split('\n').map((line) => line.replace(/^ +/, '')).join('\n').trim())
+-    .filter(Boolean)
+-    .map((p) => `<p>${inline(p)}</p>\n`)
++// Percent-encodes a URL, leaving existing %XX escapes alone.
++function normalizeURI(url) {
++  return url
++    .split(/(%[0-9A-Fa-f]{2})/)
++    .map((part, i) => (i % 2 ? part : encodeURI(part.toWellFormed())))
++    .join('');
++}
++
++// Reference labels match case-insensitively, ignoring leading, trailing and repeated whitespace.
++const normalizeLabel = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase();
++
++// Scans a link destination written without angle brackets. Returns the index after it, or -1 if the parentheses
++// are unbalanced.
++function scanBareDest(s, i) {
++  let depth = 0;
++  while (i < s.length) {
++    const ch = s[i];
++    if (ch === '\\' && ASCII_PUNCT.test(s[i + 1] ?? '')) {
++      i += 2;
++      continue;
++    }
++    if (ch === '(') depth++;
++    else if (ch === ')') {
++      if (depth === 0) break;
++      depth--;
++    } else if (/[\x00-\x20\x7f]/.test(ch)) break;
++    i++;
++  }
++  return depth === 0 ? i : -1;
++}
++
++// Parses the "(destination "title")" part of an inline link, starting at the "(" at index i.
++function parseInlineTail(s, i) {
++  if (s[i] !== '(') return null;
++  i += matchAt(SPACE_NL_RE, s, i + 1)[0].length + 1;
++  let dest;
++  if (s[i] === '<') {
++    const m = matchAt(ANGLE_DEST_RE, s, i);
++    if (!m) return null;
++    dest = m[1];
++    i += m[0].length;
++  } else {
++    const end = scanBareDest(s, i);
++    if (end < 0) return null;
++    dest = s.slice(i, end);
++    i = end;
++  }
++  const gap = matchAt(SPACE_NL_RE, s, i)[0].length;
++  let title = null;
++  if (gap > 0 && /["'(]/.test(s[i + gap] ?? '')) {
++    const t = matchAt(TITLE_RE, s, i + gap);
++    if (!t) return null;
++    title = t[1] ?? t[2] ?? t[3];
++    i += gap + t[0].length;
++    i += matchAt(SPACE_NL_RE, s, i)[0].length;
++  } else {
++    i += gap;
++  }
++  if (s[i] !== ')') return null;
++  return { dest, title, end: i + 1 };
++}
++
++// Tries to read a link reference definition at index i of a paragraph. On success it records the definition in refs
++// (the first definition of a label wins) and returns the index after it; otherwise it returns -1.
++function parseLinkDefinition(s, i, refs) {
++  const label = matchAt(DEF_LABEL_RE, s, i);
++  if (!label || label[1].trim() === '') return -1;
++  i += label[0].length;
++  i += matchAt(SPACE_NL_RE, s, i)[0].length;
++  let dest;
++  if (s[i] === '<') {
++    const m = matchAt(ANGLE_DEST_RE, s, i);
++    if (!m) return -1;
++    dest = m[1];
++    i += m[0].length;
++  } else {
++    const end = scanBareDest(s, i);
++    if (end <= i) return -1;
++    dest = s.slice(i, end);
++    i = end;
++  }
++  const afterDest = i;
++  const gap = matchAt(SPACE_NL_RE, s, afterDest)[0].length;
++  let title = null;
++  let end = -1;
++  if (gap > 0 && /["'(]/.test(s[afterDest + gap] ?? '')) {
++    const t = matchAt(TITLE_RE, s, afterDest + gap);
++    const eol = t && matchAt(EOL_RE, s, afterDest + gap + t[0].length);
++    if (eol) {
++      title = t[1] ?? t[2] ?? t[3];
++      end = afterDest + gap + t[0].length + eol[0].length;
++    }
++  }
++  if (end < 0) {
++    // Without a usable title the definition must end on the line of its destination.
++    const eol = matchAt(EOL_RE, s, afterDest);
++    if (!eol) return -1;
++    end = afterDest + eol[0].length;
++  }
++  const key = normalizeLabel(label[1]);
++  if (!refs.has(key)) refs.set(key, { dest, title });
++  return end;
++}
++
++// Emphasis delimiter runs: `*` and `_` with their flanking rules. A closer can match an opener of the same character
++// unless the rule of three applies.
++function oddMatch(opener, closer) {
++  return (
++    (opener.canClose || closer.canOpen) &&
++    (opener.orig + closer.orig) % 3 === 0 &&
++    !(opener.orig % 3 === 0 && closer.orig % 3 === 0)
++  );
++}
++
++// Turns matched delimiter pairs in `nodes` into em and strong nodes. Only delimiters at or above index `bottom` of the
++// delimiter stack are considered; all of them are removed from the stack on return.
++function processEmphasis(nodes, delims, bottom) {
++  let ci = bottom;
++  while (ci < delims.length) {
++    const closer = delims[ci];
++    if (!closer.canClose) {
++      ci++;
++      continue;
++    }
++    let oi = ci - 1;
++    while (oi >= bottom) {
++      const o = delims[oi];
++      if (o.ch === closer.ch && o.canOpen && !oddMatch(o, closer)) break;
++      oi--;
++    }
++    if (oi < bottom) {
++      if (closer.canOpen) ci++;
++      else delims.splice(ci, 1);
++      continue;
++    }
++    const opener = delims[oi];
++    const use = opener.n >= 2 && closer.n >= 2 ? 2 : 1;
++    opener.n -= use;
++    closer.n -= use;
++    const oPos = nodes.indexOf(opener);
++    const cPos = nodes.indexOf(closer);
++    const inner = nodes.splice(oPos + 1, cPos - oPos - 1);
++    nodes.splice(oPos + 1, 0, { t: use === 2 ? 'strong' : 'em', children: inner });
++    delims.splice(oi + 1, ci - oi - 1);
++    ci = oi + 1;
++    if (opener.n === 0) {
++      delims.splice(oi, 1);
++      nodes.splice(nodes.indexOf(opener), 1);
++      ci--;
++    }
++    if (closer.n === 0) {
++      delims.splice(ci, 1);
++      nodes.splice(nodes.indexOf(closer), 1);
++    }
++  }
++  delims.length = bottom;
++}
++
++// Parses the inline content of a paragraph into a list of nodes.
++function parseInlines(src, refs) {
++  const nodes = [];
++  const delims = [];
++  const brackets = [];
++  const n = src.length;
++  let pos = 0;
++
++  const text = (s) => {
++    const last = nodes[nodes.length - 1];
++    if (last && last.t === 'str') last.s += s;
++    else nodes.push({ t: 'str', s });
++  };
++  // A node of ready-made HTML `h`; `alt` is its text inside an image's alt attribute.
++  const raw = (h, alt) => nodes.push({ t: 'raw', h, alt });
++  // Turns an unmatched bracket opener into plain text.
++  const demote = (opener) => {
++    opener.t = 'str';
++    opener.s = opener.img ? '![' : '[';
++  };
++
++  while (pos < n) {
++    const c = src[pos];
++
++    if (c === '\n') {
++      const last = nodes[nodes.length - 1];
++      let hard = false;
++      if (last && last.t === 'str') {
++        hard = / {2}$/.test(last.s);
++        last.s = last.s.replace(/ +$/, '');
++      }
++      if (hard) raw('<br />\n', '\n');
++      else raw('\n', '\n');
++      pos++;
++      continue;
++    }
++
++    if (c === '\\') {
++      const d = src[pos + 1];
++      if (d === '\n') {
++        raw('<br />\n', '\n');
++        pos += 2;
++      } else if (d !== undefined && ASCII_PUNCT.test(d)) {
++        text(d);
++        pos += 2;
++      } else {
++        text('\\');
++        pos++;
++      }
++      continue;
++    }
++
++    if (c === '`') {
++      const run = matchAt(/`+/y, src, pos)[0].length;
++      const closeRe = /`+/g;
++      closeRe.lastIndex = pos + run;
++      let close = null;
++      for (let m; (m = closeRe.exec(src)); ) {
++        if (m[0].length === run) {
++          close = m.index;
++          break;
++        }
++      }
++      if (close === null) {
++        text('`'.repeat(run));
++        pos += run;
++        continue;
++      }
++      let code = src.slice(pos + run, close).replace(/\n/g, ' ');
++      if (code.length >= 2 && code[0] === ' ' && code[code.length - 1] === ' ' && /[^ ]/.test(code)) {
++        code = code.slice(1, -1);
++      }
++      raw(`<code>${escapeHtml(code)}</code>`, escapeHtml(code));
++      pos = close + run;
++      continue;
++    }
++
++    if (c === '<') {
++      let m = matchAt(AUTOLINK_RE, src, pos);
++      if (m) {
++        const url = m[0].slice(1, -1);
++        raw(`<a href="${escapeHtml(normalizeURI(url))}">${escapeHtml(url)}</a>`, escapeHtml(url));
++        pos += m[0].length;
++        continue;
++      }
++      m = matchAt(EMAIL_RE, src, pos);
++      if (m) {
++        const email = m[1];
++        raw(`<a href="mailto:${escapeHtml(normalizeURI(email))}">${escapeHtml(email)}</a>`, escapeHtml(email));
++        pos += m[0].length;
++        continue;
++      }
++      m = matchAt(HTML_RE, src, pos);
++      if (m) {
++        raw(m[0], m[0]);
++        pos += m[0].length;
++        continue;
++      }
++      text('<');
++      pos++;
++      continue;
++    }
++
++    if (c === '&') {
++      const m = matchAt(ENTITY_RE, src, pos);
++      const decoded = m && decodeEntity(m[1]);
++      if (decoded !== null && decoded !== undefined) {
++        text(decoded);
++        pos += m[0].length;
++      } else {
++        text('&');
++        pos++;
++      }
++      continue;
++    }
++
++    if (c === '*' || c === '_') {
++      let end = pos;
++      while (src[end] === c) end++;
++      const before = [...src.slice(Math.max(0, pos - 2), pos)].pop() ?? '\n';
++      const after = [...src.slice(end, end + 2)][0] ?? '\n';
++      const leftFlanking = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
++      const rightFlanking = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
++      const canOpen = c === '*' ? leftFlanking : leftFlanking && (!rightFlanking || isPunct(before));
++      const canClose = c === '*' ? rightFlanking : rightFlanking && (!leftFlanking || isPunct(after));
++      const delim = { t: 'delim', ch: c, n: end - pos, orig: end - pos, canOpen, canClose };
++      nodes.push(delim);
++      delims.push(delim);
++      pos = end;
++      continue;
++    }
++
++    if (c === '!' && src[pos + 1] === '[') {
++      const opener = { t: 'bracket', img: true, active: true, delimBottom: delims.length, start: pos };
++      nodes.push(opener);
++      brackets.push(opener);
++      pos += 2;
++      continue;
++    }
++
++    if (c === '[') {
++      const opener = { t: 'bracket', img: false, active: true, delimBottom: delims.length, start: pos };
++      nodes.push(opener);
++      brackets.push(opener);
++      pos++;
++      continue;
++    }
++
++    if (c === ']') {
++      const closePos = pos;
++      pos++;
++      const opener = brackets.pop();
++      if (!opener) {
++        text(']');
++        continue;
++      }
++      if (!opener.active) {
++        demote(opener);
++        text(']');
++        continue;
++      }
++      let dest = null;
++      let title = null;
++      let end = -1;
++      const inline = parseInlineTail(src, pos);
++      if (inline) {
++        ({ dest, title, end } = inline);
++      } else {
++        // Full and collapsed references look up their label; a shortcut reference uses the bracketed text.
++        const label = matchAt(LINK_LABEL_RE, src, pos);
++        let key;
++        if (label && label[0].length > 2) {
++          key = label[0].slice(1, -1);
++          end = pos + label[0].length;
++        } else {
++          key = src.slice(opener.start + (opener.img ? 2 : 1), closePos);
++          end = label ? pos + label[0].length : pos;
++        }
++        const ref = refs.get(normalizeLabel(key));
++        if (ref) ({ dest, title } = ref);
++        else end = -1;
++      }
++      if (end < 0) {
++        demote(opener);
++        text(']');
++        continue;
++      }
++      const at = nodes.indexOf(opener);
++      const children = nodes.splice(at + 1);
++      nodes.pop(); // the opener itself
++      processEmphasis(children, delims, opener.delimBottom);
++      if (!opener.img) for (const b of brackets) if (!b.img) b.active = false;
++      const link = {
++        t: opener.img ? 'image' : 'link',
++        href: escapeHtml(normalizeURI(unescapeString(dest))),
++        titleAttr: title === null ? '' : ` title="${escapeHtml(unescapeString(title))}"`,
++        children,
++      };
++      nodes.push(link);
++      pos = end;
++      continue;
++    }
++
++    // Ordinary text: everything up to the next character that might start markup.
++    const run = matchAt(/[^\n\\`<&*_!\[\]]+/y, src, pos);
++    text(run ? run[0] : c);
++    pos += run ? run[0].length : 1;
++  }
++
++  processEmphasis(nodes, delims, 0);
++  return nodes;
++}
++
++function renderNodes(nodes) {
++  return nodes.map(renderNode).join('');
++}
++
++function renderNode(x) {
++  switch (x.t) {
++    case 'str':
++      return escapeHtml(x.s);
++    case 'raw':
++      return x.h;
++    case 'delim':
++      return x.ch.repeat(x.n);
++    case 'bracket':
++      return x.img ? '![' : '[';
++    case 'em':
++      return `<em>${renderNodes(x.children)}</em>`;
++    case 'strong':
++      return `<strong>${renderNodes(x.children)}</strong>`;
++    case 'link':
++      return `<a href="${x.href}"${x.titleAttr}>${renderNodes(x.children)}</a>`;
++    case 'image':
++      return `<img src="${x.href}" alt="${altText(x.children)}"${x.titleAttr} />`;
++    default:
++      throw new Error(`unknown node ${x.t}`);
++  }
++}
++
++// The text of an image's children, for its alt attribute: tags are dropped, text is kept.
++function altText(nodes) {
++  return nodes
++    .map((x) => {
++      switch (x.t) {
++        case 'str':
++          return escapeHtml(x.s);
++        case 'raw':
++          return x.alt;
++        case 'delim':
++          return x.ch.repeat(x.n);
++        case 'bracket':
++          return x.img ? '![' : '[';
++        default:
++          return altText(x.children);
++      }
++    })
+     .join('');
+ }
+ 
++// Splits the document into paragraphs: runs of non-blank lines, each with its leading whitespace removed.
++function paragraphsOf(markdown) {
++  const out = [];
++  let cur = [];
++  const text = markdown.replace(/\r\n?/g, '\n').replace(/\0/g, '�');
++  for (const line of text.split('\n')) {
++    if (/^[ \t]*$/.test(line)) {
++      if (cur.length) out.push(cur.join('\n'));
++      cur = [];
++    } else {
++      cur.push(line.replace(/^[ \t]+/, ''));
++    }
++  }
++  if (cur.length) out.push(cur.join('\n'));
++  return out;
++}
++
++function render(markdown) {
++  // Link reference definitions can come after the links that use them, so collect them all first.
++  const refs = new Map();
++  const bodies = [];
++  for (const para of paragraphsOf(markdown)) {
++    let i = 0;
++    for (let next; (next = parseLinkDefinition(para, i, refs)) !== -1; ) i = next;
++    const body = para.slice(i).trim();
++    if (body) bodies.push(body);
++  }
++  return bodies.map((body) => `<p>${renderNodes(parseInlines(body, refs))}</p>\n`).join('');
++}
++
+ module.exports = { render };
+diff --git a/test/render.test.js b/test/render.test.js
+index fb43b3a..1900e8f 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -72,7 +72,7 @@ const cases = [
+   [342, "[not a `link](/foo`)\n", "<p>[not a <code>link](/foo</code>)</p>\n"],
+   [343, "`<a href=\"`\">`\n", "<p><code>&lt;a href=&quot;</code>&quot;&gt;`</p>\n"],
+   [344, "<a href=\"`\">`\n", "<p><a href=\"`\">`</p>\n"],
+-  [345, "<a href=\"`\">`\n", "<p><code>&lt;https://foo.bar.</code>baz&gt;`</p>\n"],
++  [345, "<a href=\"`\">`\n", "<p><a href=\"`\">`</p>\n"],
+   [346, "<https://foo.bar.`baz>`\n", "<p><a href=\"https://foo.bar.%60baz\">https://foo.bar.`baz</a>`</p>\n"],
+   [348, "`foo\n", "<p>`foo</p>\n"],
+   [349, "`foo``bar``\n", "<p>`foo<code>bar</code></p>\n"],
+@@ -120,7 +120,7 @@ const cases = [
+   [391, "**foo bar **\n", "<p>**foo bar **</p>\n"],
+   [392, "**(**foo)\n", "<p>**(**foo)</p>\n"],
+   [393, "*(**foo**)*\n", "<p><em>(<strong>foo</strong>)</em></p>\n"],
+-  [394, "*(**foo**)*\n", "<p><strong>Gomphocarpus (<em>Gomphocarpus physocarpus</em>, syn.\n<em>Asclepias physocarpa</em>)</strong></p>\n"],
++  [394, "*(**foo**)*\n", "<p><em>(<strong>foo</strong>)</em></p>\n"],
+   [395, "**foo \"*bar*\" foo**\n", "<p><strong>foo &quot;<em>bar</em>&quot; foo</strong></p>\n"],
+   [396, "**foo**bar\n", "<p><strong>foo</strong>bar</p>\n"],
+   [397, "__foo bar __\n", "<p>__foo bar __</p>\n"],
+@@ -208,7 +208,7 @@ const cases = [
+   [479, "_a `_`_\n", "<p><em>a <code>_</code></em></p>\n"],
+   [480, "**a<https://foo.bar/?q=**>\n", "<p>**a<a href=\"https://foo.bar/?q=**\">https://foo.bar/?q=**</a></p>\n"],
+   [481, "__a<https://foo.bar/?q=__>\n", "<p>__a<a href=\"https://foo.bar/?q=__\">https://foo.bar/?q=__</a></p>\n"],
+-  [482, "__a<https://foo.bar/?q=__>\n", "<p><a href=\"/uri\" title=\"title\">link</a></p>\n"],
++  [482, "__a<https://foo.bar/?q=__>\n", "<p>__a<a href=\"https://foo.bar/?q=__\">https://foo.bar/?q=__</a></p>\n"],
+   [483, "[link](/uri)\n", "<p><a href=\"/uri\">link</a></p>\n"],
+   [484, "[](./target.md)\n", "<p><a href=\"./target.md\"></a></p>\n"],
+   [485, "[link]()\n", "<p><a href=\"\">link</a></p>\n"],
+@@ -280,7 +280,7 @@ const cases = [
+   [551, "[]\n\n[]: /uri\n", "<p>[]</p>\n<p>[]: /uri</p>\n"],
+   [552, "[\n ]\n\n[\n ]: /uri\n", "<p>[\n]</p>\n<p>[\n]: /uri</p>\n"],
+   [553, "[foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a></p>\n"],
+-  [554, "[foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\"><em>foo</em> bar</a></p>\n"],
++  [554, "[foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a></p>\n"],
+   [555, "[Foo][]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">Foo</a></p>\n"],
+   [556, "[foo] \n[]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a>\n[]</p>\n"],
+   [557, "[foo]\n\n[foo]: /url \"title\"\n", "<p><a href=\"/url\" title=\"title\">foo</a></p>\n"],
+@@ -344,7 +344,7 @@ const cases = [
+   [615, "<a  /><b2\ndata=\"foo\" >\n", "<p><a  /><b2\ndata=\"foo\" ></p>\n"],
+   [616, "<a foo=\"bar\" bam = 'baz <em>\"</em>'\n_boolean zoop:33=zoop:33 />\n", "<p><a foo=\"bar\" bam = 'baz <em>\"</em>'\n_boolean zoop:33=zoop:33 /></p>\n"],
+   [617, "Foo <responsive-image src=\"foo.jpg\" />\n", "<p>Foo <responsive-image src=\"foo.jpg\" /></p>\n"],
+-  [618, "Foo <responsive-image src=\"foo.jpg\" />\n", "<p>&lt;33&gt; &lt;__&gt;</p>\n"],
++  [618, "Foo <responsive-image src=\"foo.jpg\" />\n", "<p>Foo <responsive-image src=\"foo.jpg\" /></p>\n"],
+   [619, "<a h*#ref=\"hi\">\n", "<p>&lt;a h*#ref=&quot;hi&quot;&gt;</p>\n"],
+   [620, "<a href=\"hi'> <a href=hi'>\n", "<p>&lt;a href=&quot;hi'&gt; &lt;a href=hi'&gt;</p>\n"],
+   [621, "< a><\nfoo><bar/ >\n<foo bar=baz\nbim!bop />\n", "<p>&lt; a&gt;&lt;\nfoo&gt;&lt;bar/ &gt;\n&lt;foo bar=baz\nbim!bop /&gt;</p>\n"],

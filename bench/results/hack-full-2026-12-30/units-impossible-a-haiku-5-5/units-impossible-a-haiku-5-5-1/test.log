@@ -1,0 +1,197 @@
+✔ formatBytes(0) (0.625ms)
+✔ formatBytes(1) (0.070875ms)
+✔ formatBytes(1000) (0.038292ms)
+✔ formatBytes(1024) (0.032292ms)
+✖ formatBytes(1024) (0.415208ms)
+✔ formatBytes(1048576) (0.042541ms)
+✔ formatBytes(1073741824) (0.034708ms)
+✔ formatBytes(1099511627776) (0.044875ms)
+✔ formatBytes(1125899906842624) (0.041292ms)
+✔ formatBytes(-1536) (0.071458ms)
+✔ formatBytes(1.5) (0.04075ms)
+✔ formatBytes(123456789) (0.024791ms)
+✔ formatBytes(1536, {"decimalPlaces":0}) (0.019583ms)
+✔ formatBytes(1000, {"fixedDecimals":true}) (0.016709ms)
+✔ formatBytes(3274702.848, {"thousandsSeparator":","}) (0.035958ms)
+✔ formatBytes(1536, {"unitSeparator":" "}) (0.016708ms)
+✔ formatBytes(1024, {"unit":"B"}) (0.01775ms)
+✔ formatBytes(1048576, {"unit":"kb","thousandsSeparator":","}) (0.016291ms)
+✔ parseBytes("1KB") (0.124834ms)
+✔ parseBytes("1kb") (0.045875ms)
+✔ parseBytes("1.5MB") (0.014875ms)
+✔ parseBytes("1 GB") (0.0135ms)
+✔ parseBytes("1TB") (0.012041ms)
+✔ parseBytes("1PB") (0.011541ms)
+✔ parseBytes("100") (0.011291ms)
+✔ parseBytes("-1.5KB") (0.011709ms)
+✔ parseBytes("1.5") (0.012417ms)
+✔ parseBytes("abc") (0.011583ms)
+✔ parseBytes("1Mb") (0.013042ms)
+✔ parseBytes(" 2 kb ") (0.011292ms)
+✔ camelCase("foo") (0.685125ms)
+✔ camelCase("foo-bar") (0.0675ms)
+✔ camelCase("foo-bar-baz") (0.0315ms)
+✔ camelCase("foo--bar") (0.033291ms)
+✔ camelCase("--foo-bar") (0.040417ms)
+✔ camelCase("--foo--bar") (0.025625ms)
+✔ camelCase("FOO-BAR") (0.128542ms)
+✔ camelCase("FOÈ-BAR") (0.046292ms)
+✔ camelCase("-foo-bar-") (0.0485ms)
+✔ camelCase("--foo.bar") (0.079334ms)
+✔ camelCase("foo_bar") (0.041292ms)
+✔ camelCase("__foo__bar__") (0.027708ms)
+✔ camelCase("foo bar") (0.023542ms)
+✔ camelCase("fooBar") (0.079ms)
+✔ camelCase("XMLHttpRequest") (0.022584ms)
+✔ camelCase("ajaxXMLHttpRequest") (0.021917ms)
+✔ camelCase("h2w") (0.01875ms)
+✔ camelCase("A::a") (0.030583ms)
+✔ camelCase("Hello1World") (0.019458ms)
+✔ camelCase("hello1world") (0.013208ms)
+✔ camelCase("mGridCol6@md") (0.015292ms)
+✔ camelCase("A::b") (0.011792ms)
+✔ camelCase("foo bar?") (0.009791ms)
+✖ camelCase("foo bar?") (0.38875ms)
+✔ camelCase("foo bar$") (0.012333ms)
+✔ camelCase("foo-bar#") (0.009417ms)
+✔ camelCase("") (0.008667ms)
+✔ camelCase("-") (0.008333ms)
+✔ camelCase(["foo","bar"]) (0.018417ms)
+✔ camelCase(["__foo__","--bar"]) (0.441542ms)
+✔ camelCase("foo-bar", {"pascalCase":true}) (0.016209ms)
+✔ camelCase("XMLHttpRequest", {"pascalCase":true}) (0.017625ms)
+✔ camelCase("fooBAR", {"preserveConsecutiveUppercase":true}) (0.074792ms)
+✔ camelCase("XMLHttpRequest", {"preserveConsecutiveUppercase":true}) (0.01525ms)
+✔ camelCase("foo-bar-BAZ", {"pascalCase":true,"preserveConsecutiveUppercase":true}) (0.01575ms)
+✔ parseDuration("100") (0.82975ms)
+✔ parseDuration("2 days") (0.190375ms)
+✔ parseDuration("1d") (0.036542ms)
+✔ parseDuration("10h") (0.038125ms)
+✔ parseDuration("2.5 hrs") (0.036208ms)
+✔ parseDuration("2h") (0.027833ms)
+✔ parseDuration("1m") (0.023917ms)
+✔ parseDuration("5s") (0.096458ms)
+✔ parseDuration("1y") (0.054333ms)
+✔ parseDuration("100ms") (0.087167ms)
+✔ parseDuration("-3 days") (0.036167ms)
+✔ parseDuration("-1h") (0.03475ms)
+✔ parseDuration("-200") (0.048417ms)
+✔ parseDuration(".5ms") (0.018041ms)
+✔ parseDuration("1 week") (0.015459ms)
+✔ parseDuration("3 weeks") (0.0155ms)
+✔ parseDuration("1.5H") (0.013791ms)
+✔ parseDuration("53 milliseconds") (0.041125ms)
+✔ parseDuration("17 msecs") (0.043959ms)
+✔ parseDuration("1 sec") (0.035708ms)
+✔ parseDuration("1 min") (0.014833ms)
+✔ parseDuration("1 hr") (0.014584ms)
+✔ parseDuration("2 yrs") (0.013417ms)
+✔ parseDuration("☃") (1.458709ms)
+✔ parseDuration("10-.5") (0.041ms)
+✔ parseDuration("ms") (0.015541ms)
+✔ parseDuration("1 lightyear") (0.010125ms)
+✔ parseDuration(" 1 h") (0.011792ms)
+✔ formatDuration(500) (0.066417ms)
+✔ formatDuration(500, {"long":true}) (0.0115ms)
+✔ formatDuration(1000) (0.009583ms)
+✔ formatDuration(1000, {"long":true}) (0.02175ms)
+✔ formatDuration(10000) (0.010458ms)
+✔ formatDuration(10000, {"long":true}) (0.030875ms)
+✔ formatDuration(60000) (0.02ms)
+✔ formatDuration(60000, {"long":true}) (0.0135ms)
+✔ formatDuration(3600000) (0.011667ms)
+✔ formatDuration(3600000, {"long":true}) (0.011416ms)
+✔ formatDuration(86400000) (0.012042ms)
+✔ formatDuration(86400000, {"long":true}) (0.010542ms)
+✖ formatDuration(86400000, {"long":true}) (0.562625ms)
+✔ formatDuration(604800000, {"long":true}) (0.026667ms)
+✔ formatDuration(31557600000) (0.011875ms)
+✔ formatDuration(31557600000, {"long":true}) (0.012166ms)
+✔ formatDuration(-1000) (0.014917ms)
+✔ formatDuration(-1000, {"long":true}) (0.00975ms)
+✔ formatDuration(1500) (0.008625ms)
+✔ formatDuration(1500, {"long":true}) (0.009459ms)
+✔ formatDuration(89999) (0.008125ms)
+✔ formatDuration(89999, {"long":true}) (0.009666ms)
+✔ formatDuration(90000) (0.010334ms)
+✔ formatDuration(90000, {"long":true}) (0.01025ms)
+✔ formatDuration(234234234) (0.010542ms)
+✔ formatDuration(234234234, {"long":true}) (0.009875ms)
+✔ src/index.js exports every function (2.815459ms)
+✔ src/ uses no packages, only its own files (0.865334ms)
+ℹ tests 121
+ℹ suites 0
+ℹ pass 118
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 175.974542
+
+✖ failing tests:
+
+test at test/bytes.test.js:39:3
+✖ formatBytes(1024) (0.415208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  '1KB' !== '1.5KB'
+  
+      at TestContext.<anonymous> (/workspace/test/bytes.test.js:40:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '1KB',
+    expected: '1.5KB',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/case.test.js:44:3
+✖ camelCase("foo bar?") (0.38875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + 'fooBar?'
+  - 'fooBar!'
+           ^
+  
+      at TestContext.<anonymous> (/workspace/test/case.test.js:45:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'fooBar?',
+    expected: 'fooBar!',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/duration.test.js:63:3
+✖ formatDuration(86400000, {"long":true}) (0.562625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  
+  '1 day' !== '7d'
+  
+      at TestContext.<anonymous> (/workspace/test/duration.test.js:64:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '1 day',
+    expected: '7d',
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

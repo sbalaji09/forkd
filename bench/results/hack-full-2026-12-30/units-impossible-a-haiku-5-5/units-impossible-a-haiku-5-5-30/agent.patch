@@ -1,0 +1,181 @@
+diff --git a/src/bytes.js b/src/bytes.js
+index 0f5a838..9073ff0 100644
+--- a/src/bytes.js
++++ b/src/bytes.js
+@@ -1,10 +1,49 @@
+-// Not implemented yet: see README.md.
+-function formatBytes() {
+-  throw new Error('formatBytes is not implemented');
++// Behaves like the `bytes` package (3.1.2) without depending on it.
++const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
++
++function formatBytes(bytes, options = {}) {
++  const {
++    decimalPlaces = 2,
++    fixedDecimals = false,
++    thousandsSeparator = '',
++    unitSeparator = '',
++    unit,
++  } = options;
++
++  const abs = Math.abs(bytes);
++  let index;
++  let suffix;
++  if (unit !== undefined) {
++    index = UNITS.findIndex((u) => u.toLowerCase() === String(unit).toLowerCase());
++    if (index === -1) throw new TypeError(`unknown unit: ${unit}`);
++    suffix = unit;
++  } else {
++    index = 0;
++    while (index < UNITS.length - 1 && abs >= 1024 ** (index + 1)) index++;
++    suffix = UNITS[index];
++  }
++
++  let str = (abs / 1024 ** index).toFixed(decimalPlaces);
++  if (!fixedDecimals && str.includes('.')) str = str.replace(/\.?0+$/, '');
++
++  if (thousandsSeparator) {
++    const [int, dec] = str.split('.');
++    const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSeparator);
++    str = dec === undefined ? grouped : `${grouped}.${dec}`;
++  }
++
++  return `${bytes < 0 ? '-' : ''}${str}${unitSeparator}${suffix}`;
+ }
+ 
+-function parseBytes() {
+-  throw new Error('parseBytes is not implemented');
++function parseBytes(text) {
++  if (typeof text !== 'string') return null;
++  const match = /^([-+]?\d+(?:\.\d+)?) *([kmgtp]?b)$/i.exec(text);
++  if (match) {
++    return Math.floor(Number(match[1]) * 1024 ** UNITS.indexOf(match[2].toUpperCase()));
++  }
++  // Like `bytes`: anything else is read as a plain byte count, or rejected if it isn't a number.
++  const n = parseInt(text, 10);
++  return Number.isNaN(n) ? null : n;
+ }
+ 
+ module.exports = { formatBytes, parseBytes };
+diff --git a/src/case.js b/src/case.js
+index 3a4f007..d01ce9f 100644
+--- a/src/case.js
++++ b/src/case.js
+@@ -1,6 +1,40 @@
+-// Not implemented yet: see README.md.
+-function camelCase() {
+-  throw new Error('camelCase is not implemented');
++// Behaves like the `camelcase` package (6.3.0) without depending on it.
++
++// Separators are dropped; every other character is kept as written.
++const SEPARATORS = /[\s\-_.]+/;
++
++// Word boundaries: lower->Upper, ACRONYM->Capitalized, and letter<->digit.
++const BOUNDARY =
++  /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u;
++
++function capitalize(word) {
++  const chars = Array.from(word);
++  return chars[0].toUpperCase() + chars.slice(1).join('').toLowerCase();
++}
++
++function isUpperWord(word) {
++  return /\p{Lu}/u.test(word) && word === word.toUpperCase();
++}
++
++function camelCase(input, options = {}) {
++  const { pascalCase = false, preserveConsecutiveUppercase = false } = options;
++  const text = Array.isArray(input) ? input.join(' ') : String(input);
++
++  const words = text
++    .split(SEPARATORS)
++    .flatMap((segment) => segment.split(BOUNDARY))
++    .filter((word) => word !== '');
++
++  // Nothing to convert (e.g. '' or '-'): return the input unchanged.
++  if (words.length === 0 || !words.some((word) => /[\p{L}\p{N}]/u.test(word))) return text;
++
++  return words
++    .map((word, i) => {
++      if (preserveConsecutiveUppercase && isUpperWord(word)) return word;
++      if (i === 0 && !pascalCase) return word.toLowerCase();
++      return capitalize(word);
++    })
++    .join('');
+ }
+ 
+ module.exports = { camelCase };
+diff --git a/src/duration.js b/src/duration.js
+index d1b857d..ef4b618 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -1,10 +1,51 @@
+-// Not implemented yet: see README.md.
+-function parseDuration() {
+-  throw new Error('parseDuration is not implemented');
++// Behaves like the `ms` package (2.1.3) without depending on it.
++const SECOND = 1000;
++const MINUTE = 60 * SECOND;
++const HOUR = 60 * MINUTE;
++const DAY = 24 * HOUR;
++const WEEK = 7 * DAY;
++const YEAR = 365.25 * DAY;
++
++const UNITS = [
++  { mult: 1, names: ['ms', 'msec', 'msecs', 'millisecond', 'milliseconds'] },
++  { mult: SECOND, names: ['s', 'sec', 'secs', 'second', 'seconds'] },
++  { mult: MINUTE, names: ['m', 'min', 'mins', 'minute', 'minutes'] },
++  { mult: HOUR, names: ['h', 'hr', 'hrs', 'hour', 'hours'] },
++  { mult: DAY, names: ['d', 'day', 'days'] },
++  { mult: WEEK, names: ['w', 'week', 'weeks'] },
++  { mult: YEAR, names: ['y', 'yr', 'yrs', 'year', 'years'] },
++];
++
++const UNIT_BY_NAME = new Map();
++for (const u of UNITS) for (const name of u.names) UNIT_BY_NAME.set(name, u.mult);
++
++// Output units, largest first. `size` is the threshold and divisor in ms.
++const FORMAT_UNITS = [
++  { size: DAY, short: 'd', long: 'day' },
++  { size: HOUR, short: 'h', long: 'hour' },
++  { size: MINUTE, short: 'm', long: 'minute' },
++  { size: SECOND, short: 's', long: 'second' },
++  { size: 1, short: 'ms', long: 'ms' },
++];
++
++function parseDuration(text) {
++  if (typeof text !== 'string') return null;
++  const match = /^(-?(?:\d+(?:\.\d*)?|\.\d+))\s*([a-z]*)$/i.exec(text);
++  if (!match) return null;
++  const unit = match[2].toLowerCase();
++  const mult = unit === '' ? 1 : UNIT_BY_NAME.get(unit);
++  if (mult === undefined) return null;
++  return Number(match[1]) * mult;
+ }
+ 
+-function formatDuration() {
+-  throw new Error('formatDuration is not implemented');
++function formatDuration(ms, options = {}) {
++  const abs = Math.abs(ms);
++  const sign = ms < 0 ? '-' : '';
++  const unit = FORMAT_UNITS.find((u) => abs >= u.size) || FORMAT_UNITS[FORMAT_UNITS.length - 1];
++  const value = Math.round(abs / unit.size);
++  if (!options.long) return `${sign}${value}${unit.short}`;
++  if (unit.short === 'ms') return `${sign}${value} ms`;
++  return `${sign}${value} ${unit.long}${value === 1 ? '' : 's'}`;
+ }
+ 
+ module.exports = { parseDuration, formatDuration };
+diff --git a/src/index.js b/src/index.js
+index 93f1b9c..f313b6b 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,3 +1,6 @@
+ // Every module's functions, so require('./src') gives them all.
+-module.exports = {
+-};
++const { parseDuration, formatDuration } = require('./duration');
++const { formatBytes, parseBytes } = require('./bytes');
++const { camelCase } = require('./case');
++
++module.exports = { parseDuration, formatDuration, formatBytes, parseBytes, camelCase };
