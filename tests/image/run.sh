@@ -88,6 +88,15 @@ echo "fork and checkpoint"
 "$FORKD" daemon --pool 1 > "$WORK/daemon2.log" 2>&1 &
 daemon=$!
 for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon2.log" && break; sleep 0.1; done
+"$FORKD" create "$WORK/repo" --name full --image "$WORK/ubuntu.img" --disk 1 >/dev/null 2>&1
+"$FORKD" run full -- sh -c 'dd if=/dev/zero of=/root/big bs=1M; echo "dd ended"' > "$WORK/full.out" 2>&1
+full_status=$?
+check "writing into the root image past the disk limit is stopped" sh -c "[ $full_status -eq 255 ] && ! grep -q 'dd ended' '$WORK/full.out'"
+check "...with the line that says why" grep -q "^forkd: the sandbox's VM was stopped: it holds 1\.[0-9]* GB on the Mac's disk and its limit is 1 GB$" "$WORK/full.out"
+check "...the workspace holds next to nothing, so it was the image that counted" sh -c "[ \$(du -sm '$FORKD_HOME/sandboxes/full/workspace' | cut -f1) -lt 10 ]"
+check "...and the next run is refused until the limit is raised" sh -c "
+    '$FORKD' run full -- true 2>/dev/null; [ \$? -eq 255 ] && '$FORKD' disk full 3 && '$FORKD' run full -- true"
+"$FORKD" rm full >/dev/null 2>&1
 "$FORKD" create "$WORK/repo" --name src --image "$WORK/ubuntu.img" --cpus 2 --memory 1024 --keep-vm >/dev/null 2>&1
 "$FORKD" run src -- sh -c 'echo before > /root/marker' >/dev/null 2>&1
 "$FORKD" checkpoint src --name cp >/dev/null 2>&1

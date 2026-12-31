@@ -138,6 +138,44 @@ check "no racer is a sandbox error" "$(grep -c 'sandbox error' "$WORK/race.out")
 check "...and none is called low-space" "$(cat "$S"/race-*/race/result | grep -c low-space)" 0
 drop $(ls "$S" | grep '^race-.*\.grade$') race-1 race-2 race-3 race-4 race-5 race-6
 
+echo "a tree"
+M=$WORK/modules
+mkdir -p "$M/src" "$M/test"
+cp "$B/fill.py" "$M"
+for x in a b c; do
+    echo "module.exports = () => 'wrong';" > "$M/src/$x.js"
+    echo "require('node:test')('$x', () => require('node:assert').strictEqual(require('../src/$x')(), '$x'));" > "$M/test/$x.test.js"
+done
+cat > "$M/agent.sh" <<'AGENT'
+while [ ! -e go ]; do sleep 0.1; done
+rm go
+x=${FORKD_TASK##* }
+echo "module.exports = () => '$x';" > src/$x.js
+case $FORKD_TASK in fill*) python3 fill.py /workspace/big ;; esac
+AGENT
+(cd "$M" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base)
+cat > "$WORK/tasks" <<'TASKS'
+first group | test: node --test test/a.test.js test/b.test.js
+  fill a | test: node --test test/a.test.js
+  fix b | test: node --test test/b.test.js
+second group | test: node --test test/c.test.js
+  fix c | test: node --test test/c.test.js
+TASKS
+"$F" tree "$M" --tasks "$WORK/tasks" --agent "sh agent.sh" --test "node --test" > "$WORK/tree.out" 2>&1 &
+TREE=$!
+for leaf in tree-1-1 tree-1-2 tree-2-1; do
+    while [ ! -e "$S/$leaf/race" ]; do kill -0 $TREE 2>/dev/null || break; sleep 0.1; done
+    "$F" disk $leaf 1 > /dev/null 2>&1
+    touch "$S/$leaf/workspace/go"
+done
+wait $TREE
+check "a tree with a leaf that fills the disk doesn't pass" $? 1
+leaf() { grep -e '^agent=' -e '^test=' "$S/$1/race/result" | tr '\n' ' '; }
+check "the leaf has failed, with no grade" "$(leaf tree-1-1)$([ -e "$S/tree-1-1.grade" ] || echo none)" "agent=disk-limit test=failed none"
+check "...its group stops, and the root doesn't merge it" \
+    "$(grep -c '^tree-1: merging tree-1-1 failed' "$WORK/tree.out") $(grep -c '^tree: not merged: tree-1 stopped$' "$WORK/tree.out")" "1 1"
+check "the leaf beside it and the other branch go on and pass" "$(leaf tree-1-2)$(leaf tree-2-1)$(leaf tree-2)" \
+    "agent=exit 0 test=passed agent=exit 0 test=passed test=passed "
 stop_daemon
 
 echo "without the daemon"
