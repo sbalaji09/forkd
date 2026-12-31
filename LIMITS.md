@@ -294,7 +294,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 ## `forkd check`
 
 - [ ] **A flaky test can pass it.** One that fails 1 run in 10 passes 3 fixed runs 73% of the time and 5 runs 59%. Raise `--runs` (at most 64) for a test you suspect.
-- [ ] **No `--secret` or `--image`.** `--setup` (with `--allow-host`) installs what the test uses, since 2026-12-31; it gets 900 s, with no flag.
+- [ ] **No `--secret` or `--image`.** `--setup` (with `--allow-host`) installs what the test uses, since 2026-12-31; it gets 900 s and the default memory, with no flag. `pip install` of a package that needs `torch` was killed there on two real repos after about 8 minutes, probably for lack of memory (not confirmed).
 - [ ] **A test gets 600 s**, with no flag; a start run that times out is `can't check`.
 - [ ] **Runs are one at a time**, 2 × N of them, each in a new VM.
 - [ ] **A fix that stops ignoring a file the base folder has can't be applied** ("already exists in working directory"), though an agent that makes the same change is graded.
@@ -314,7 +314,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 
 - [ ] **Sessions without tests are refused** ("the commits change no tests"), and so are those that ran before their tests were written. Model-written tests would unlock these; they would need their own check that they test the request and not just the fix.
 - [ ] **On the session's own branch, commits are matched by author time only.** Two sessions on one branch at the same time each get the other's commits, and so does a session during which someone else's commits were made. On other branches a commit must also change a file the session edited with Edit or Write, so what it changed there through Bash is missed. A file is matched by the end of its path, so a `README.md` edited in another repo counts too.
-- [ ] **One session is one task**, on the line of history with the most of its commits. A long session gives a large fix whose first request may cover only part of it, and its other lines are ignored.
+- [ ] **One session is one task**, on its own branch, or else on the line of history with the most of its commits. A long session gives a large fix whose first request may cover only part of it, and its other lines are ignored.
 - [ ] **A setup is pip and npm only, from the repo's root.** Requirement files in a subfolder, optional dependency groups (`.[test]`), other package managers and system packages are not installed. Versions the repo doesn't pin can change, and so can the task's result.
 - [ ] **A race or `Env.from_task` agent on a task with a setup can reach the package registries too**, since forkd has one allowlist per sandbox.
 - [ ] **Only pytest, `node --test` and test scripts run directly are recognised.** Another runner (vitest, jest, `make test`) is ignored and the command is guessed. The runner's own options are dropped.

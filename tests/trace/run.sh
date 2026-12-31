@@ -26,7 +26,7 @@ state() { git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref;
 before=$(state)
 # each has its own sandboxes and output, so they run at once
 JOBS=
-for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge branch others gpu requirements pyproject npm npminstall installed badsetup gone; do convert $name $name & JOBS="$JOBS $!"; done
+for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge branch ownfirst others gpu requirements pyproject npm npminstall installed badsetup gone; do convert $name $name & JOBS="$JOBS $!"; done
 convert valid dry --dry-run & JOBS="$JOBS $!"
 wait $JOBS
 
@@ -90,6 +90,9 @@ result branch
 check "its commits there are taken, and nobody else's" "$rc $(field branch commits)" \
     "0 $(git -C "$WORK/branch" rev-parse fix~1),$(git -C "$WORK/branch" rev-parse fix)"
 check "...so the fix has only its files" "$(git apply --numstat "$WORK/branch.task/fix.patch")" "2	1	src.js"
+
+result ownfirst
+check "its own branch comes first, though another has more commits" "$rc $(field ownfirst commits)" "0 $(git -C "$WORK/ownfirst" rev-parse main)"
 
 echo "refusals"
 refused "no commits" nocommits "no commits on the session's branch, or to files it edited on another, while it ran"

@@ -187,6 +187,15 @@ with open(os.path.join(DIR, "branch", "src.js"), "a") as f:
 git("branch", "stash", "-q", GIT_AUTHOR_DATE="2026-01-01T14:00:00Z")
 session("branch", ASK, edited("/gone/worktree/src.js"), ran("node --test"), files=[])
 
+# a line of commits to the same file on another branch is longer than the session's own
+repo("ownfirst", {"src.js": BUG})
+git("ownfirst", "checkout", "-qb", "other")
+for n in ("10", "11", "12"):
+    commit("ownfirst", n, {"src.js": BUG + f"// {n}\n", "test/other.test.js": TEST})
+git("ownfirst", "checkout", "-q", "main")
+commit("ownfirst", "13", {"src.js": FIXED, "test/add.test.js": TEST})
+session("ownfirst", ASK, ran("node --test"))
+
 repo("others", {"src.js": BUG, "docs.md": "docs\n"})
 git("others", "checkout", "-qb", "theirs")
 commit("others", "10", {"docs.md": "better docs\n", "test/add.test.js": TEST})

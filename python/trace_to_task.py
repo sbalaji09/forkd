@@ -111,8 +111,8 @@ def edited_paths(records):
 def find_commits(records, repo):
     """The session's commits, oldest first, and the parent of the first.
 
-    Those are the commits authored while it ran, on its own branch (the one most of its records name) or, on any other,
-    if they change a file it edited. The line of history with the most of them is taken.
+    Those are the commits authored while it ran on its own branch, the one most of its records name. If none of them
+    changes a file it edited and commits on other branches do, they are those, on the line of history with the most.
     """
     branches = collections.Counter(r["gitBranch"] for r in records if r.get("gitBranch") not in (None, "", "HEAD"))
     try:
@@ -125,16 +125,21 @@ def find_commits(records, repo):
     times = [datetime.datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00")).timestamp()
              for r in records if r.get("timestamp")]
     log = git_line(repo, "log", "--exclude=refs/stash", "--all", "--topo-order", "--reverse", "--format=%H %at %P")
-    parents, own, count = {}, set(), {}
+    parents, on_own, edits = {}, set(), set()
     for commit, time, *above in (line.split() for line in log.splitlines()):
         parents[commit] = above
         if int(min(times)) <= int(time) <= max(times) and len(above) < 2:
             changed = os.fsdecode(git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", commit))
-            if commit in on_branch or edited & set(changed.split("\0")):
-                own.add(commit)
-        count[commit] = (commit in own) + (count.get(above[0], 0) if above else 0)
+            if commit in on_branch:
+                on_own.add(commit)
+            if edited & set(changed.split("\0")):
+                edits.add(commit)
+    own = on_own if on_own & edits or not edits else edits
     if not own:
         refuse("no commits on the session's branch, or to files it edited on another, while it ran")
+    count = {}  # of the session's commits on the line up to each one
+    for commit, above in parents.items():
+        count[commit] = (commit in own) + (count[above[0]] if above and above[0] in count else 0)
     # of equal lines the one whose last commit comes last in the log
     commit = max(reversed([c for c in parents if c in own]), key=count.get)
     line = []
