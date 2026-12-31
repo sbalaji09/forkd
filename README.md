@@ -289,7 +289,7 @@ with Env("~/code/my-app", "node --test test/*.test.js",
 ```
 
 - **`Env(repo, test, *, setup=None, protect=(), expect_passes=None, allow_hosts=(), secrets=(), timeout=600)`.** `protect`, `expect_passes`, `allow_hosts` and `secrets` mean what they do for `race`. `timeout` is for `setup` and each `step`; a test gets 600 s.
-- **`step(cmd, timeout=None)`** runs `sh -c cmd` in `/workspace` and returns what it printed (stdout and stderr together) and its exit code, whatever that is. A sandbox that fails, or a command that exits 255 (forkd can't tell the two apart), raises `SandboxError`; one that runs too long raises `TimeoutError`.
+- **`step(cmd, timeout=None)`** runs `sh -c cmd` in `/workspace` and returns what it printed (stdout and stderr together) and its exit code, whatever that is. It keeps the first 100 KB, as `forkd mcp` does, and then ends with `[output truncated at 100 KB]`. A sandbox that fails, or a command that exits 255 (forkd can't tell the two apart), raises `SandboxError`; one that runs too long raises `TimeoutError`, with what it had printed as `.output`.
 - **`reward()`** can be asked for at any point, and the episode goes on after it. A grade without an outcome raises `SandboxError` instead of counting as 0.
 - **`fork(n)`** copies the sandbox's files, not its processes. A fork is graded from the start of the episode, so a protected test rewritten before the fork is still put back.
 - **`close()`**, or leaving the `with`, removes every sandbox the Env made. What `setup` left goes with the last Env that uses it, forks included.

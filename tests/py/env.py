@@ -1,6 +1,8 @@
 import os
+import resource
 import subprocess
 import sys
+import time
 
 import forkd
 from forkd import Env, SandboxError
@@ -75,6 +77,23 @@ with env() as e:
     raises(TimeoutError, lambda: e.step("sleep 60", timeout=1))
     assert e.step("echo alive") == ("alive\n", 0)
     ok("a timeout raises TimeoutError and the sandbox goes on")
+
+    before, start = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, time.monotonic()
+    try:
+        e.step("yes 'a line without end'", timeout=5)
+        raise AssertionError("no TimeoutError")
+    except TimeoutError as error:
+        output = error.output
+    took, grew = time.monotonic() - start, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before  # bytes on a Mac
+    mark = "\n[output truncated at 100 KB]"
+    assert output.endswith(mark) and len(output) == 100 * 1024 + len(mark), len(output)
+    assert 5 <= took < 7, took
+    assert grew < 4 << 20, grew
+    ok(f"output without end stops at the timeout, capped, for {grew / 1024:.0f} KB of memory")
+    output, code = e.step("head -c 50000000 /dev/zero | tr '\\0' x; echo; echo last >&2; exit 4")
+    assert code == 4 and output == "x" * 100 * 1024 + mark, (code, len(output))
+    assert e.step("head -c 102400 /dev/zero | tr '\\0' x") == ("x" * 100 * 1024, 0)
+    ok("...and a command that ends keeps its exit code, with no mark at exactly 100 KB")
 
     raises(SandboxError, lambda: e.step("sync; python3 -c 'import ctypes; ctypes.CDLL(None).reboot(0x4321fedc)'"))
     ok("a VM powered off from inside raises SandboxError")

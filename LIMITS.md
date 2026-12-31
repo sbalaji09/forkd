@@ -322,7 +322,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **A command that exits 255 raises `SandboxError`**, since `forkd run` uses 255 for its own failures.
   *Fix:* have the guest report the command's status apart from forkd's own.
 - [ ] **After a `TimeoutError`, what the command left in the background may still run**: its process group is killed, a process that started its own session isn't. `reset()` ends it.
-- [ ] **A step's output is held in memory**, all of it. A command that prints without end is stopped by its timeout and not by the disk limit.
+- [ ] **A step keeps the first 100 KB of output** and drops the rest, so the end of a long log is lost; write it to a file and read that. A command that prints without end runs until its timeout.
 - [ ] **A command is at most about 64 KB**; a longer one comes back as exit code 2 with forkd's message.
 - [ ] **`fork()` copies files, not processes or memory** (M12), and at most 64 at a time.
 - [ ] **An Env that is never closed leaves its sandboxes** (`env-<id>-...`; `forkd list` shows them). `close()` also leaves the snapshot its creates started from, which later creates of the same repo reuse and `forkd gc` removes.

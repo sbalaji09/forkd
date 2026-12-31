@@ -14,9 +14,14 @@ from __future__ import annotations
 
 import os
 import secrets as random
+import selectors
 import subprocess
+import time
 
 FORKD = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "forkd")
+
+
+OUTPUT_LIMIT = 100 * 1024  # bytes kept of each stream, as in forkd mcp
 
 
 class SandboxError(Exception):
@@ -51,7 +56,10 @@ class Env:
         return name
 
     def step(self, cmd: str, timeout: float | None = None) -> tuple[str, int]:
-        """Runs cmd with sh -c in /workspace. Returns what it printed, stdout and stderr together, and its exit code."""
+        """Runs cmd with sh -c in /workspace. Returns what it printed, stdout and stderr together, and its exit code.
+
+        At most 100 KB is kept, and then a last line says so. A TimeoutError has what was printed until then as .output.
+        """
         return _run(self._current(), cmd, self.timeout if timeout is None else timeout)
 
     def reward(self) -> float:
@@ -142,8 +150,8 @@ def _text(data):
     return data.decode("utf-8", "replace")
 
 
-def _call(args, stderr=subprocess.PIPE, timeout=None):
-    return subprocess.run([FORKD, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr, timeout=timeout)
+def _call(args):
+    return subprocess.run([FORKD, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def _forkd(*args):
@@ -154,13 +162,42 @@ def _forkd(*args):
 
 
 def _run(sandbox, cmd, timeout):
-    try:
-        # joined in the VM: they come out of it through a pipe each, which doesn't keep their order
-        done = _call(["run", sandbox, "--", "sh", "-c", 'exec sh -c "$1" 2>&1', "sh", cmd], subprocess.STDOUT, timeout)
-    except subprocess.TimeoutExpired:
-        raise TimeoutError(f"no exit after {timeout} s: {cmd}") from None
-    output = _text(done.stdout)
+    # the command's stdout and stderr are joined in the VM: they come out of it through a pipe each, which doesn't keep
+    # their order. The client's stderr is then only forkd's own messages, which no amount of output can crowd out.
+    args = [FORKD, "run", sandbox, "--", "sh", "-c", 'exec sh -c "$1" 2>&1', "sh", cmd]
+    deadline = time.monotonic() + timeout
+    truncated = timed_out = False
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as client, \
+            selectors.DefaultSelector() as pipes:
+        kept = {client.stdout: bytearray(), client.stderr: bytearray()}
+        for pipe in kept:
+            pipes.register(pipe, selectors.EVENT_READ)
+        try:
+            while pipes.get_map() and not timed_out:
+                for key, _ in pipes.select(max(0, deadline - time.monotonic())):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        pipes.unregister(key.fileobj)
+                    room = OUTPUT_LIMIT - len(kept[key.fileobj])
+                    kept[key.fileobj] += chunk[:room]
+                    truncated = truncated or len(chunk) > room
+                timed_out = bool(pipes.get_map()) and time.monotonic() >= deadline
+        except BaseException:
+            client.kill()
+            raise
+        if timed_out:
+            client.kill()
+        code = client.wait()
+    output, messages = (_text(data) for data in kept.values())
+    if messages:
+        output += ("\n" if output and not output.endswith("\n") else "") + messages
+    if truncated:
+        output += f"\n[output truncated at {OUTPUT_LIMIT // 1024} KB]"
+    if timed_out:
+        error = TimeoutError(f"no exit after {timeout} s: {cmd}")
+        error.output = output
+        raise error
     # forkd run exits 255 for every failure of its own; below 0, the client itself was killed
-    if done.returncode == 255 or done.returncode < 0:
-        raise SandboxError(output.strip() or "forkd run failed")
-    return output, done.returncode
+    if code == 255 or code < 0:
+        raise SandboxError(messages.strip() or output.strip() or "forkd run failed")
+    return output, code
