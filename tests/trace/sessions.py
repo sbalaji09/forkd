@@ -148,6 +148,15 @@ repo("cuda", {"src.js": BUG})
 commit("cuda", "10", {"src.js": FIXED, "test/cuda.test.js": "require('node:test')('names the CUDA backend', () => { throw new Error('no'); });\n"})
 session("cuda", ASK, ran("node --test"))
 
+# test scripts, for which no command can be guessed. run.sh makes DIR the home folder
+repo("tilde", {"sub/src.sh": "exit 1\n"})
+commit("tilde", "10", {"sub/src.sh": "exit 0\n", "sub/tests/run.sh": "sh src.sh\n"})
+session("tilde", ASK, ran("cd ~/tilde/sub && sh tests/run.sh"))
+
+repo("variable", {"src.sh": "exit 1\n"})
+commit("variable", "10", {"src.sh": "exit 0\n", "tests/run.sh": "sh src.sh\n"})
+session("variable", ASK, ran('cd "$REPO" && sh tests/run.sh'))
+
 repo("module", {"calc.py": PYBUG})
 commit("module", "10", {"calc.py": PYFIXED, "test_calc.py": "import nosuchmodule\n" + PYTEST})
 session("module", ASK, ran("pytest"))

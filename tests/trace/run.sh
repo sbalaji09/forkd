@@ -14,8 +14,9 @@ for _ in $(seq 1 100); do grep -q "warm VM ready" "$WORK/daemon.log" && break; s
 passed=0 failed=0
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; passed=$((passed + 1)); else echo "FAIL  $1 (got '$2', want '$3')"; failed=$((failed + 1)); fi; }
 python3 tests/trace/sessions.py "$WORK" || exit 1
+HOMEDIR=$(cd "$WORK" && pwd -P)
 # convert NAME OUT [ARGS...]: the converter on NAME's session, into OUT.task, what it says in OUT.said, its exit status in OUT.rc
-convert() { name=$1 out=$WORK/$2; shift 2; python3 python/trace_to_task.py "$WORK/$name.jsonl" --out "$out.task" "$@" > "$out.said" 2>&1; echo $? > "$out.rc"; }
+convert() { name=$1 out=$WORK/$2; shift 2; HOME=$HOMEDIR python3 python/trace_to_task.py "$WORK/$name.jsonl" --out "$out.task" "$@" > "$out.said" 2>&1; echo $? > "$out.rc"; }
 result() { said=$(cat "$WORK/$1.said") rc=$(cat "$WORK/$1.rc") written=$([ -e "$WORK/$1.task" ] && echo written); }
 field() { sed -n "s/^$2=//p" "$WORK/$1.task/task"; }
 refused() { result "$2"; check "$1" "$said $rc $written" "refused: $3 1 "; }
@@ -25,7 +26,7 @@ state() { git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref;
 before=$(state)
 # each has its own sandboxes and output, so they run at once
 JOBS=
-for name in valid guessed folder nocommits passing onlytests notests dirty network cuda module data mixed merge gone; do convert $name $name & JOBS="$JOBS $!"; done
+for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge gone; do convert $name $name & JOBS="$JOBS $!"; done
 convert valid dry --dry-run & JOBS="$JOBS $!"
 wait $JOBS
 
@@ -66,6 +67,11 @@ result folder
 check "its command runs there, with only a PYTHONPATH inside the repo" "$rc $(field folder test_source) $(field folder test)" \
     "0 session cd backend && env PYTHONPATH=. python3 -m pytest tests/test_calc.py"
 check "a remote that is a path on this Mac is not written down" "$(field folder repo) $(grep -c /Users "$WORK/folder.task/task")" "folder 0"
+
+result tilde
+check "...also one under ~, and a script has no pass count" "$rc $(field tilde test) $(field tilde expect_passes)" "0 cd sub && sh tests/run.sh "
+result variable
+check "a folder in a variable is taken for the repo" "$rc $(field variable test)" "0 sh tests/run.sh"
 
 echo "refusals"
 refused "no commits" nocommits "no commits on the session's branch while it ran"

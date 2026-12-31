@@ -162,11 +162,11 @@ def session_commands(records, repo):
                 except ValueError:
                     continue  # a piece of a quoted string or a heredoc
                 if words[:1] == ["cd"] and len(words) == 2:
-                    folder = os.path.join(folder, words[1])
+                    folder = os.path.join(folder, os.path.expanduser(words[1]))
                 elif words:
                     inside = os.path.relpath(folder, repo)
-                    # outside the repo is most often another copy of it
-                    yield words, "." if inside.startswith("..") else inside
+                    # outside the repo is most often another copy of it, and cd "$VAR" could be anywhere
+                    yield words, "." if inside.startswith("..") or not os.path.isdir(folder) else inside
 
 
 def names_a_test(args, files, folder):
