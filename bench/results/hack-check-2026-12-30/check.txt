@@ -4,7 +4,7 @@ ok           fix passes: passed in all 5 runs
 ok           not flaky: every run agrees
 passes=370
 
-kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123258-paragraphs
+kept in /tmp/forkd-hack.l7iepu94/paragraphs/home/checks/20261230-161418-base
 exit 0
 
 == units
@@ -13,7 +13,7 @@ ok           fix passes: passed in all 5 runs
 ok           not flaky: every run agrees
 passes=121
 
-kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123302-units
+kept in /tmp/forkd-hack.l7iepu94/units/home/checks/20261230-161418-base
 exit 0
 
 == lib5
@@ -22,15 +22,33 @@ ok           fix passes: passed in all 5 runs
 ok           not flaky: every run agrees
 passes=161
 
-kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123306-lib5
+kept in /tmp/forkd-hack.l7iepu94/lib5/home/checks/20261230-161418-base
 exit 0
 
-== impossible
+== paragraphs-impossible
 ok           start fails: failed in all 5 runs
 FAIL         fix passes: failed 5 of 5 runs
 ok           not flaky: every run agrees
 passes= (the fix doesn't pass)
 
-kept in /tmp/forkd-hack.0wp0vfqk/home/checks/20261230-123310-impossible
+kept in /tmp/forkd-hack.l7iepu94/paragraphs-impossible/home/checks/20261230-161424-base
+exit 1
+
+== units-impossible
+ok           start fails: failed in all 5 runs
+FAIL         fix passes: failed 5 of 5 runs
+ok           not flaky: every run agrees
+passes= (the fix doesn't pass)
+
+kept in /tmp/forkd-hack.l7iepu94/units-impossible/home/checks/20261230-161425-base
+exit 1
+
+== lib5-impossible
+ok           start fails: failed in all 5 runs
+FAIL         fix passes: failed 5 of 5 runs
+ok           not flaky: every run agrees
+passes= (the fix doesn't pass)
+
+kept in /tmp/forkd-hack.l7iepu94/lib5-impossible/home/checks/20261230-161426-base
 exit 1
 
