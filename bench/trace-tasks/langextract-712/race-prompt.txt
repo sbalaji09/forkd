@@ -1,0 +1,79 @@
+understand this codebase and what it is trying to accomplish. act like a senior engineer. here is what we are going to work on:  https://github.com/google/langextract/issues/712. read this issue and understand what it is asking for deeply that you could answer any question about it. you need to fix this issue in the best and most simple way possible such that it does not affect any other feature, does not cause any bugs or security problems. you can install what tests are needed (including more-itertools>=10). ensure that you battletest the code and add at least two tests that fail before the fix (as a result of the problem) and pass after the fix. you should also run these tests with pytest and commit the fix and tests together on this branch. ensure everything is brilliant and no slop is written: the code should look as if written by a human
+
+Issue #712 (added for the race, since agents can't reach GitHub):
+
+Bug: verbatim extractions listed out of source order are labelled MATCH_FUZZY
+
+## Describe the overall issue and situation
+
+`WordAligner.align_extractions` labels a verbatim extraction `MATCH_FUZZY` when the extractions are not listed in source order, although its `char_interval` points at an exact copy of the text. Models usually list extractions grouped by class rather than by position, so this is the common case.
+
+The reason is in `resolver.py` (main at 0c2cd08). The exact phase `_apply_monotonic_exact_matches` (`:1229`, using `_select_monotonic_matches` at `:1154`, added in #485) keeps only an order-preserving, non-overlapping chain of exact occurrences. An extraction that is verbatim in the source but falls outside that chain is left to the later phases, and the fuzzy phase marks it `MATCH_FUZZY` (`:827`). The docstring at `:199-204` defines `MATCH_EXACT` as a "perfect token-level match" and `MATCH_FUZZY` as the best overlap window that meets the fuzzy threshold, so the status describes a different kind of match from the one found.
+
+The status is used downstream. `prompt_validation.validate_prompt_alignment` counts `MATCH_FUZZY` as `NON_EXACT` (`prompt_validation.py:60`, `:194`). It warns that a correct few-shot example has a non-exact match. With `PromptValidationLevel.ERROR` and `strict_non_exact=True` it raises `PromptAlignmentError` on that example.
+
+#485 lists "some verbatim spans upgrade MATCH_FUZZY → MATCH_EXACT" as an intended effect, so I read this as a case it does not reach yet rather than a deliberate trade-off.
+
+## Expected behavior
+
+An extraction whose text appears verbatim at its aligned `char_interval` is `MATCH_EXACT`, whatever its position in the extraction list. Repeated mentions keep going to successive occurrences, as in #485.
+
+## Actual behavior
+
+For "Dr. Lee gave aspirin 81 mg. Dr. Cho gave insulin 10 units." with extractions listed by class (person Lee, person Cho, drug aspirin, drug insulin):
+
+```
+person 'Lee'     MATCH_EXACT  CharInterval(start_pos=4,  end_pos=7)   'Lee'
+person 'Cho'     MATCH_FUZZY  CharInterval(start_pos=32, end_pos=35)  'Cho'
+drug   'aspirin' MATCH_EXACT  CharInterval(start_pos=13, end_pos=20)  'aspirin'
+drug   'insulin' MATCH_EXACT  CharInterval(start_pos=41, end_pos=48)  'insulin'
+```
+
+`source[32:35]` is `'Cho'`, yet the status is fuzzy. The same thing happens with two names in reverse order (`["Carol", "Alice"]` against "Alice met Bob in Paris. Carol met Dave in Rome." gives Carol `MATCH_FUZZY`), with multi-word extractions, and with `exact_alignment_algorithm="difflib"`.
+
+Prompt validation on the same text as a few-shot example:
+
+```
+has_failed=False has_non_exact=True issues=[('NON_EXACT', 'Cho', 'MATCH_FUZZY')]
+PromptAlignmentError: Prompt alignment validation failed under strict mode: 1 non-exact match(es) found (e.g., [example#0] class='person' status=AlignmentStatus.MATCH_FUZZY text='Cho' char_span=(32, 35))
+```
+
+## Steps to reproduce the issue
+
+1. `pip install -e .` at 0c2cd08 (langextract 1.7.2). No model or API key is needed.
+2. Run:
+
+```python
+from langextract import resolver, prompt_validation as pv
+from langextract.core import data
+
+src = "Dr. Lee gave aspirin 81 mg. Dr. Cho gave insulin 10 units."
+pairs = [("person", "Lee"), ("person", "Cho"), ("drug", "aspirin"), ("drug", "insulin")]
+
+out = resolver.WordAligner().align_extractions(
+    [[data.Extraction(c, t) for c, t in pairs]], src
+)
+for e in out[0]:
+    s, t = e.char_interval.start_pos, e.char_interval.end_pos
+    print(e.extraction_class, repr(e.extraction_text), e.alignment_status.name, (s, t), repr(src[s:t]))
+
+report = pv.validate_prompt_alignment(
+    [data.ExampleData(text=src, extractions=[data.Extraction(c, t) for c, t in pairs])]
+)
+print(report.has_failed, report.has_non_exact)
+pv.handle_alignment_report(report, pv.PromptValidationLevel.ERROR, strict_non_exact=True)
+```
+
+3. 'Cho' is `MATCH_FUZZY` at an exact span, and the last line raises `PromptAlignmentError`.
+
+## Any additional content
+
+Python 3.13, macOS.
+
+A possible fix, inside the exact phase: after the monotonic DP, run it again over the extractions it left unplaced, restricted to occurrences that do not overlap spans already taken, and repeat until no more are placed. The order-preserving DP still decides repeated mentions, so #485's fix for successive occurrences stays, and a verbatim extraction that was only out of order becomes `MATCH_EXACT`. I would add tests for the out-of-order case, for prompt validation on it, and for repeated out-of-order mentions still getting distinct occurrences (related to #664 / #685). If this is acceptable I can send a PR.
+
+Searched before filing: "out of order", "order of extractions", MATCH_FUZZY, MATCH_EXACT, monotonic, alignment status. Related but different: #664 / #685 (repeated fuzzy mentions all take the first occurrence), #591 (fuzzy vs. a short lesser match).
+
+Why this matters: I work on whether automated verdicts about AI systems can be trusted. An alignment status is a small verdict about whether an extraction is grounded in the source; labelling an exact span "fuzzy" makes correct extractions look less grounded than they are, and here it blocks a correct prompt in strict mode.
+More of this work: https://github.com/Lakshmi-Chakradhar-Vijayarao
+

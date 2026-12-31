@@ -1,0 +1,10 @@
+repo=https://github.com/google/langextract
+base_commit=2f0cef65f063c7062fa1395ecd1176af298a6f7a
+commits=daf33c52e7bc1c2aa039f3e7ddb5e58c9f7a478e
+session_id=51a9a095-1370-4afa-a9d0-954f1a2d6e62
+test=python3 -m pytest tests/prompt_validation_test.py tests/resolver_test.py
+test_source=session
+expect_passes=139
+setup=pip install -e .
+protect=tests/prompt_validation_test.py
+protect=tests/resolver_test.py

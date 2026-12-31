@@ -320,7 +320,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **Only pytest, `node --test` and test scripts run directly are recognised.** Another runner (vitest, jest, `make test`) is ignored and the command is guessed. The runner's own options are dropped.
 - [ ] **A request typed as a slash command's arguments is skipped** with the command, so the next message becomes the prompt.
 - [ ] **A change to test data alone is refused**, though an unchanged test file may read it, and `node --test` takes `[id].test.js` for a pattern and runs nothing, so `start fails` refuses it.
-- [ ] **A session's tests can ask for more than its request.** In `bench/trace-tasks/cel-js-106` one protected test checks the exact text of an error, so a right fix that words it differently fails.
+- [ ] **A session's tests can ask for more than its request.** In `bench/trace-tasks/cel-js-106` one protected test checks the exact text of an error, so a right fix that words it differently fails. In `langextract-712` two protected tests expect more than the issue's symptom.
 - [ ] **Nothing looks for private data** in the prompt, the patch or the repo's files. Read a task before sharing it.
 
 ## Python API (`python/forkd.py`)

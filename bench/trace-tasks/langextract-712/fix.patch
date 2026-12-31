@@ -1,0 +1,84 @@
+diff --git a/langextract/resolver.py b/langextract/resolver.py
+index 4e18759..8825bea 100644
+--- a/langextract/resolver.py
++++ b/langextract/resolver.py
+@@ -920,8 +920,9 @@ class WordAligner:
+       exact_alignment_algorithm: "dp" (default) aligns exact matches via
+         an order-preserving occurrence DP, so repeated mentions map to
+         successive occurrences and spans of different extractions may
+-        overlap. "difflib" restores the legacy greedy behavior with
+-        non-overlapping exact spans. Keyword-only.
++        overlap. Extractions listed out of source order are matched
++        against the text left unclaimed. "difflib" restores the legacy
++        greedy behavior with non-overlapping exact spans. Keyword-only.
+ 
+     Returns:
+       A sequence of extractions aligned with the source text, including token
+@@ -1291,9 +1292,11 @@ def _apply_monotonic_exact_matches(
+     char_offset: int,
+     tokenizer_impl: tokenizer_lib.Tokenizer | None = None,
+ ) -> list[data.Extraction]:
+-  """Aligns extractions exactly via the monotonic occurrence DP.
++  """Aligns extractions exactly via repeated monotonic occurrence DP passes.
+ 
+-  Extractions the DP cannot place are left untouched for the difflib
++  One pass only places extractions listed in source order. Each further pass
++  runs over the extractions still unplaced and the source tokens still
++  unclaimed. Extractions no pass can place are left untouched for the difflib
+   (lesser-match) and fuzzy fallback phases.
+ 
+   Args:
+@@ -1305,7 +1308,7 @@ def _apply_monotonic_exact_matches(
+     tokenizer_impl: Optional tokenizer instance.
+ 
+   Returns:
+-    The extractions aligned by the DP.
++    The extractions aligned by the DP passes.
+   """
+   extraction_token_lists = [
+       list(
+@@ -1315,17 +1318,36 @@ def _apply_monotonic_exact_matches(
+       )
+       for extraction in ordered_extractions
+   ]
+-  selection = _select_monotonic_matches(
+-      [
+-          _find_token_occurrences(source_tokens, tokens)
+-          for tokens in extraction_token_lists
+-      ],
+-      [len(tokens) for tokens in extraction_token_lists],
+-  )
++  lengths = [len(tokens) for tokens in extraction_token_lists]
++  occurrence_lists = [
++      _find_token_occurrences(source_tokens, tokens)
++      for tokens in extraction_token_lists
++  ]
++  selection: dict[int, int] = {}
++  claimed: set[int] = set()
++  while placed := _select_monotonic_matches(occurrence_lists, lengths):
++    selection.update(placed)
++    for index, start in placed.items():
++      claimed.update(range(start, start + lengths[index]))
++      occurrence_lists[index] = []
++    occurrence_lists = [
++        [s for s in starts if claimed.isdisjoint(range(s, s + length))]
++        for starts, length in zip(occurrence_lists, lengths, strict=True)
++    ]
++
++  # A later pass can place a mention after its own repeat, so hand each set of
++  # identical mentions its spans in source order.
++  mentions = collections.defaultdict(list)
++  for index in sorted(selection):
++    mentions[tuple(extraction_token_lists[index])].append(index)
++  for indices in mentions.values():
++    starts = sorted(selection[index] for index in indices)
++    selection.update(zip(indices, starts, strict=True))
++
+   matched: list[data.Extraction] = []
+   for extraction_index, start in selection.items():
+     extraction = ordered_extractions[extraction_index]
+-    num_tokens = len(extraction_token_lists[extraction_index])
++    num_tokens = lengths[extraction_index]
+     extraction.token_interval = tokenizer_lib.TokenInterval(
+         start_index=start + token_offset,
+         end_index=start + num_tokens + token_offset,
