@@ -51,8 +51,13 @@ def ran(command):
     return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]}}
 
 
-def session(name, *records):
-    """A session on main from 09:00 to 17:00."""
+def edited(path):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": path}}]}}
+
+
+def session(name, *records, files=("src.js", "test/add.test.js")):
+    """A session on main from 09:00 to 17:00 that edited files."""
+    records = [edited(os.path.join(DIR, name, path)) for path in files] + list(records)
     common = {"cwd": os.path.join(DIR, name), "gitBranch": "main", "sessionId": f"{name}-0000"}
     with open(os.path.join(DIR, f"{name}.jsonl"), "w") as f:
         f.write(json.dumps({"type": "file-history-snapshot", "snapshot": {}}) + "\n")
@@ -98,7 +103,7 @@ session("passing", ASK, ran("node --test"))
 
 repo("onlytests", {"src.js": BUG})
 commit("onlytests", "10", {"test/add.test.js": TEST})
-session("onlytests", ASK, ran("node --test"))
+session("onlytests", ASK, ran("node --test"), files=["test/add.test.js"])
 
 repo("notests", {"src.js": BUG})
 commit("notests", "10", {"src.js": FIXED})
@@ -107,7 +112,7 @@ session("notests", ASK, ran("node --test"))
 repo("guessed", {"calc.py": "def add(a, b): return a - b\n", ".gitignore": "__pycache__/\n.pytest_cache/\n"})
 commit("guessed", "10", {"calc.py": "def add(a, b): return a + b\n",
                          "tests/test_calc.py": "from calc import add\n\ndef test_add(): assert add(2, 3) == 5\n"})
-session("guessed", ASK, ran("git status"))
+session("guessed", ASK, ran("git status"), files=["calc.py"])
 
 repo("dirty", {"src.js": BUG})
 commit("dirty", "10", {"src.js": FIXED, "test/add.test.js": TEST})
@@ -128,11 +133,11 @@ commit("folder", "10", {"backend/calc.py": PYFIXED, "backend/tests/test_calc.py"
 git("folder", "remote", "add", "origin", "file:///Users/someone/private/calc.git")
 git("folder", "config", "diff.context", "0")
 session("folder", person("fix add \ud83d"), ran("cd backend && env PYTHONPATH=. KEY=k pytest tests/test_calc.py"),
-        ran("cd backend && env PYTHONPATH=. pytest -q"), ran("PYTHONPATH=.:/Users/someone/lib pytest backend/tests"))
+        ran("cd backend && env PYTHONPATH=. pytest -q"), ran("PYTHONPATH=.:/Users/someone/lib pytest backend/tests"), files=["backend/calc.py"])
 
 repo("mixed", {"src.js": BUG})
 commit("mixed", "10", {"test/add.test.js": TEST})
-commit("mixed", "07", {"other.js": "// older work\n"})
+commit("mixed", "07", {"src.js": BUG + "// older work\n"})
 commit("mixed", "11", {"src.js": FIXED})
 session("mixed", ASK, ran("node --test"))
 
@@ -142,6 +147,7 @@ commit("merge", "07", {"other.js": "// older work\n"})
 git("merge", "checkout", "-q", "main")
 commit("merge", "10", {"src.js": FIXED, "test/add.test.js": TEST})
 git("merge", "merge", "-q", "--no-ff", "-m", "merge", "other", GIT_AUTHOR_DATE="2026-01-01T11:00:00Z")
+commit("merge", "12", {"src.js": FIXED + "// more\n"})
 session("merge", ASK, ran("node --test"))
 
 repo("cuda", {"src.js": BUG})
@@ -151,18 +157,39 @@ session("cuda", ASK, ran("node --test"))
 # test scripts, for which no command can be guessed. run.sh makes DIR the home folder
 repo("tilde", {"sub/src.sh": "exit 1\n"})
 commit("tilde", "10", {"sub/src.sh": "exit 0\n", "sub/tests/run.sh": "sh src.sh\n"})
-session("tilde", ASK, ran("cd ~/tilde/sub && sh tests/run.sh"))
+session("tilde", ASK, ran("cd ~/tilde/sub && sh tests/run.sh"), files=["sub/src.sh"])
 
 repo("variable", {"src.sh": "exit 1\n"})
 commit("variable", "10", {"src.sh": "exit 0\n", "tests/run.sh": "sh src.sh\n"})
-session("variable", ASK, ran('cd "$REPO" && sh tests/run.sh'))
+session("variable", ASK, ran('cd "$REPO" && sh tests/run.sh'), files=["src.sh"])
 
 repo("module", {"calc.py": PYBUG})
 commit("module", "10", {"calc.py": PYFIXED, "test_calc.py": "import nosuchmodule\n" + PYTEST})
-session("module", ASK, ran("pytest"))
+session("module", ASK, ran("pytest"), files=["calc.py"])
 
 repo("data", {"src.js": BUG, "test/run.test.js": TEST})
 commit("data", "10", {"src.js": FIXED, "test/cases.json": "[]\n"})
 session("data", ASK, ran("node --test"))
+
+# the session's commits are on a branch that isn't checked out, made in a worktree that is gone. While it ran, someone
+# else committed to main and to a third branch, and a stash holds the session's file
+repo("branch", {"src.js": BUG, "docs.md": "docs\n"})
+git("branch", "checkout", "-qb", "fix")
+commit("branch", "10", {"src.js": FIXED, "test/add.test.js": TEST})
+commit("branch", "11", {"src.js": FIXED + "// checked\n"})
+git("branch", "checkout", "-q", "main")
+commit("branch", "12", {"docs.md": "better docs\n"})
+git("branch", "checkout", "-qb", "third")
+commit("branch", "13", {"docs.md": "other docs\n"})
+git("branch", "checkout", "-q", "main")
+with open(os.path.join(DIR, "branch", "src.js"), "a") as f:
+    f.write("// stashed\n")
+git("branch", "stash", "-q", GIT_AUTHOR_DATE="2026-01-01T14:00:00Z")
+session("branch", ASK, edited("/gone/worktree/src.js"), ran("node --test"), files=[])
+
+repo("others", {"src.js": BUG, "docs.md": "docs\n"})
+git("others", "checkout", "-qb", "theirs")
+commit("others", "10", {"docs.md": "better docs\n", "test/add.test.js": TEST})
+session("others", ASK, ran("node --test"), files=["src.js"])
 
 session("gone", ASK, ran("node --test"))

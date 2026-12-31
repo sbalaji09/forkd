@@ -100,31 +100,53 @@ def find_repo(records):
         refuse("the session's working directory is not a git repo")
 
 
+def edited_paths(records):
+    """The full path of every file the session wrote with a tool made for it."""
+    return {block["input"].get("file_path") or "" for r in records if r.get("type") == "assistant"
+            for block in r["message"]["content"] if isinstance(block, dict) and block.get("type") == "tool_use"
+            and block.get("name") in ("Edit", "Write", "MultiEdit")}
+
+
 def find_commits(records, repo):
-    """The commits made on the session's branch while it ran, oldest first, and the parent of the first."""
+    """The session's commits, oldest first, and the parent of the first.
+
+    Those are the commits authored while it ran, on its own branch (the one most of its records name) or, on any other,
+    if they change a file it edited. The line of history with the most of them is taken.
+    """
     branches = collections.Counter(r["gitBranch"] for r in records if r.get("gitBranch") not in (None, "", "HEAD"))
-    if not branches:
-        refuse("the session was on no branch")
-    branch = branches.most_common(1)[0][0]
     try:
-        log = git_line(repo, "log", "--first-parent", "--format=%H %at %P", f"refs/heads/{branch}", "--")
-    except RuntimeError:
-        refuse("the session's branch is gone")
+        branch = branches.most_common(1)[0][0]
+        on_branch = set(git_line(repo, "rev-list", "--first-parent", f"refs/heads/{branch}", "--").splitlines())
+    except (IndexError, RuntimeError):
+        on_branch = set()  # it was on none, or the branch is gone
+    # a file is matched by how its path ends, since a session often edits in a worktree that is gone by now
+    edited = {"/".join(parts[i:]) for parts in (path.split("/") for path in edited_paths(records)) for i in range(1, len(parts))}
     times = [datetime.datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00")).timestamp()
              for r in records if r.get("timestamp")]
-    rows = [line.split() for line in log.splitlines()]
-    inside = [i for i, row in enumerate(rows) if int(min(times)) <= int(row[1]) <= max(times)]
-    if not inside:
-        refuse("no commits on the session's branch while it ran")
-    rows = rows[inside[0]:inside[-1] + 1][::-1]
-    # the fix is one diff over all of rows, so what others did in between would be in it
-    if len(rows) != len(inside):
-        refuse("commits from another time are mixed in with the session's")
-    if any(len(row) > 3 for row in rows):
-        refuse("the session's commits include a merge, which brings in other work")
-    if len(rows[0]) < 3:
+    log = git_line(repo, "log", "--exclude=refs/stash", "--all", "--topo-order", "--reverse", "--format=%H %at %P")
+    parents, own, count = {}, set(), {}
+    for commit, time, *above in (line.split() for line in log.splitlines()):
+        parents[commit] = above
+        if int(min(times)) <= int(time) <= max(times) and len(above) < 2:
+            changed = os.fsdecode(git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", commit))
+            if commit in on_branch or edited & set(changed.split("\0")):
+                own.add(commit)
+        count[commit] = (commit in own) + (count.get(above[0], 0) if above else 0)
+    if not own:
+        refuse("no commits on the session's branch, or to files it edited on another, while it ran")
+    # of equal lines the one whose last commit comes last in the log
+    commit = max(reversed([c for c in parents if c in own]), key=count.get)
+    line = []
+    for _ in range(count[commit]):
+        # the fix is one diff over the whole line, so what others did in between would be in it
+        if commit not in own:
+            refuse("the session's commits have a merge between them, which brings in other work" if len(parents[commit]) > 1
+                   else "other commits are mixed in with the session's")
+        line.insert(0, commit)
+        commit = (parents[commit] or [None])[0]
+    if commit is None:
         refuse("the session's first commit has no parent to start from")
-    return [row[0] for row in rows], rows[0][2]
+    return line, commit
 
 
 def is_test(path):

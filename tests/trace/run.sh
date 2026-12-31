@@ -26,7 +26,7 @@ state() { git -C "$WORK/valid" count-objects; git -C "$WORK/valid" for-each-ref;
 before=$(state)
 # each has its own sandboxes and output, so they run at once
 JOBS=
-for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge gone; do convert $name $name & JOBS="$JOBS $!"; done
+for name in valid guessed folder tilde variable nocommits passing onlytests notests dirty network cuda module data mixed merge branch others gone; do convert $name $name & JOBS="$JOBS $!"; done
 convert valid dry --dry-run & JOBS="$JOBS $!"
 wait $JOBS
 
@@ -73,15 +73,22 @@ check "...also one under ~, and a script has no pass count" "$rc $(field tilde t
 result variable
 check "a folder in a variable is taken for the repo" "$rc $(field variable test)" "0 sh tests/run.sh"
 
+echo "a session that committed on another branch"
+result branch
+check "its commits there are taken, and nobody else's" "$rc $(field branch commits)" \
+    "0 $(git -C "$WORK/branch" rev-parse fix~1),$(git -C "$WORK/branch" rev-parse fix)"
+check "...so the fix has only its files" "$(git apply --numstat "$WORK/branch.task/fix.patch")" "2	1	src.js"
+
 echo "refusals"
-refused "no commits" nocommits "no commits on the session's branch while it ran"
+refused "no commits" nocommits "no commits on the session's branch, or to files it edited on another, while it ran"
 refused "tests that pass without the fix" passing "forkd check: start fails: passed 3 of 3 runs"
 refused "only tests changed" onlytests "the commits change only tests"
 refused "no tests changed" notests "the commits change no tests"
 refused "uncommitted changes" dirty "uncommitted changes in files the session committed"
 refused "no repo" gone "the session's working directory is gone"
-refused "older work between the session's commits" mixed "commits from another time are mixed in with the session's"
-refused "a merge" merge "the session's commits include a merge, which brings in other work"
+refused "older work between the session's commits" mixed "other commits are mixed in with the session's"
+refused "a merge" merge "the session's commits have a merge between them, which brings in other work"
+refused "only commits on another branch, to files the session didn't edit" others "no commits on the session's branch, or to files it edited on another, while it ran"
 refused "only test data changed" data "none of the changed test files can be run on its own"
 refused "a failing test that only mentions CUDA" cuda "forkd check: fix passes: failed 3 of 3 runs"
 refused "a module the guest lacks" module "the tests need a module a clean copy doesn't have: nosuchmodule (forkd check: fix passes: failed 3 of 3 runs)"

@@ -313,8 +313,8 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 ## Traces to tasks (`python/trace_to_task.py`)
 
 - [ ] **Sessions without tests are refused** ("the commits change no tests"), and so are those that ran before their tests were written. Model-written tests would unlock these; they would need their own check that they test the request and not just the fix.
-- [ ] **Commits are matched by branch and author time only.** Two sessions on one branch at the same time each get the other's commits, and so does a session during which someone else's commits were made.
-- [ ] **One session is one task**, on the branch most of its records name. A long session gives a large fix whose first request may cover only part of it, and work on its other branches is ignored.
+- [ ] **On the session's own branch, commits are matched by author time only.** Two sessions on one branch at the same time each get the other's commits, and so does a session during which someone else's commits were made. On other branches a commit must also change a file the session edited with Edit or Write, so what it changed there through Bash is missed. A file is matched by the end of its path, so a `README.md` edited in another repo counts too.
+- [ ] **One session is one task**, on the line of history with the most of its commits. A long session gives a large fix whose first request may cover only part of it, and its other lines are ignored.
 - [ ] **Nothing is installed.** The task's repo has only committed files and the check has no network, so tests that import a package the guest lacks are refused.
 - [ ] **Only pytest, `node --test` and test scripts run directly are recognised.** Another runner (vitest, jest, `make test`) is ignored and the command is guessed. The runner's own options are dropped.
 - [ ] **A request typed as a slash command's arguments is skipped** with the command, so the next message becomes the prompt.

@@ -5,7 +5,7 @@ Goal: turn a real session into a task that can score agents: a repo with a faili
 The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 
 1. **Repo.** The session's first `cwd`. It must still be a git repo.
-2. **Commits.** Those on the session's branch (the one most of its records name), following first parents, whose author time is inside the session. Base is the parent of the first; the fix is the diff from base to the last. The session's own edits are not replayed: the commits are what the user kept.
+2. **Commits.** Those whose author time is inside the session, on its branch (the one most of its records name) or, on any other branch, if they change a file the session edited with Edit or Write. The line of first parents with the most of them is used. Base is the parent of the first; the fix is the diff from base to the last. The session's own edits are not replayed: the commits are what the user kept.
 3. **Request.** The first message a person sent goes to `prompt.txt`. Commands, their output, tool results and injected text are skipped. Text the person pasted counts, since many requests are pasted whole.
 4. **Split.** Files under `test/` or `tests/`, `test_*.py`, `*_test.py`, `*.test.*` and `*.spec.*` are tests. The task's base is the original base plus the test changes, `fix.patch` is the rest, and `--protect` names the test files.
 5. **Test command.** The runner the session used most on those files (`pytest`, `node --test`, or a test script run directly), given only those files, in the folder it ran in. Its other options are dropped, and so are environment variables except `PYTHONPATH`, which could hold a key. If it ran none, the command is guessed from the file names and marked `test_source=guessed`.
@@ -19,9 +19,9 @@ The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 
 ## Refusals
 
-- no working directory, or it is gone, or not a git repo; the branch is gone
-- no commits on the branch during the session, or the first one has no parent
-- commits from another time between the session's, or a merge: the fix would hold work the session didn't do
+- no working directory, or it is gone, or not a git repo
+- no such commits, or the first one has no parent
+- other commits between the session's, or a merge: the fix would hold work the session didn't do
 - uncommitted changes in the files the commits touch
 - the commits change no tests, or only tests
 - no request from a person
@@ -30,7 +30,7 @@ The recipe is SWE-bench's: tests that fail before the fix and pass after it.
 
 ## What it can't do
 
-- **Tell sessions apart by anything but time.** Two sessions on one branch at once each get the other's commits.
+- **Tell sessions apart by anything but time.** Two sessions on one branch at once each get the other's commits. On other branches a commit also has to change a file the session edited.
 - **Split a session.** A day of work is one task with one large fix, and its first request may cover only the start of it.
 - **Install anything.** The bundle has only committed files, and the check has no network.
 - **Judge the prompt.** Whether it asks for what the tests check is for a person to read, and so is whether anything in the folder is private.
