@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <fcntl.h>
 #include <fts.h>
+#include <libproc.h>
 #include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -18,6 +19,7 @@
 #include <sys/clonefile.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <sys/file.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -241,7 +243,7 @@ static int ensureDependencyImage(NSString *base, NSString *key) {
     NSString *out = [workspace stringByAppendingPathComponent:@".forkd-deps-out"];
     if (cloneWorkspaceInto(base, box, depsFolder) != 0) return -1;
     [fm createDirectoryAtPath:out withIntermediateDirectories:YES attributes:nil error:nil];
-    writeMeta(box, @"allow=registry.npmjs.org\n");
+    writeMeta(box, @"allow=registry.npmjs.org\ndisk=32\n"); // the image may reach 16 GB, with npm's cache beside it
     NSString *script = [NSString stringWithFormat:
         @"set -e; cd /workspace; echo 'deps-build: empty image' >&2; "
          "mke2fs -q -t ext4 -O ^has_journal -L forkd-deps .forkd-deps-out/node_modules.img 16G; "
@@ -334,7 +336,7 @@ static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
 
 static int parseTargetAndName(int argc, char *argv[], const char **target, const char **name,
                               NSMutableArray<NSString *> *allow, const char **image, const char **cpus, const char **memory,
-                              BOOL *keepVM, NSMutableArray<NSString *> *secrets) {
+                              const char **disk, BOOL *keepVM, NSMutableArray<NSString *> *secrets) {
     *target = NULL;
     *name = NULL;
     for (int i = 1; i < argc; i++) {
@@ -348,6 +350,8 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
             *cpus = argv[++i];
         } else if (memory && strcmp(argv[i], "--memory") == 0 && i + 1 < argc) {
             *memory = argv[++i];
+        } else if (disk && strcmp(argv[i], "--disk") == 0 && i + 1 < argc) {
+            *disk = argv[++i];
         } else if (secrets && strcmp(argv[i], "--secret") == 0 && i + 1 < argc) {
             [secrets addObject:@(argv[++i])];
         } else if (strcmp(argv[i], "--allow-host") == 0 && i + 1 < argc) {
@@ -363,7 +367,7 @@ static int parseTargetAndName(int argc, char *argv[], const char **target, const
 
 static int cmdInit(int argc, char *argv[]) {
     const char *repo, *name;
-    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil, nil, nil) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &repo, &name, nil, nil, nil, nil, nil, nil, nil) != 0) return usage();
     char real[PATH_MAX];
     if (!realpath(repo, real) || !isDirectory(real)) {
         fprintf(stderr, "forkd: %s is not a directory\n", repo);
@@ -402,6 +406,8 @@ static NSString *newSecretId(void);
 static BOOL validEnvName(NSString *name);
 static BOOL validSecretHost(NSString *host);
 static NSString *printable(NSString *text);
+static int wholeNumber(const char *s);
+static NSMutableArray<NSString *> *metaWithout(NSString *dir, NSArray<NSString *> *keys);
 
 // --secret NAME[=host]: the value comes from this process's environment and goes to the daemon only
 static int parseSecretSpecs(NSArray<NSString *> *specs, NSMutableArray<NSString *> *secretMeta, NSMutableArray<NSString *> *secretEntries) {
@@ -500,16 +506,22 @@ static NSString *baseSnapshot(NSString *base, NSString *sandbox, NSString *dir, 
 }
 
 static int cmdCreate(int argc, char *argv[]) {
-    const char *source, *name, *image = NULL, *cpusArg = NULL, *memoryArg = NULL;
+    const char *source, *name, *image = NULL, *cpusArg = NULL, *memoryArg = NULL, *diskArg = "10";
     BOOL keepVM = NO;
     NSMutableArray<NSString *> *allow = [NSMutableArray array], *secretSpecs = [NSMutableArray array];
-    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg, &keepVM, secretSpecs) != 0) return usage();
+    if (parseTargetAndName(argc, argv, &source, &name, allow, &image, &cpusArg, &memoryArg, &diskArg, &keepVM, secretSpecs) != 0) return usage();
     long cpus = cpusArg ? strtol(cpusArg, NULL, 10) : 0, memory = memoryArg ? strtol(memoryArg, NULL, 10) : 0;
     if ((cpusArg && (cpus < (long)VZVirtualMachineConfiguration.minimumAllowedCPUCount || cpus > (long)VZVirtualMachineConfiguration.maximumAllowedCPUCount)) ||
         (memoryArg && (memory < (long)(VZVirtualMachineConfiguration.minimumAllowedMemorySize >> 20) || memory > (long)(VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20)))) {
         fprintf(stderr, "forkd: --cpus must be %lu to %lu and --memory %llu to %llu (MB) on this Mac\n",
                 (unsigned long)VZVirtualMachineConfiguration.minimumAllowedCPUCount, (unsigned long)VZVirtualMachineConfiguration.maximumAllowedCPUCount,
                 VZVirtualMachineConfiguration.minimumAllowedMemorySize >> 20, VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20);
+        return 2;
+    }
+
+    int disk = wholeNumber(diskArg);
+    if (!disk) {
+        fprintf(stderr, "forkd: --disk must be a whole number of GB, 1 or more\n");
         return 2;
     }
 
@@ -564,7 +576,7 @@ static int cmdCreate(int argc, char *argv[]) {
         removeTree(dir);
         return 1;
     }
-    writeMeta(dir, [NSString stringWithFormat:@"base=%@\nsnapshot=%@\n%@%@%@%@%@%@%@", @(real), snapshot,
+    writeMeta(dir, [NSString stringWithFormat:@"base=%@\nsnapshot=%@\ndisk=%d\n%@%@%@%@%@%@%@", @(real), snapshot, disk,
                     depsKey ? [NSString stringWithFormat:@"deps=%@\n", depsKey] : @"",
                     allow.count ? [NSString stringWithFormat:@"allow=%@\n", [allow componentsJoinedByString:@","]] : @"",
                     image ? [NSString stringWithFormat:@"image=%@\n", @(imageReal)] : @"",
@@ -720,7 +732,7 @@ static BOOL hasOwnVM(NSString *dir) {
 // the keys that make a sandbox's VM what it is; they ride along into snapshots and forks
 static NSString *vmMeta(NSString *dir) {
     NSMutableString *lines = [NSMutableString string];
-    for (NSString *key in @[@"allow", @"cpus", @"memory", @"keep", @"secrets", @"deps"]) {
+    for (NSString *key in @[@"allow", @"cpus", @"memory", @"disk", @"keep", @"secrets", @"deps"]) {
         NSString *value = readMeta(dir, key);
         if (value) [lines appendFormat:@"%@=%@\n", key, value];
     }
@@ -761,7 +773,7 @@ static NSString *makeSnapshot(NSString *sandbox, NSString *name, BOOL keep) {
 
 static int cmdCheckpoint(int argc, char *argv[]) {
     const char *sandbox, *name;
-    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
+    if (parseTargetAndName(argc, argv, &sandbox, &name, nil, nil, nil, nil, nil, nil, nil) != 0 || !validName(sandbox)) return usage();
     if (!isDirectory([sandboxDir(@(sandbox)) stringByAppendingPathComponent:@"workspace"].UTF8String)) {
         fprintf(stderr, "forkd: no sandbox named '%s'\n", sandbox);
         return 2;
@@ -1405,6 +1417,21 @@ done:
     return result;
 }
 
+// forkd disk: what a sandbox may hold from now on. A running VM's next count reads it too, so it needs no lock.
+static int cmdDisk(int argc, char *argv[]) {
+    int gb = argc == 3 && validName(argv[1]) ? wholeNumber(argv[2]) : 0;
+    if (!gb) return usage();
+    NSString *dir = sandboxDir(@(argv[1]));
+    if (!isDirectory(dir.UTF8String)) {
+        fprintf(stderr, "forkd: no sandbox named '%s'\n", argv[1]);
+        return 2;
+    }
+    NSArray<NSString *> *lines = [metaWithout(dir, @[ @"disk" ]) arrayByAddingObject:[NSString stringWithFormat:@"disk=%d", gb]];
+    writeMeta(dir, [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+    printf("%s may hold %d GB; it holds %.2f GB now\n", argv[1], gb, heldBytes(dir.UTF8String) / (double)(1 << 30));
+    return 0;
+}
+
 // forkd race: the same agent command in N sandboxes, then the same test in each, ranked (M7-RACE.md).
 
 // Restores one --protect path in workspace from original (the sandbox's starting snapshot). The agent could have
@@ -1665,6 +1692,7 @@ static BOOL makeTestSandbox(NSString *name) {
 // an outcome from race/result, for the terminal
 static NSString *outcomeWords(NSString *outcome) {
     if ([outcome isEqualToString:@"timeout"]) return @"timed out";
+    if ([outcome isEqualToString:@"disk-limit"]) return @"disk limit";
     return [outcome isEqualToString:@"sandbox-error"] ? @"sandbox error" : outcome;
 }
 
@@ -1672,6 +1700,13 @@ static NSString *outcomeWords(NSString *outcome) {
 // daemon refused); -1 is a client that never ran. Neither says anything about the command.
 static BOOL sandboxFailed(int rc) {
     return rc == 255 || rc == -1;
+}
+
+// Why the disk watch stopped the sandbox's VM, nil when it didn't. The guest can't reach the file, and prepareRun removes
+// it once the sandbox may run again. An agent or a test that ends this way has failed: were it a sandbox error, filling
+// the disk would be a way to be left out of a score.
+static NSString *diskStop(NSString *name) {
+    return [NSString stringWithContentsOfFile:[sandboxDir(name) stringByAppendingPathComponent:@"disk-stop"] encoding:NSUTF8StringEncoding error:nil];
 }
 
 // What a test run's own summary counts, from the last one in its log: the code under test can write anything above it.
@@ -1725,19 +1760,23 @@ static TestSummary testSummary(NSString *log) {
 }
 
 // Runs test in a fresh <name>.test made from <name>.grade and deletes it after, its output in log. Returns passed,
-// failed, timeout or sandbox-error, or nil when the copy can't be made. race, tree and check all grade through this.
+// failed, timeout or sandbox-error, or nil when the copy can't be made. race, tree and check all grade through this. The
+// log is written in the copy, so what a test prints counts toward the copy's disk limit, and moved to log at the end.
 static NSString *testGrade(NSString *name, NSString *test, NSString *log, int timeout, double *seconds) {
     NSString *copy = testName(name);
     if (!makeTestSandbox(name)) return nil;
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    int rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], log, timeout);
+    NSString *written = [sandboxDir(copy) stringByAppendingPathComponent:@"test.log"];
+    int rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], written, timeout);
     if (seconds) *seconds = msSince(t) / 1000;
     char reply[16];
+    BOOL overDisk = rc != 0 && diskStop(copy);
     int sock = askDaemon("stop", copy.UTF8String, reply);
     if (sock >= 0) close(sock);
+    rename(written.UTF8String, log.UTF8String);
     if (removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
-    return rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : rc == 0 ? @"passed" : @"failed";
+    return overDisk ? @"failed" : rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : rc == 0 ? @"passed" : @"failed";
 }
 
 // One sandbox's turn, as race and tree take it: an agent command (when there is one) with env (K=V strings) set, then
@@ -1752,6 +1791,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     struct timespec t;
     char reply[16];
     int rc, sock;
+    NSString *overDisk = nil;
     if (agent) {
         NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:@"run", r.name, nil];
         for (NSString *e in env) [args addObjectsFromArray:@[ @"--env", e ]];
@@ -1761,8 +1801,10 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         clock_gettime(CLOCK_MONOTONIC, &t);
         rc = forkdRun(args, [logs stringByAppendingPathComponent:[role stringByAppendingString:@".log"]], agentTimeout);
         r.agentSeconds = msSince(t) / 1000;
-        r.agent = rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : [NSString stringWithFormat:@"exit %d", rc];
-        raceSay(rc == -2            ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, role, agentTimeout]
+        overDisk = rc != 0 ? diskStop(r.name) : nil;
+        r.agent = overDisk ? @"disk-limit" : rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : [NSString stringWithFormat:@"exit %d", rc];
+        raceSay(overDisk            ? [NSString stringWithFormat:@"%@: %@ stopped after %.0f s: %@", r.name, role, r.agentSeconds, overDisk]
+                : rc == -2          ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, role, agentTimeout]
                 : sandboxFailed(rc) ? [NSString stringWithFormat:@"%@: %@ sandbox error after %.0f s (race/%@.log)", r.name, role, r.agentSeconds, role]
                                     : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
         sock = askDaemon("stop", r.name.UTF8String, reply);
@@ -1772,7 +1814,18 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     }
     NSMutableArray<NSString *> *changed = [NSMutableArray array];
     dispatch_semaphore_wait(testSlots, DISPATCH_TIME_FOREVER);
-    NSString *outcome = gradeAgent(r.name, protect, changed);
+    NSString *outcome;
+    if (overDisk) {
+        // a diff that size isn't cloned around to be graded
+        int log = openGradeLog(r.name);
+        if (log >= 0) {
+            dprintf(log, "%s: %s\n", role.UTF8String, overDisk.UTF8String);
+            close(log);
+        }
+        outcome = @"failed";
+    } else {
+        outcome = gradeAgent(r.name, protect, changed);
+    }
     BOOL graded = !outcome;
     r.protectedChanged = changed;
     r.passes = nil;
@@ -3906,6 +3959,140 @@ static ProxyListener *attachProxy(VZVirtualMachine *vm, NSArray<NSString *> *all
     return proxy;
 }
 
+// The disk watch (DISK-LIMIT.md): while a sandbox's VM runs, the process that runs it, the daemon or a forkd run without
+// one, checks the Mac's free space 4 times a second. Each time it has dropped by DISK_DROP since the last count, what
+// every sandbox with a VM holds is counted, and the VMs of those over their limit are stopped.
+#define DISK_CHECK_MS 250
+#define DISK_DROP (256ll << 20)
+// with less than this free, the sandbox that grew most since the last count is stopped too
+#ifndef DISK_FLOOR_GB
+#define DISK_FLOOR_GB 5
+#endif
+
+@interface DiskWatch : NSObject
+@property(nonatomic, copy) NSString *dir;
+@property(nonatomic) long long held, grew; // held is -1 until the first count
+@property(nonatomic, copy) void (^stop)(NSString *why);
+@end
+@implementation DiskWatch
+@end
+
+static dispatch_queue_t diskQueue; // the three below are only touched on it
+static NSMutableArray<DiskWatch *> *diskWatches;
+static BOOL diskTicking;
+static long long freeAtCount; // the most free space seen since the last count
+
+// What each VM process holds in files that were deleted while open, which no folder lists: an agent's anonymous temporary
+// file in /workspace is one, open in the VM's process on the Mac, whose virtio-fs server serves it. Keyed by the inode of
+// every folder that process has open, its sandbox's workspace among them.
+static NSDictionary<NSNumber *, NSNumber *> *deletedOpenBytes(void) {
+    NSMutableDictionary<NSNumber *, NSNumber *> *byFolder = [NSMutableDictionary dictionary];
+    int cap = proc_listallpids(NULL, 0) + 64;
+    pid_t *pids = calloc((size_t)cap, sizeof *pids);
+    if (!pids) abort();
+    int count = proc_listallpids(pids, cap * (int)sizeof *pids);
+    for (int i = 0; i < count; i++) {
+        char name[64] = "";
+        proc_name(pids[i], name, sizeof name);
+        if (strncmp(name, "com.apple.Virtualization.", 25) != 0) continue;
+        int size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, NULL, 0);
+        struct proc_fdinfo *fds = size > 0 ? malloc((size_t)size) : NULL;
+        size = fds ? proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, fds, size) : 0;
+        NSMutableArray<NSNumber *> *folders = [NSMutableArray array];
+        NSMutableSet<NSNumber *> *seen = [NSMutableSet set]; // the server opens a file more than once
+        long long bytes = 0;
+        for (int k = 0; k < size / (int)sizeof *fds; k++) {
+            struct vnode_fdinfo info;
+            if (fds[k].proc_fdtype != PROX_FDTYPE_VNODE ||
+                proc_pidfdinfo(pids[i], fds[k].proc_fd, PROC_PIDFDVNODEINFO, &info, sizeof info) != sizeof info) continue;
+            struct vinfo_stat *st = &info.pvi.vi_stat;
+            if (S_ISDIR(st->vst_mode)) [folders addObject:@(st->vst_ino)];
+            if (!S_ISREG(st->vst_mode) || st->vst_nlink > 0 || [seen containsObject:@(st->vst_ino)]) continue;
+            [seen addObject:@(st->vst_ino)];
+            bytes += st->vst_blocks * 512;
+        }
+        free(fds);
+        for (NSNumber *folder in folders) byFolder[folder] = @(bytes);
+    }
+    free(pids);
+    return byFolder;
+}
+
+static double inGB(long long bytes) {
+    return bytes / (double)(1 << 30);
+}
+
+static void checkDisk(void) {
+    struct statfs fs;
+    if (statfs(forkdHome().UTF8String, &fs) != 0) return;
+    long long left = (long long)fs.f_bavail * fs.f_bsize;
+    if (left > freeAtCount) freeAtCount = left;
+    BOOL dropped = freeAtCount - left >= DISK_DROP;
+    // a VM that just started gets a first count, for its growth to be measured from
+    NSArray<DiskWatch *> *due = dropped ? [diskWatches copy] : [diskWatches filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"held < 0"]];
+    if (!due.count) return;
+    if (dropped) freeAtCount = left;
+    NSDictionary<NSNumber *, NSNumber *> *deleted = deletedOpenBytes();
+    dispatch_apply(due.count, DISPATCH_APPLY_AUTO, ^(size_t i) {
+        DiskWatch *w = due[i];
+        struct stat st;
+        BOOL there = stat([w.dir stringByAppendingPathComponent:@"workspace"].UTF8String, &st) == 0;
+        long long held = heldBytes(w.dir.UTF8String) + (there ? deleted[@(st.st_ino)].longLongValue : 0), limit = diskLimit(w.dir.UTF8String);
+        w.grew = w.held < 0 ? 0 : held - w.held;
+        w.held = held;
+        if (held > limit) {
+            w.stop([NSString stringWithFormat:@"the sandbox's VM was stopped: it holds %.2f GB on the Mac's disk and its limit is %lld GB", inGB(held), limit >> 30]);
+        }
+    });
+    if (!dropped || left >= (long long)DISK_FLOOR_GB << 30) return;
+    DiskWatch *most = nil;
+    for (DiskWatch *w in due) {
+        if (w.grew > most.grew) most = w;
+    }
+    if (most && most.held <= diskLimit(most.dir.UTF8String)) {
+        most.stop([NSString stringWithFormat:@"the sandbox's VM was stopped: the Mac has %.2f GB free, less than the %d GB forkd keeps, and this "
+                                              "sandbox grew most, by %.2f GB to %.2f GB", inGB(left), DISK_FLOOR_GB, inGB(most.grew), inGB(most.held)]);
+    }
+}
+
+static void diskTick(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, DISK_CHECK_MS * NSEC_PER_MSEC), diskQueue, ^{
+        checkDisk();
+        diskTicking = diskWatches.count > 0;
+        if (diskTicking) diskTick();
+    });
+}
+
+// stop runs on the watch's queue, or a thread it waits for: it hands the work to the queue its VM is on
+static void watchDisk(NSString *dir, void (^stop)(NSString *why)) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        diskQueue = dispatch_queue_create("forkd.disk", DISPATCH_QUEUE_SERIAL);
+        diskWatches = [NSMutableArray array];
+    });
+    DiskWatch *w = [[DiskWatch alloc] init];
+    w.dir = dir;
+    w.held = -1;
+    w.stop = stop;
+    dispatch_async(diskQueue, ^{
+        [diskWatches addObject:w];
+        if (!diskTicking) {
+            diskTicking = YES;
+            diskTick();
+        }
+    });
+}
+
+static void unwatchDisk(NSString *dir) {
+    dispatch_async(diskQueue, ^{
+        [diskWatches filterUsingPredicate:[NSPredicate predicateWithFormat:@"dir != %@", dir]];
+    });
+}
+
+static void writeDiskStop(NSString *dir, NSString *why) {
+    [why writeToFile:[dir stringByAppendingPathComponent:@"disk-stop"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 static dispatch_queue_t vmQueue;
 static ProxyListener *coldProxy;
 
@@ -3935,7 +4122,7 @@ static void talkToGuest(VZVirtualMachine *vm, int attemptsLeft) {
             // reports the result and shuts things down
             if (sandboxRun.shell) restoreTerminal();
             if (exitCode < 0) {
-                fprintf(stderr, "forkd: lost connection to guest before the command finished\n");
+                reportLost(&sandboxRun);
                 exitCode = 255;
             }
             reportBlocked(&sandboxRun);
@@ -4073,6 +4260,13 @@ static int runInVM(void) {
                 fprintf(stderr, "forkd: start failed: %s\n", startError.localizedDescription.UTF8String);
                 exit(255);
             }
+            NSString *dir = @(sandboxRun.workspace).stringByDeletingLastPathComponent;
+            watchDisk(dir, ^(NSString *why) {
+                dispatch_async(vmQueue, ^{
+                    writeDiskStop(dir, why);
+                    [vm stopWithCompletionHandler:^(NSError *error) {}];
+                });
+            });
             talkToGuest(vm, 50);
         }];
     });
@@ -4164,10 +4358,26 @@ static void attachIdleListener(WarmVM *w) {
 
 static void stopSandboxVM(WarmVM *w, void (^stopped)(void)) {
     w.idleGeneration++;
-    if (sandboxVMs[w.workspace] == w) [sandboxVMs removeObjectForKey:w.workspace];
+    if (sandboxVMs[w.workspace] == w) {
+        [sandboxVMs removeObjectForKey:w.workspace];
+        unwatchDisk(w.workspace.stringByDeletingLastPathComponent);
+    }
     [w.vm stopWithCompletionHandler:^(NSError *error) {
         if (stopped) stopped();
     }];
+}
+
+static void giveVM(NSString *workspace, WarmVM *w) {
+    sandboxVMs[workspace] = w;
+    NSString *dir = workspace.stringByDeletingLastPathComponent;
+    watchDisk(dir, ^(NSString *why) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (sandboxVMs[workspace] != w) return;
+            writeDiskStop(dir, why);
+            printf("daemon: %s: %s\n", dir.lastPathComponent.UTF8String, why.UTF8String);
+            stopSandboxVM(w, nil);
+        });
+    });
 }
 
 #ifndef PRESSURE_CHECK_SECONDS
@@ -4331,7 +4541,7 @@ static void bootSandboxVM(int client, NSString *workspace, NSArray<NSString *> *
             w.vmId = ++lastVMId;
             w.proxy = attachProxy(vm, allow, [dir stringByAppendingPathComponent:@"network.log"]);
             attachIdleListener(w);
-            sandboxVMs[workspace] = w;
+            giveVM(workspace, w);
             printf("daemon: booted a VM for %s\n", workspace.UTF8String);
             finish(w);
         });
@@ -4367,7 +4577,7 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
         shared = now();
         w.workspace = workspace;
         w.vmId = ++lastVMId;
-        sandboxVMs[workspace] = w;
+        giveVM(workspace, w);
         w.proxy = attachProxy(w.vm, allow, [workspace.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"network.log"]);
         attachIdleListener(w);
         printf("daemon: gave a warm VM to %s\n", workspace.UTF8String);
@@ -4529,6 +4739,7 @@ static void retireVM(VZVirtualMachine *vm) {
         if (w.vm == vm) {
             w.idleGeneration++;
             [sandboxVMs removeObjectForKey:w.workspace];
+            unwatchDisk(w.workspace.stringByDeletingLastPathComponent);
         }
     }
     [bootingVMs removeObject:vm];
@@ -5159,6 +5370,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(command, "create") == 0) return cmdCreate(argc - 1, argv + 1);
         if (strcmp(command, "checkpoint") == 0) return cmdCheckpoint(argc - 1, argv + 1);
         if (strcmp(command, "fork") == 0) return cmdFork(argc - 1, argv + 1);
+        if (strcmp(command, "disk") == 0) return cmdDisk(argc - 1, argv + 1);
         if (strcmp(command, "diff") == 0) return cmdDiff(argc - 1, argv + 1);
         if (strcmp(command, "merge") == 0) return cmdMerge(argc - 1, argv + 1);
         if (strcmp(command, "rm") == 0) return cmdRm(argc - 1, argv + 1);

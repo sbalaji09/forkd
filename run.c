@@ -7,10 +7,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/attr.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/vnode.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -39,9 +41,10 @@ int usage(void) {
     fprintf(errors(),
             "usage:\n"
             "  forkd init <repo-dir> [--name <base>]\n"
-            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--secret NAME[=host]]... [--cpus <n>] [--memory <MB>] [--keep-vm]\n"
+            "  forkd create <base-or-dir> [--name <sandbox>] [--image <root.img>] [--allow-host <host>]... [--secret NAME[=host]]... [--cpus <n>] [--memory <MB>] [--disk <GB>] [--keep-vm]\n"
             "  forkd checkpoint <sandbox> [--name <checkpoint>]\n"
             "  forkd fork <sandbox-or-checkpoint> [-n <count>] [--secret NAME[=host]]\n"
+            "  forkd disk <sandbox> <GB>          (changes how much the sandbox may hold on the Mac's disk; create's default is 10)\n"
             "  forkd diff <sandbox>\n"
             "  forkd merge <sandbox> [--dry-run] [--markers]\n"
             "  forkd rm [--force] <sandbox-or-checkpoint>...\n"
@@ -108,6 +111,82 @@ int validHostPattern(const char *pattern) {
 int isDirectory(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// The bytes on disk that dir's files share with no clone, which is what the sandbox in it takes up beyond its snapshot. A
+// file with several links counts once. Folders are opened by inode number (/.vol/<device>/<inode>), so neither a path
+// too long to open nor a link hides one, and a folder without read permission gets it while it is listed.
+long long heldBytes(const char *dir) {
+    struct stat st;
+    if (stat(dir, &st) != 0) return 0;
+    struct attrlist want = {
+        .bitmapcount = ATTR_BIT_MAP_COUNT,
+        .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID,
+        .fileattr = ATTR_FILE_LINKCOUNT,
+        .forkattr = ATTR_CMNEXT_PRIVATESIZE,
+    };
+    size_t cap = 256, count = 1, bufSize = 256 * 1024;
+    uint64_t *folders = malloc(cap * sizeof *folders);
+    char *buf = malloc(bufSize);
+    if (!folders || !buf) abort();
+    folders[0] = st.st_ino;
+    long long total = 0;
+    while (count > 0) {
+        char path[64];
+        snprintf(path, sizeof path, "/.vol/%d/%llu", st.st_dev, folders[--count]);
+        int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        int entries = fd < 0 ? -1 : getattrlistbulk(fd, &want, buf, bufSize, FSOPT_ATTR_CMN_EXTENDED);
+        struct stat folder;
+        int widened = entries < 0 && errno == EACCES && stat(path, &folder) == 0 && chmod(path, (folder.st_mode & 07777) | S_IRUSR | S_IXUSR) == 0;
+        if (widened) {
+            if (fd < 0) fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            entries = fd < 0 ? -1 : getattrlistbulk(fd, &want, buf, bufSize, FSOPT_ATTR_CMN_EXTENDED);
+        }
+        for (; entries > 0; entries = getattrlistbulk(fd, &want, buf, bufSize, FSOPT_ATTR_CMN_EXTENDED)) {
+            char *entry = buf;
+            for (int i = 0; i < entries; i++) {
+                // each entry: its length, which attributes follow, then those, in the order of the bits
+                uint32_t length, type = 0, links = 1;
+                uint64_t inode = 0;
+                off_t alone = 0;
+                attribute_set_t has;
+                memcpy(&length, entry, sizeof length);
+                memcpy(&has, entry + sizeof length, sizeof has);
+                char *p = entry + sizeof length + sizeof has;
+                if (has.commonattr & ATTR_CMN_NAME) p += sizeof(attrreference_t);
+                if (has.commonattr & ATTR_CMN_OBJTYPE) memcpy(&type, p, sizeof type), p += sizeof type;
+                if (has.commonattr & ATTR_CMN_FILEID) memcpy(&inode, p, sizeof inode), p += sizeof inode;
+                if (has.fileattr & ATTR_FILE_LINKCOUNT) memcpy(&links, p, sizeof links), p += sizeof links;
+                if (has.forkattr & ATTR_CMNEXT_PRIVATESIZE) memcpy(&alone, p, sizeof alone);
+                if (type == VDIR) {
+                    if (count == cap && !(folders = realloc(folders, (cap *= 2) * sizeof *folders))) abort();
+                    folders[count++] = inode;
+                } else {
+                    total += alone / (links ? links : 1);
+                }
+                entry += length;
+            }
+        }
+        if (widened) chmod(path, folder.st_mode & 07777);
+        if (fd >= 0) close(fd);
+    }
+    free(buf);
+    free(folders);
+    return total;
+}
+
+#define DEFAULT_DISK_GB 10
+
+// what the sandbox in dir may hold, in bytes: disk= in its meta, in GB
+long long diskLimit(const char *dir) {
+    char path[PATH_MAX], line[8192];
+    snprintf(path, sizeof path, "%s/meta", dir);
+    long gb = DEFAULT_DISK_GB;
+    FILE *f = fopen(path, "r");
+    if (!f) return (long long)gb << 30;
+    while (fgets(line, sizeof line, f)) sscanf(line, "disk=%ld", &gb);
+    fclose(f);
+    return (long long)gb << 30;
 }
 
 static int pausesSandbox(const char *command) {
@@ -417,6 +496,18 @@ int prepareRun(int argc, char *argv[], int shell, struct runRequest *r) {
     if (r->lockFd < 0) return 1;
     snprintf(r->consoleLog, sizeof r->consoleLog, "%s/console.log", dir);
     snprintf(r->networkLog, sizeof r->networkLog, "%s/network.log", dir);
+    snprintf(r->diskStop, sizeof r->diskStop, "%s/disk-stop", dir);
+    if (access(r->diskStop, F_OK) == 0) {
+        long long heldNow = heldBytes(dir), limit = diskLimit(dir);
+        if (heldNow > limit) {
+            fprintf(errors(), "forkd: sandbox '%s' holds %.2f GB on the Mac's disk and its limit is %lld GB: delete files in %s, or raise the "
+                              "limit with: forkd disk %s <GB>\n", argv[1], heldNow / (double)(1 << 30), limit >> 30, r->workspace, argv[1]);
+            close(r->lockFd);
+            r->lockFd = -1;
+            return 255;
+        }
+        unlink(r->diskStop);
+    }
     r->networkLogStart = fileSize(r->networkLog);
     signal(SIGPIPE, SIG_IGN);
     return 0;
@@ -477,6 +568,17 @@ static void readGuestTrace(int fd) {
     }
 }
 
+// Why the guest went away in the middle of a command: the disk watch leaves its reason in disk-stop before it stops a VM.
+void reportLost(const struct runRequest *r) {
+    char reason[512] = "";
+    FILE *f = fopen(r->diskStop, "r");
+    if (f) {
+        if (!fgets(reason, sizeof reason, f)) reason[0] = '\0';
+        fclose(f);
+    }
+    fprintf(errors(), "forkd: %s\n", reason[0] ? reason : "lost connection to guest before the command finished");
+}
+
 int runOnDaemon(int sock, struct runRequest *r) {
     char reply[512] = "";
     int fd = -1;
@@ -489,7 +591,7 @@ int runOnDaemon(int sock, struct runRequest *r) {
     int32_t exitCode = r->shell ? streamShell(fd, r) : streamCommand(fd, r);
     if (r->shell) restoreTerminal();
     if (exitCode < 0) {
-        fprintf(errors(), "forkd: lost connection to guest before the command finished\n");
+        reportLost(r);
         exitCode = 255;
     }
     reportBlocked(r);
@@ -719,7 +821,7 @@ static int runPrepared(struct runRequest *r, const char *sandbox, int timeoutSec
         if (ready <= 0) continue;
         uint32_t type, length;
         if (recv_frame(h->fd, &type, guestPayload, &length) != 0) {
-            fprintf(errors(), "forkd: lost connection to guest before the command finished\n");
+            reportLost(r);
             dropHeld(h);
             c->exitCode = 255;
             break;

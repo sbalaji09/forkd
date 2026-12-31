@@ -23,6 +23,7 @@ struct runRequest {
     char workspace[PATH_MAX];
     char consoleLog[PATH_MAX];
     char networkLog[PATH_MAX];
+    char diskStop[PATH_MAX];
     off_t networkLogStart;
 };
 
@@ -32,6 +33,8 @@ const char *forkdHomePath(void);
 int validName(const char *s);
 int validHostPattern(const char *pattern);
 int isDirectory(const char *path);
+long long heldBytes(const char *dir);
+long long diskLimit(const char *dir);
 int lockSandbox(const char *name, const char *command);
 int daemonAddress(struct sockaddr_un *addr);
 char *hexEncode(const void *data, size_t length);
@@ -43,6 +46,7 @@ int runOnDaemon(int sock, struct runRequest *r);
 int32_t streamCommand(int fd, const struct runRequest *r);
 int32_t streamShell(int fd, const struct runRequest *r);
 void restoreTerminal(void);
+void reportLost(const struct runRequest *r);
 void reportBlocked(const struct runRequest *r);
 void releaseRun(struct runRequest *r);
 
