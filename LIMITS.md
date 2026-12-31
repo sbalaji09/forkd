@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated: `forkd check` proves a task before agents are scored on it, and `--expect-passes` counts a test's passes (2026-12-30). All of "Fix first" is done.
+Last updated: Python with venv and pytest in the guest, and paths outside ASCII (2026-12-30). All of "Fix first" is done.
 
 ## Fix first
 
@@ -223,7 +223,7 @@ These block real use or are already broken:
   - **A test file the agent adds, when the test command doesn't name its files.** Plain `node --test` runs every file named like a test, so an early exit plus a new file with as many trivial tests as are missing gives the right count. It works the other way too: a correct fix that comes with a test of its own is `failed`, with one pass too many. Name the protected files, `--test "node --test test/*.test.js" --protect test`, and neither happens.
   *Fix:* count tests through a reporter the code under test can't reach.
 - [ ] **`--expect-passes` reads the last summary only.** A test command that runs a runner twice (`node --test unit && node --test e2e`) is counted on the second, so an early exit in the first goes unnoticed. Run them as one.
-- [ ] **Only node's test runner and pytest are counted.** With jest, vitest, `go test`, `cargo test` or colored output there's no summary forkd reads, so `--expect-passes` fails every run and `check` prints an empty `passes=`. pytest isn't in the guest's root: its parsing is tested on its summary lines, not on a pytest run.
+- [ ] **Only node's test runner and pytest are counted.** With jest, vitest, `go test`, `cargo test` or colored output there's no summary forkd reads, so `--expect-passes` fails every run and `check` prints an empty `passes=`.
 - [ ] **Files a test writes are dropped** with the copy it ran in: coverage, build output, updated snapshots. Print what you need; it's in `race/test.log`.
 - [ ] **A race or tree that is killed leaves `<name>.test` sandboxes.** `forkd gc` removes the ones whose race or tree process is gone, told by `testpid=` in their `meta`; a process id the Mac has since reused keeps one until that process exits. `forkd rm` takes them too.
 - [ ] **`--protect` is a denylist.** An agent that weakens what the test command runs outside those paths still passes: `package.json` scripts, test-runner config (`jest.config.js`, `vitest.config.ts`, a `node --test` pattern), or code the tests import. A passing small diff wins, so read it; the table lists files changed and which protected paths were touched.
@@ -315,8 +315,10 @@ These block real use or are already broken:
 
 ## Guest root (Debian, 2026-12-12)
 
-- [ ] **The root disk is 462 MB on disk** (Debian 12 slim, the official Node 24.24.0, git, python, procps and a few other tools), against 144 MB for the Alpine root. One copy, shared read-only by every VM; idle VM memory and boot time didn't change (134 vs 140 MB, 0.35 vs 0.39 s).
+- [ ] **The root disk is 471 MB on disk** (Debian 12 slim, the official Node 24.24.0, git, python with pip, venv and pytest, procps and a few other tools; 462 MB before venv and pytest), against 144 MB for the Alpine root. One copy, shared read-only by every VM; idle VM memory and boot time didn't change (134 vs 140 MB, 0.35 vs 0.39 s).
 - [ ] **Tools beyond what's installed aren't there.** Alpine's busybox gave every applet; Debian slim has only the packages listed in `build-guest.sh` (no editors beyond `less`, no compiler). `apt-get install` works in a sandbox with `--allow-host` for the mirror, into its RAM overlay.
+- [x] **The guest's Python was half there.** `python3 -m venv` failed (no `ensurepip`), `pip install` was refused outside a venv (Debian's EXTERNALLY-MANAGED marker), there was no `python` command, and pytest, which `forkd check` counts, wasn't installed. Fixed 2026-12-30 in the root's Dockerfile; `tests/check` runs a pytest task, a venv and a pip install.
+- [ ] **pytest is Debian's 7.2.1.** A project that needs a newer one installs it, in a venv or with `pip install -U pytest`, which needs `--allow-host` for PyPI; a test in `check`, `race` or `tree` has no network, so there it has to come from `--setup` (which `check` doesn't have). Python packages with C extensions and no wheel can't build, since there is no compiler.
 - [ ] **The pins age.** The kernel package is pinned by version and checksum, and Alpine drops old builds from its index, so a fresh clone needs the pin bumped once it's gone. apt reads snapshot.debian.org at a fixed date, so security updates after 2026-12-11 aren't in the root until the date is moved.
 - [ ] **Rebuilds aren't byte-identical**: two `--no-cache` builds give the same 13,184 files except 6 logs and caches (dpkg, apt and alternatives logs, ldconfig's aux-cache), and the ext4 image differs in timestamps and UUID.
 

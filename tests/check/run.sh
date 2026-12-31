@@ -217,6 +217,33 @@ single shared --test-isolation=none
 check "a one-test file that exits early passes node --test, and fails without test isolation" \
     "$(field alone-1 test) $(field shared-1 test) $(cat "$S/shared-1/race/grade.log")" "passed failed test: no test summary, not 1 passed"
 
+echo "a Python task, with the guest's pytest"
+P=$WORK/py
+mkdir -p "$P/tests"
+echo 'def add(a, b): return a - b' > "$P/calc.py"
+printf 'import pytest\nfrom calc import add\n\n@pytest.mark.parametrize("a, b, want", [(2, 3, 5), (1, 1, 2)])\ndef test_add(a, b, want):\n    assert add(a, b) == want\n' > "$P/tests/test_calc.py"
+printf '__pycache__/\n.pytest_cache/\n' > "$P/.gitignore"
+commit "$P"
+(cd "$P" && sed -i '' 's/a - b/a + b/' calc.py && git diff > "$WORK/py.patch" && git checkout -q calc.py)
+run_check "$P" --test "python3 -m pytest tests" --fix "$WORK/py.patch" --protect tests
+check "all three checks pass, with pytest's count" "$(verdicts) $(grep '^passes=' "$WORK/out") $rc" "ok, ok, ok passes=2 0"
+check "...from tests that ran and failed on the base" "$(grep -c '2 failed' "$(kept)/start-1.log")" 1
+"$F" race "$P" -n 2 --name pyrace --agent '[ $FORKD_RACE_INDEX = 2 ] || sed -i "s/a - b/a + b/" calc.py' \
+    --test "python3 -m pytest tests" --protect tests --expect-passes 2 > "$WORK/out" 2>&1
+check "a race grades it by the same count" "$(grep '^test=' "$S/pyrace-1/race/result") $(grep '^test=' "$S/pyrace-2/race/result")" "test=passed test=failed"
+
+echo "the guest's Python"
+"$F" create "$P" --name py > /dev/null 2>&1
+guest() { "$F" run py -- sh -c "$1" 2>&1 | tail -1; }
+check "python is python3" "$(guest 'python -c "print(1 + 1)"')" 2
+check "venv makes a working environment, pip included" \
+    "$(guest 'python3 -m venv .venv && .venv/bin/python -m pip --version > /dev/null && .venv/bin/python -c "import sys; print(sys.prefix)"')" /workspace/.venv
+mkdir -p "$S/py/workspace/pkg"
+printf 'from setuptools import setup\nsetup(name="hello-forkd", version="1.0", py_modules=["hello_forkd"])\n' > "$S/py/workspace/pkg/setup.py"
+echo 'word = "installed"' > "$S/py/workspace/pkg/hello_forkd.py"
+check "pip installs outside a venv" \
+    "$(guest 'pip install --no-index --no-build-isolation ./pkg > pip.log 2>&1 || tail -1 pip.log; python3 -c "import hello_forkd; print(hello_forkd.word)"')" installed
+
 echo
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

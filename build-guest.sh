@@ -3,7 +3,7 @@
 # it then unwraps the kernel, but reads the offset and length from the header with od instead of hard-coding the values
 # pulls out the kernel modules the guest needs, plus their dependencies, and writes the order to load them in
 # then compiles init.c for Linux using Docker
-# finally builds rootfs.img: a read-only disk with Debian + Node, npm, git, python (only when its pinned Dockerfile changes)
+# finally builds rootfs.img: a read-only disk with Debian + Node, npm, git, python, pytest (only when its pinned Dockerfile changes)
 
 set -eu
 cd "$(dirname "$0")"
@@ -79,18 +79,21 @@ EOF
 # the root disk: Debian with the official Node build, so native npm packages built for glibc load. Pinned so a fresh
 # clone builds the same root: the base image by digest, apt packages by snapshot date, Node by version and checksum.
 # Its hash is guest/rootfs.key, which also names the guest in dependency image keys.
+# EXTERNALLY-MANAGED makes pip refuse to install outside a venv, to protect a system that outlives the install; a
+# sandbox's doesn't.
 ROOTFS_DOCKERFILE=$(cat <<'DOCKERFILE'
 FROM mirror.gcr.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN rm -f /etc/apt/sources.list.d/debian.sources \
  && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261211T000000Z bookworm main' > /etc/apt/sources.list \
  && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261211T000000Z bookworm-security main' >> /etc/apt/sources.list \
  && apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends bash coreutils curl git python3 python3-pip make ca-certificates e2fsprogs xz-utils procps wget unzip less netcat-openbsd file iproute2 >/dev/null \
+ && apt-get install -y -qq --no-install-recommends bash coreutils curl git python3 python3-pip python3-venv python3-pytest python-is-python3 make ca-certificates e2fsprogs xz-utils procps wget unzip less netcat-openbsd file iproute2 >/dev/null \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /tmp/node.tar.xz https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.xz \
  && echo '1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31  /tmp/node.tar.xz' | sha256sum -c - >/dev/null \
  && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
  && rm /tmp/node.tar.xz
+RUN rm /usr/lib/python3.11/EXTERNALLY-MANAGED
 RUN mkdir -p /workspace && printf '[safe]\n\tdirectory = *\n' > /etc/gitconfig
 DOCKERFILE
 )
