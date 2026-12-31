@@ -135,7 +135,9 @@ check "...with the reason in race/test.log" "$(grep -c "^forkd: the sandbox's VM
 check "...and one that prints without end too" "$(result 5)" "agent=exit 0 test=failed "
 check "the other racers pass" "$(result 1)$(result 6)" "agent=exit 0 test=passed agent=exit 0 test=passed "
 check "no racer is a sandbox error" "$(grep -c 'sandbox error' "$WORK/race.out")" 0
+check "...and none is called low-space" "$(cat "$S"/race-*/race/result | grep -c low-space)" 0
 drop $(ls "$S" | grep '^race-.*\.grade$') race-1 race-2 race-3 race-4 race-5 race-6
+
 stop_daemon
 
 echo "without the daemon"
@@ -164,6 +166,21 @@ touch "$S/still/workspace/stop"
 wait $BESIDE
 check "...the other isn't" "$? $(cat "$WORK/still.out")" "0 still here"
 check "...and it may run again" "$(run grows true)" 0
+drop grows still
+"$F" race "$R" -n 3 --name low --agent "touch go; sh agent.sh" --test "node --test --test-isolation=none" --protect test > "$WORK/race.out" 2>&1 &
+RACE=$!
+wait $RACE
+result() { grep -v -e '^passes=' -e '^protected' "$S/$1/race/result" | tr '\n' ' '; }
+check "a race agent stopped for that is low-space, and has failed" "$(result low-2)" "agent=low-space test=failed "
+check "...with the reason in race/grade.log, and no grade" \
+    "$(grep -c "^agent: the sandbox's VM was stopped: the Mac has .* free" "$S/low-2/race/grade.log") $([ -e "$S/low-2.grade" ] || echo none)" "1 none"
+check "...and one within reach of neither passes" "$(result low-1)" "agent=exit 0 test=passed "
+drop low-1.grade low-1 low-2 low-3.grade low-3
+sed -i '' 's/^3) .*/3) echo '"'"'require("child_process").execSync("python3 fill.py \/workspace\/big");'"'"' >> src.js ;;/' "$R/agent.sh"
+"$F" race "$R" -n 1 --name lowtest --agent "touch go; FORKD_RACE_INDEX=3 sh agent.sh" --test "node --test --test-isolation=none" --protect test > "$WORK/race.out" 2>&1
+check "a test stopped for that has failed, with reason=low-space" "$(result lowtest-1)" "agent=exit 0 test=failed reason=low-space "
+"$F" grade lowtest-1 --test true > "$WORK/out" 2>&1
+check "...and a test that isn't has no reason" "$(grep -c '^reason=' "$WORK/out") $(grep '^test=' "$WORK/out")" "0 test=passed"
 
 echo
 echo "$passed passed, $failed failed"

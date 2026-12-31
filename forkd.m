@@ -1518,6 +1518,7 @@ static void raceSay(NSString *line) {
 @property NSString *name;
 @property NSString *agent, *test; // outcomes, as race/result has them
 @property NSString *passes;       // the test summary's passing count, nil when its log has none
+@property NSString *reason;       // low-space when that stopped the test's VM, else nil
 @property int index, added, removed;
 @property double agentSeconds, testSeconds;
 @property NSArray<NSString *> *files, *protectedChanged;
@@ -1715,6 +1716,7 @@ static BOOL makeTestSandbox(NSString *name) {
 static NSString *outcomeWords(NSString *outcome) {
     if ([outcome isEqualToString:@"timeout"]) return @"timed out";
     if ([outcome isEqualToString:@"disk-limit"]) return @"disk limit";
+    if ([outcome isEqualToString:@"low-space"]) return @"low space";
     return [outcome isEqualToString:@"sandbox-error"] ? @"sandbox error" : outcome;
 }
 
@@ -1724,11 +1726,13 @@ static BOOL sandboxFailed(int rc) {
     return rc == 255 || rc == -1;
 }
 
-// Why the disk watch stopped the sandbox's VM, nil when it didn't. The guest can't reach the file, and prepareRun removes
+// Why the disk watch stopped the sandbox's VM, as disk-limit or low-space and then in words; nil when it didn't. The guest can't reach the file, and prepareRun removes
 // it once the sandbox may run again. An agent or a test that ends this way has failed: were it a sandbox error, filling
 // the disk would be a way to be left out of a score.
-static NSString *diskStop(NSString *name) {
-    return [NSString stringWithContentsOfFile:[sandboxDir(name) stringByAppendingPathComponent:@"disk-stop"] encoding:NSUTF8StringEncoding error:nil];
+static NSArray<NSString *> *diskStop(NSString *name) {
+    NSString *text = [NSString stringWithContentsOfFile:[sandboxDir(name) stringByAppendingPathComponent:@"disk-stop"] encoding:NSUTF8StringEncoding error:nil];
+    NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+    return lines.count == 2 ? lines : nil;
 }
 
 // What a test run's own summary counts, from the last one in its log: the code under test can write anything above it.
@@ -1784,7 +1788,8 @@ static TestSummary testSummary(NSString *log) {
 // Runs test in a fresh <name>.test made from <name>.grade and deletes it after, its output in log. Returns passed,
 // failed, timeout or sandbox-error, or nil when the copy can't be made. race, tree and check all grade through this. The
 // log is written in the copy, so what a test prints counts toward the copy's disk limit, and moved to log at the end.
-static NSString *testGrade(NSString *name, NSString *test, NSString *log, int timeout, double *seconds) {
+// *reason is set to low-space when the test failed because its VM was stopped for that.
+static NSString *testGrade(NSString *name, NSString *test, NSString *log, int timeout, double *seconds, NSString **reason) {
     NSString *copy = testName(name);
     if (!makeTestSandbox(name)) return nil;
     struct timespec t;
@@ -1793,7 +1798,8 @@ static NSString *testGrade(NSString *name, NSString *test, NSString *log, int ti
     int rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], written, timeout);
     if (seconds) *seconds = msSince(t) / 1000;
     char reply[16];
-    BOOL overDisk = rc != 0 && diskStop(copy);
+    NSString *overDisk = rc != 0 ? diskStop(copy)[0] : nil;
+    if (reason && [overDisk isEqualToString:@"low-space"]) *reason = overDisk;
     int sock = askDaemon("stop", copy.UTF8String, reply);
     if (sock >= 0) close(sock);
     rename(written.UTF8String, log.UTF8String);
@@ -1814,7 +1820,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     char reply[16];
     int rc, sock;
     // without an agent of its own here, a sandbox may still be one the disk watch stopped and that holds too much
-    NSString *overDisk = !agent && heldBytes(dir.UTF8String) > diskLimit(dir.UTF8String) ? diskStop(r.name) : nil;
+    NSArray<NSString *> *overDisk = !agent && heldBytes(dir.UTF8String) > diskLimit(dir.UTF8String) ? diskStop(r.name) : nil;
     if (agent) {
         NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:@"run", r.name, nil];
         for (NSString *e in env) [args addObjectsFromArray:@[ @"--env", e ]];
@@ -1825,8 +1831,8 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         rc = forkdRun(args, [logs stringByAppendingPathComponent:[role stringByAppendingString:@".log"]], agentTimeout);
         r.agentSeconds = msSince(t) / 1000;
         overDisk = rc != 0 ? diskStop(r.name) : nil;
-        r.agent = overDisk ? @"disk-limit" : rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : [NSString stringWithFormat:@"exit %d", rc];
-        raceSay(overDisk            ? [NSString stringWithFormat:@"%@: %@ stopped after %.0f s: %@", r.name, role, r.agentSeconds, overDisk]
+        r.agent = overDisk ? overDisk[0] : rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : [NSString stringWithFormat:@"exit %d", rc];
+        raceSay(overDisk            ? [NSString stringWithFormat:@"%@: %@ stopped after %.0f s: %@", r.name, role, r.agentSeconds, overDisk[1]]
                 : rc == -2          ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, role, agentTimeout]
                 : sandboxFailed(rc) ? [NSString stringWithFormat:@"%@: %@ sandbox error after %.0f s (race/%@.log)", r.name, role, r.agentSeconds, role]
                                     : [NSString stringWithFormat:@"%@: %@ done in %.0f s (exit %d)", r.name, role, r.agentSeconds, rc]);
@@ -1842,7 +1848,7 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
         // a diff that size isn't cloned around to be graded
         int log = openGradeLog(r.name);
         if (log >= 0) {
-            dprintf(log, "%s: %s\n", role.UTF8String ?: r.name.UTF8String, overDisk.UTF8String);
+            dprintf(log, "%s: %s\n", role.UTF8String ?: r.name.UTF8String, overDisk[1].UTF8String);
             close(log);
         }
         outcome = @"failed";
@@ -1852,16 +1858,20 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     BOOL graded = !outcome;
     r.protectedChanged = changed;
     r.passes = nil;
+    r.reason = nil;
     if (graded) {
         double seconds = 0;
+        NSString *reason = nil;
         NSString *log = [logs stringByAppendingPathComponent:[testRole stringByAppendingString:@".log"]];
-        outcome = testGrade(r.name, test, log, testTimeout, &seconds);
+        outcome = testGrade(r.name, test, log, testTimeout, &seconds, &reason);
+        r.reason = reason;
         r.testSeconds = seconds;
         if (outcome) {
             TestSummary summary = testSummary(log);
             if (summary.found) r.passes = [NSString stringWithFormat:@"%ld", summary.passed];
             NSString *line = [outcome isEqualToString:@"timeout"] ? [NSString stringWithFormat:@"%@: %@ timed out after %d s", r.name, testRole, testTimeout]
                              : [NSString stringWithFormat:@"%@: %@ %@ in %.0f s", r.name, testRole, outcomeWords(outcome), seconds];
+            if (reason) line = [line stringByAppendingFormat:@": its VM was stopped, the Mac was low on space (race/%@.log)", testRole];
             if (expectPasses && [outcome isEqualToString:@"passed"] && !(summary.found && !summary.failed && summary.passed == expectPasses)) {
                 outcome = @"failed";
                 NSString *why = [NSString stringWithFormat:@"%@, not %d passed",
@@ -1885,8 +1895,9 @@ static void agentThenTest(Racer *r, NSString *role, NSString *agent, NSArray<NSS
     r.test = outcome;
     dispatch_semaphore_signal(testSlots);
     // protected_changed holds file names the agent chose, so it is the last line
-    NSString *result = [NSString stringWithFormat:@"%@test=%@\npasses=%@\nprotected_changed=%@\n",
-                        agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, r.passes ?: @"", [changed componentsJoinedByString:@","]];
+    NSString *result = [NSString stringWithFormat:@"%@test=%@\npasses=%@\n%@protected_changed=%@\n",
+                        agent ? [NSString stringWithFormat:@"agent=%@\n", r.agent] : @"", r.test, r.passes ?: @"",
+                        r.reason ? [NSString stringWithFormat:@"reason=%@\n", r.reason] : @"", [changed componentsJoinedByString:@","]];
     [result writeToFile:[logs stringByAppendingPathComponent:@"result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
@@ -2164,7 +2175,7 @@ static NSArray<NSString *> *checkPhase(NSString *name, NSString *phase, NSString
     NSMutableArray<NSString *> *outcomes = [NSMutableArray array];
     for (int k = 1; k <= runs; k++) {
         NSString *out = [kept stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%d.log", phase, k]];
-        NSString *outcome = testGrade(name, test, out, 600, NULL) ?: @"sandbox-error";
+        NSString *outcome = testGrade(name, test, out, 600, NULL, NULL) ?: @"sandbox-error";
         [outcomes addObject:outcome];
         TestSummary summary = testSummary(out);
         [passes addObject:summary.found ? [NSString stringWithFormat:@"%ld", summary.passed] : @"none"];
@@ -4042,7 +4053,7 @@ static ProxyListener *attachProxy(VZVirtualMachine *vm, NSArray<NSString *> *all
 @property(nonatomic, copy) NSString *dir;
 @property(nonatomic, copy) NSString *console; // the VM's console log, which root in it can write to
 @property(nonatomic) long long held, grew; // held is -1 until the first count
-@property(nonatomic, copy) void (^stop)(NSString *why);
+@property(nonatomic, copy) void (^stop)(NSString *rule, NSString *why);
 @end
 @implementation DiskWatch
 @end
@@ -4113,7 +4124,7 @@ static void checkDisk(void) {
         w.grew = w.held < 0 ? 0 : held - w.held;
         w.held = held;
         if (held > limit) {
-            w.stop([NSString stringWithFormat:@"the sandbox's VM was stopped: it holds %.2f GB on the Mac's disk and its limit is %lld GB", inGB(held), limit >> 30]);
+            w.stop(@"disk-limit", [NSString stringWithFormat:@"the sandbox's VM was stopped: it holds %.2f GB on the Mac's disk and its limit is %lld GB", inGB(held), limit >> 30]);
         }
     });
     if (!dropped || left >= (long long)DISK_FLOOR_GB << 30) return;
@@ -4122,7 +4133,7 @@ static void checkDisk(void) {
         if (w.grew > most.grew) most = w;
     }
     if (most && most.held <= diskLimit(most.dir.UTF8String)) {
-        most.stop([NSString stringWithFormat:@"the sandbox's VM was stopped: the Mac has %.2f GB free, less than the %d GB forkd keeps, and this "
+        most.stop(@"low-space", [NSString stringWithFormat:@"the sandbox's VM was stopped: the Mac has %.2f GB free, less than the %d GB forkd keeps, and this "
                                               "sandbox grew most, by %.2f GB to %.2f GB", inGB(left), DISK_FLOOR_GB, inGB(most.grew), inGB(most.held)]);
     }
 }
@@ -4136,7 +4147,7 @@ static void diskTick(void) {
 }
 
 // stop runs on the watch's queue, or a thread it waits for: it hands the work to the queue its VM is on
-static void watchDisk(NSString *dir, NSString *console, void (^stop)(NSString *why)) {
+static void watchDisk(NSString *dir, NSString *console, void (^stop)(NSString *rule, NSString *why)) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         diskQueue = dispatch_queue_create("forkd.disk", DISPATCH_QUEUE_SERIAL);
@@ -4162,8 +4173,8 @@ static void unwatchDisk(NSString *dir) {
     });
 }
 
-static void writeDiskStop(NSString *dir, NSString *why) {
-    [why writeToFile:[dir stringByAppendingPathComponent:@"disk-stop"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+static void writeDiskStop(NSString *dir, NSString *rule, NSString *why) {
+    [[NSString stringWithFormat:@"%@\n%@", rule, why] writeToFile:[dir stringByAppendingPathComponent:@"disk-stop"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
 static dispatch_queue_t vmQueue;
@@ -4334,9 +4345,9 @@ static int runInVM(void) {
                 exit(255);
             }
             NSString *dir = @(sandboxRun.workspace).stringByDeletingLastPathComponent;
-            watchDisk(dir, consoleLogPath, ^(NSString *why) {
+            watchDisk(dir, consoleLogPath, ^(NSString *rule, NSString *why) {
                 dispatch_async(vmQueue, ^{
-                    writeDiskStop(dir, why);
+                    writeDiskStop(dir, rule, why);
                     [vm stopWithCompletionHandler:^(NSError *error) {}];
                 });
             });
@@ -4445,10 +4456,10 @@ static void giveVM(NSString *workspace, WarmVM *w) {
     sandboxVMs[workspace] = w;
     NSString *dir = workspace.stringByDeletingLastPathComponent;
     NSString *console = w.console;
-    watchDisk(dir, console, ^(NSString *why) {
+    watchDisk(dir, console, ^(NSString *rule, NSString *why) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (sandboxVMs[workspace] != w) return;
-            writeDiskStop(dir, why);
+            writeDiskStop(dir, rule, why);
             printf("daemon: %s: %s\n", dir.lastPathComponent.UTF8String, why.UTF8String);
             // no sandbox owns a pool log, so nobody would delete one that a guest filled
             stopSandboxVM(w, ^{

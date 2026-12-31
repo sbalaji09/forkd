@@ -571,12 +571,13 @@ static void readGuestTrace(int fd) {
     }
 }
 
-// Why the guest went away in the middle of a command: the disk watch leaves its reason in disk-stop before it stops a VM.
+// Why the guest went away in the middle of a command: before it stops a VM, the disk watch leaves two lines in disk-stop,
+// which rule stopped it (disk-limit or low-space) and the reason in words.
 void reportLost(const struct runRequest *r) {
     char reason[512] = "";
     FILE *f = fopen(r->diskStop, "r");
     if (f) {
-        if (!fgets(reason, sizeof reason, f)) reason[0] = '\0';
+        if (!fgets(reason, sizeof reason, f) || !fgets(reason, sizeof reason, f)) reason[0] = '\0';
         fclose(f);
     }
     fprintf(errors(), "forkd: %s\n", reason[0] ? reason : "lost connection to guest before the command finished");
