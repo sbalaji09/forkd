@@ -1,0 +1,42 @@
+diff --git a/lib/operators.js b/lib/operators.js
+index 3c2c2af..9067eb7 100644
+--- a/lib/operators.js
++++ b/lib/operators.js
+@@ -352,6 +352,12 @@ function safeFromEntries(entries) {
+   return obj
+ }
+ 
++// An empty list or map literal is typed with unbound type parameters (list<T>, map<K, V>).
++// Treat such an element as dyn so that operators don't match every placeholder overload.
++function concreteElementType(t) {
++  return t.kind === 'param' ? dynType : t
++}
++
+ function comprehensionElementType(chk, iterable, ctx) {
+   const iterType = chk.check(iterable, ctx)
+   if (iterType.kind === 'dyn') return iterType
+@@ -664,14 +670,23 @@ export const OPERATORS = {
+   comprehension: {
+     check(chk, ast, ctx) {
+       const args = ast.args
++      const elementType = comprehensionElementType(chk, args.iterable, ctx)
+       args.iterCtx = ctx
+-        .forkWithVariable(args.iterVarName, comprehensionElementType(chk, args.iterable, ctx))
++        .forkWithVariable(args.iterVarName, concreteElementType(elementType))
+         .setAccuType(chk.check(args.init, ctx))
+ 
+       const stepType = chk.check(args.step, args.iterCtx)
+       const handler = args.errorsAreFatal ? runComprehension : runQualifier
+       ast.handle = maybeAsync(args.iterable, false, handler)
+       if (args.kind === 'quantifier') return chk.boolType
++      // Over an unknown element type the result is empty and stays unknown (list<T>),
++      // so it remains usable in homogeneous aggregate literals, e.g. [[].filter(x, true), [1]].
++      if (
++        elementType.kind === 'param' &&
++        stepType.kind === 'list' &&
++        stepType.valueType.kind === 'dyn'
++      )
++        return chk.getType('list<T>')
+       return stepType
+     },
+     evaluate(ev, ast, ctx) {

@@ -1,0 +1,82 @@
+diff --git a/lib/operators.js b/lib/operators.js
+index 3c2c2af..51a7e6f 100644
+--- a/lib/operators.js
++++ b/lib/operators.js
+@@ -239,6 +239,10 @@ function evaluateUnary(ev, ast, ctx) {
+   return ast.handle(ev.run(ast.args, ctx), ast, ev)
+ }
+ 
++// A bare type parameter (the element type of an empty literal such as [] or {}) matches every
++// overload, so like dyn it must be resolved at runtime rather than by static overload lookup.
++const isUnresolvedType = (t) => t.hasDynType || t.kind === 'param'
++
+ function checkBinary(chk, ast, ctx) {
+   const op = ast.op
+   const left = chk.check((ast.left = ast.args[0]), ctx)
+@@ -246,14 +250,16 @@ function checkBinary(chk, ast, ctx) {
+   ast.candidates = chk.registry.operatorCandidates(op)
+ 
+   const overload =
+-    left.hasDynType || right.hasDynType ? undefined : ast.candidates.findBinaryOverload(left, right)
++    isUnresolvedType(left) || isUnresolvedType(right)
++      ? undefined
++      : ast.candidates.findBinaryOverload(left, right)
+ 
+   ast.handle = maybeAsync(ast.left, ast.right, overload?.handler || handleBinary)
+   if (overload) return overload.returnType
+ 
+   const type = ast.candidates.checkBinaryOverload(left, right)
+-  if (!left.hasDynType) ast.leftStaticType = left
+-  if (!right.hasDynType) ast.rightStaticType = right
++  if (!isUnresolvedType(left)) ast.leftStaticType = left
++  if (!isUnresolvedType(right)) ast.rightStaticType = right
+   if (type) return type
+ 
+   throw chk.createError(
+diff --git a/test/empty-literal-comprehension.test.js b/test/empty-literal-comprehension.test.js
+new file mode 100644
+index 0000000..efe01b0
+--- /dev/null
++++ b/test/empty-literal-comprehension.test.js
+@@ -0,0 +1,41 @@
++import {describe, test} from 'node:test'
++import assert from 'node:assert/strict'
++import {Environment} from '../lib/index.js'
++
++// Regression tests for comprehensions over empty literals with comparison predicates.
++// The element type of [] / {} is an unresolved type parameter, which used to match every
++// comparison overload and fail with "Operator overload ... overlaps with ...".
++describe('comprehensions over empty literals', () => {
++  const env = new Environment()
++
++  test('all() and exists() with a comparison predicate do not throw', () => {
++    assert.equal(env.evaluate('[].all(x, x > 0)'), true)
++    assert.equal(env.evaluate('[].exists(x, x > 0)'), false)
++  })
++
++  test('every ordering operator resolves on the iteration variable', () => {
++    for (const op of ['<', '<=', '>', '>=', '==', '!=']) {
++      assert.equal(env.evaluate(`[].all(x, x ${op} 0)`), true, `all with ${op}`)
++      assert.equal(env.evaluate(`[].exists(x, x ${op} 0)`), false, `exists with ${op}`)
++      assert.equal(env.evaluate(`[].exists_one(x, x ${op} 0)`), false, `exists_one with ${op}`)
++      assert.equal(env.evaluate(`{}.all(k, k ${op} 0)`), true, `map all with ${op}`)
++    }
++  })
++
++  test('the predicate result is typed as bool', () => {
++    const result = env.check('[].all(x, x > 0)')
++    assert.equal(result.valid, true)
++    assert.equal(result.type, 'bool')
++  })
++
++  test('non-empty lists with comparisons keep working', () => {
++    assert.equal(env.evaluate('[1].all(x, x > 0)'), true)
++    assert.equal(env.evaluate('[1].all(x, x > 1)'), false)
++    assert.equal(env.evaluate('([] + [1]).all(x, x > 0)'), true)
++  })
++
++  test('filter and map over empty literals stay usable in homogeneous literal lists', () => {
++    assert.deepEqual(env.evaluate('[[].filter(x, true), [1]]'), [[], [1n]])
++    assert.deepEqual(env.evaluate('[[1], [].map(x, x)]'), [[1n], []])
++  })
++})

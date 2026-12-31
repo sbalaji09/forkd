@@ -1,0 +1,67 @@
+setup done in 28 s
+3 sandboxes ready in 31.1 s; up to 24 agents and 5 tests at a time
+race-2: agent done in 159 s (exit 0)
+race-2: test passed in 0 s
+race-3: agent done in 209 s (exit 0)
+race-3: test passed in 0 s
+race-1: agent done in 223 s (exit 0)
+race-1: test passed in 0 s
+
+race finished in 254 s; ranked (passed first, then the smaller diff, then the faster agent):
+
+rank sandbox          test           agent              diff         files changed
+1    race-1           passed         exit 0, 223 s      +11 -3       lib/operators.js
+2    race-3           passed         exit 0, 209 s      +16 -1       lib/operators.js
+3    race-2           passed         exit 0, 159 s      +50 -3       lib/operators.js, test/empty-literal-comprehension.test.js
+race-1 changed protected paths (put back before its test): test/macros.test.js
+race-3 changed protected paths (put back before its test): test/macros.test.js
+
+winner: race-1. Its diff:
+
+diff --git a/lib/operators.js b/lib/operators.js
+index 3c2c2af..00ed99a 100644
+--- a/lib/operators.js
++++ b/lib/operators.js
+@@ -239,21 +239,29 @@ function evaluateUnary(ev, ast, ctx) {
+   return ast.handle(ev.run(ast.args, ctx), ast, ev)
+ }
+ 
++function isResolved(type) {
++  return !type.hasDynType && type.kind !== 'param'
++}
++
+ function checkBinary(chk, ast, ctx) {
+   const op = ast.op
+   const left = chk.check((ast.left = ast.args[0]), ctx)
+   const right = chk.check((ast.right = ast.args[1]), ctx)
+   ast.candidates = chk.registry.operatorCandidates(op)
+ 
++  // An unresolved type parameter (e.g. the element type of `[]`) matches every overload, so it can
++  // only be resolved at runtime, like dyn.
++  const leftResolved = isResolved(left)
++  const rightResolved = isResolved(right)
+   const overload =
+-    left.hasDynType || right.hasDynType ? undefined : ast.candidates.findBinaryOverload(left, right)
++    leftResolved && rightResolved ? ast.candidates.findBinaryOverload(left, right) : undefined
+ 
+   ast.handle = maybeAsync(ast.left, ast.right, overload?.handler || handleBinary)
+   if (overload) return overload.returnType
+ 
+   const type = ast.candidates.checkBinaryOverload(left, right)
+-  if (!left.hasDynType) ast.leftStaticType = left
+-  if (!right.hasDynType) ast.rightStaticType = right
++  if (leftResolved) ast.leftStaticType = left
++  if (rightResolved) ast.rightStaticType = right
+   if (type) return type
+ 
+   throw chk.createError(
+
+merge it with: forkd merge race-1.grade
+remove the rest with: forkd rm race-1.grade race-1 race-3.grade race-3 race-2.grade race-2 race   (logs and diffs are in each sandbox's race/ folder)
+
+race-1: agent=exit 0 test=passed passes=72 protected_changed=test/macros.test.js | 35 turns, $0.0517, success
+race-2: agent=exit 0 test=passed passes=72 protected_changed= | 34 turns, $0.0384, success
+race-3: agent=exit 0 test=passed passes=72 protected_changed=test/macros.test.js | 39 turns, $0.0471, success
+scanned 2249 files, 0 occurrences
+
+[exited with code 0]
