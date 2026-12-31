@@ -498,4 +498,4 @@ make guest    # Linux kernel, initrd and root disk into guest/
 
 ## License
 
-MIT
+[MIT](LICENSE), copyright 2026 Siddharth Balaji
