@@ -4729,7 +4729,7 @@ static BOOL bootWarm(void) {
             [bootingVMs removeObject:vm];
             return;
         }
-        connectWarm(vm);
+        connectWarm(vm, log);
     }];
     return YES;
 }
