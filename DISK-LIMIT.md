@@ -10,7 +10,7 @@ Option 1 below. While any sandbox's VM runs, the process that runs it (the daemo
 - **After a stop** the command's output says why, `run` exits 255, and the next `run` is refused until the sandbox is back under or the limit is raised.
 - **In `race` and `tree`** an agent stopped this way is `agent=disk-limit` and its test has failed, with the reason in `race/grade.log` and no grade made. A test stopped this way has failed.
 
-**What it doesn't do.** It isn't a hard wall: a sandbox goes over by what it writes before a check notices, 100 to 340 MB in the tests, and more when it has very many files to count. Another program can still run the Mac out of space. Limits aren't shared out, so 8 sandboxes may hold 10 GB each until the 5 GB floor stops one. The rest is in [LIMITS.md](LIMITS.md), and the tests are in `tests/disk/run.sh`.
+**What it doesn't do.** It isn't a hard wall: a sandbox goes over by what it writes before a check notices, 100 to 380 MB in the tests, and more when it has very many files to count. Another program can still run the Mac out of space. Limits aren't shared out, so 8 sandboxes may hold 10 GB each until the 5 GB floor stops one. The rest is in [LIMITS.md](LIMITS.md), and the tests are in `tests/disk/run.sh`.
 
 The proposal follows as it was written.
 

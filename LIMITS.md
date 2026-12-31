@@ -168,7 +168,7 @@ These block real use or are already broken:
 
 While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB drop counts what every running sandbox alone holds and stops the VM of one over `--disk` (10 GB), or of the one that grew most with under 5 GB free.
 
-- [ ] **It isn't a hard wall.** A sandbox goes over by what it writes before the check notices: 100-340 MB in tests with one writer and few files. A sandbox with very many files takes longer to count (57 ms for 18,000), and it writes on meanwhile.
+- [ ] **It isn't a hard wall.** A sandbox goes over by what it writes before the check notices: 100-380 MB in tests with one writer and few files. A sandbox with very many files takes longer to count (57 ms for 18,000), and it writes on meanwhile.
 - [ ] **Another program can still fill the Mac**, and with under 5 GB free its writes can get a sandbox stopped: each 256 MB drop stops the running sandbox that grew most, however little that was. In a race that sandbox has failed.
 - [ ] **Limits add up.** Each of 8 racers may hold 10 GB, and a stopped sandbox keeps what it wrote until you delete it. Only the 5 GB floor looks at the total.
 - [ ] **What a sandbox shares with a snapshot isn't counted**, so `checkpoint` or `fork` starts its count again. Only you can run those, not the guest.
