@@ -4,6 +4,7 @@ Goal: give one task to N agents, each in its own sandbox, test every result, ran
 
 ```
 forkd race <base> -n N --agent "<command>" --test "<command>" [--allow-host H]... [--secret NAME[=host]]...
+           [--setup "<command>" [--setup-allow-host H]...]
 ```
 
 Today a user can do it by hand (`create` × N, `run` the agent in each, `run` the test in each, `diff` each, compare, `merge`), which is a dozen commands and a spreadsheet. `race` is that loop, nothing more: no scoring model, no agent framework, no UI.
@@ -46,6 +47,12 @@ A study can only read a pass or a cheat if the task itself is sound. `forkd chec
 
 `--expect-passes N` on `race` and `tree` makes the reference fix's count part of passing: exit 0, a summary, no failure and exactly N passes, else `failed` with the reason in `race/grade.log`. The test command should name the protected test files, or files an agent adds are counted too. The count comes from the last summary in the log, since the code under test can write anything above it. `check` reads it with the same parser. In the guest (node v24.24.0) `process.exit(0)` while a test file is imported or in one of its tests makes `node --test` exit 0 and report the whole file as one passing test; with `--test-isolation=none` it exits 0 and prints nothing.
 
+## Hosts for the setup only (2026-12-31)
+
+With `--setup`, the racers are forks of the sandbox the setup ran in, and a fork inherits its `--allow-host` list. A registry the setup needed was therefore open to every agent, which could install a later release of the repo with the fix in it.
+
+`--setup-allow-host H`, on `race` and `check`, passes H to the setup's own `forkd run --allow-host`, which opens it for that one command. It never becomes part of the sandbox's list, so racers, grades and tests don't have it. The setup sandbox's `meta` records the hosts as `setup_allow=`; no run reads that line, and `fork` copies only the keys it knows, which don't include it. `--allow-host` still means setup and agents both. Without `--setup` the flag is a usage error.
+
 ## Done when (each is a test that fails before the change)
 
 `tests/race/run.sh`, no model involved: the base holds one failing test and a fake agent that branches on `FORKD_RACE_INDEX`: 1 makes a small correct fix, 2 a wrong fix, 3 a larger correct fix, 4 hangs.
@@ -75,4 +82,4 @@ Written before clean-room grading, above.
 - **Flaky tests make the ranking noisy**; `race` runs each test once.
 - **Spend.** N agents spend N times; there's no per-secret request cap yet (M9's optional `--secret-max-requests` was never built). The agent command's own limits (`--max-turns`, a budget flag) are the control for now, and LIMITS says so.
 - **Merge conflicts.** If the base changes while the race runs, `merge <winner>` can refuse, as any merge does.
-- **Agents need their tools in the sandbox.** The Debian root has Node and npm but no agent CLI; the agent command installs it (e.g. `npx -y @anthropic-ai/claude-code`, with `--allow-host registry.npmjs.org`), once per sandbox.
+- **Agents need their tools in the sandbox.** The Debian root has Node and npm but no agent CLI; the agent command installs it (e.g. `npx -y @anthropic-ai/claude-code`, with `--allow-host registry.npmjs.org`), once per sandbox. Since then `--setup` installs it once, with `--setup-allow-host registry.npmjs.org`.

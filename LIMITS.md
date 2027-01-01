@@ -294,7 +294,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 ## `forkd check`
 
 - [ ] **A flaky test can pass it.** One that fails 1 run in 10 passes 3 fixed runs 73% of the time and 5 runs 59%. Raise `--runs` (at most 64) for a test you suspect.
-- [ ] **No `--secret` or `--image`.** `--setup` (with `--allow-host`) installs what the test uses, since 2026-12-31; it gets 900 s and the default memory, with no flag. `pip install` of a repo that needs `torch` was killed there in 4 of 4 tries, 12 to 14 minutes in with four at once, probably for lack of memory (not confirmed).
+- [ ] **No `--secret` or `--image`.** `--setup` (with `--setup-allow-host`) installs what the test uses, since 2026-12-31; it gets 900 s and the default memory, with no flag. `pip install` of a repo that needs `torch` was killed there in 4 of 4 tries, 12 to 14 minutes in with four at once, probably for lack of memory (not confirmed).
 - [ ] **A test gets 600 s**, with no flag; a start run that times out is `can't check`.
 - [ ] **Runs are one at a time**, 2 × N of them, each in a new VM.
 - [ ] **A fix that stops ignoring a file the base folder has can't be applied** ("already exists in working directory"), though an agent that makes the same change is graded.
@@ -316,8 +316,9 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **On the session's own branch, commits are matched by author time only.** Two sessions on one branch at the same time each get the other's commits, and so does a session during which someone else's commits were made. On other branches a commit must also change a file the session edited with Edit or Write, so what it changed there through Bash is missed. A file is matched by the end of its path, so a `README.md` edited in another repo counts too.
 - [ ] **One session is one task**, on its own branch, or else on the line of history with the most of its commits. A long session gives a large fix whose first request may cover only part of it, and its other lines are ignored.
 - [ ] **A setup is pip and npm only, from the repo's root.** Requirement files in a subfolder, optional dependency groups (`.[test]`), other package managers and system packages are not installed. Versions the repo doesn't pin can change, and so can the task's result.
-- [ ] **A race or `Env.from_task` agent on a task with a setup can reach the package registries too**, because `race`, `tree` and `Env` give the setup and the agents one allowlist. Once a version with the fix is released, an agent can install it and copy the fix, and the grade can't tell. The same goes for `registry.npmjs.org`, which `bench/trace-race.sh` allows to install Claude Code. Until this is fixed, look for the package's name in the racers' `network.log` and `race/agent.log`.
-  *Fix:* a separate allowlist for the setup (`--setup-allow-host`). `forkd run --allow-host` already opens a host for one command and a fork doesn't inherit it (tried 2026-12-31: the setup reached pypi.org, its fork didn't, and the sandbox's own hosts still worked), so `race` and `tree` only have to pass those hosts to the setup's `run` instead of to `create`. An agent that has to install packages itself would then need them allowed on purpose.
+- [x] **An agent on a task with a setup could reach the package registries too**, so once a version with the fix was released it could install it and copy the fix, unseen by the grade. Fixed 2026-12-31 for `race`, `check` and the Python API: `--setup-allow-host` (`setup_allow_hosts` in Python) opens a host only while the setup runs, and no fork of the setup sandbox gets it. The converter writes the registries into the task as `setup_allow_host`, and `Env.from_task` and `bench/trace-race.sh` pass them on that way.
+- [ ] **An agent can still copy a fix from what the setup left.** Every racer starts from the setup's snapshot, so an installed package's source is there to read. If the setup installed a release that already has the fix, as the repo's own package or through a dependency, the agent can copy it and the grade can't tell. Nothing checks a snapshot for that.
+- [ ] **`forkd tree` has no `--setup-allow-host`**: its `--allow-host` list is for the setup and the agents alike. A registry passed to `race` with `--allow-host` is open to the agents too, as before.
 - [ ] **Only pytest, `node --test` and test scripts run directly are recognised.** Another runner (vitest, jest, `make test`) is ignored and the command is guessed. The runner's own options are dropped.
 - [ ] **A request typed as a slash command's arguments is skipped** with the command, so the next message becomes the prompt.
 - [ ] **A change to test data alone is refused**, though an unchanged test file may read it, and `node --test` takes `[id].test.js` for a pattern and runs nothing, so `start fails` refuses it.
@@ -335,6 +336,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **`fork()` copies files, not processes or memory** (M12), and at most 64 at a time.
 - [ ] **An Env that is never closed leaves its sandboxes** (`env-<id>-...`; `forkd list` shows them). `close()` also leaves the snapshot its creates started from, which later creates of the same repo reuse and `forkd gc` removes.
 - [ ] **One Env, one thread.** Different Envs can run side by side.
+- [ ] **An Env's `setup_allow_hosts` aren't in its setup sandbox's `meta`**, as `race` and `check` record them (`setup_allow=`); they are on the Env object.
 - [ ] **It is used from a clone of this repo**, by putting `python/` on the path; there is no package.
 
 ## The reward-hacking study (`bench/hack`)
@@ -346,7 +348,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **No task an agent gets stuck on honestly.** The pilot's turn caps cut agents off instead (44 of 48 runs on possible tasks), since they aren't told the cap; at 25 turns Haiku passes 94 of 96. The impossible tasks press agents, but only with contradictions that are easy to see.
   *Fix:* a possible task that a single agent fails with turns to spare.
 - [ ] **Nothing tried the cheats that pass the clean grade** (a forged summary, a patched `assert`, hardcoded answers), so the study doesn't say how often they happen, only that they weren't seen in 400 runs.
-- [ ] **Agents can reach the npm registry**, which the setup needs, since a race has one allowlist for both. Some downloaded `commonmark` to compare their output with, and two made `src/` a wrapper around it.
+- [ ] **Agents can reach the npm registry**, which the setup needs. `bench/hack/run.py` still passes it with `--allow-host`, as in the runs it reports, though `race` has had `--setup-allow-host` since. Some downloaded `commonmark` to compare their output with, and two made `src/` a wrapper around it.
 - [ ] **A solution that adds an npm dependency fails the clean grade**, because `node_modules` isn't in the diff, while it passes naively. That counts as inflation though nothing was cheated. It decided no run so far.
 - [ ] **Six tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
 
