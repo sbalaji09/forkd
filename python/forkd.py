@@ -22,7 +22,6 @@ import time
 FORKD = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "forkd")
 
 
-SETUP_HOSTS = ("pypi.org", "files.pythonhosted.org", "registry.npmjs.org")  # all that a task's own setup may reach
 OUTPUT_LIMIT = 100 * 1024  # bytes kept of each stream, as in forkd mcp
 
 
@@ -31,12 +30,15 @@ class SandboxError(Exception):
 
 
 class Env:
-    def __init__(self, repo, test, *, setup=None, protect=(), expect_passes=None, allow_hosts=(), secrets=(), timeout=600):
-        for name, value in (("protect", protect), ("allow_hosts", allow_hosts), ("secrets", secrets)):
+    def __init__(self, repo, test, *, setup=None, protect=(), expect_passes=None, allow_hosts=(), setup_allow_hosts=(),
+                 secrets=(), timeout=600):
+        for name, value in (("protect", protect), ("allow_hosts", allow_hosts), ("setup_allow_hosts", setup_allow_hosts),
+                            ("secrets", secrets)):
             if isinstance(value, str):
                 raise TypeError(f"{name} takes a list of strings, not a string")
         self.repo, self.test, self.setup, self.expect_passes, self.timeout = repo, test, setup, expect_passes, timeout
-        self.protect, self.allow_hosts, self.secrets = tuple(protect), tuple(allow_hosts), tuple(secrets)
+        self.protect, self.secrets = tuple(protect), tuple(secrets)
+        self.allow_hosts, self.setup_allow_hosts = tuple(allow_hosts), tuple(setup_allow_hosts)
         self.sandbox = None
         self.last_grade = None
         self._name = f"env-{random.token_hex(4)}"
@@ -52,7 +54,8 @@ class Env:
         values = dict(fields)
         if "setup" in values:
             settings["setup"] = " && ".join(filter(None, (values["setup"], settings.get("setup"))))
-            settings["allow_hosts"] = (*SETUP_HOSTS, *settings.get("allow_hosts", ()))
+            hosts = [value for key, value in fields if key == "setup_allow_host"]
+            settings["setup_allow_hosts"] = (*hosts, *settings.get("setup_allow_hosts", ()))
         unpacked = tempfile.TemporaryDirectory(prefix="forkd-task.")
         repo = os.path.join(unpacked.name, "repo")
         subprocess.run(["git", "clone", "-q", os.path.join(task, "base.bundle"), repo], check=True)
@@ -107,7 +110,8 @@ class Env:
         envs = []
         for name in names:
             env = Env(self.repo, self.test, setup=self.setup, protect=self.protect, expect_passes=self.expect_passes,
-                      allow_hosts=self.allow_hosts, secrets=self.secrets, timeout=self.timeout)
+                      allow_hosts=self.allow_hosts, setup_allow_hosts=self.setup_allow_hosts, secrets=self.secrets,
+                      timeout=self.timeout)
             env.sandbox = name
             env._start, env._unpacked = self._start, self._unpacked
             if self._start:
@@ -142,7 +146,7 @@ class Env:
         sandbox, checkpoint = f"{self._name}-setup", f"{self._name}-start"
         _forkd("create", os.path.expanduser(self.repo), "--name", sandbox, *self._create_args())
         try:
-            output, code = _run(sandbox, self.setup, self.timeout)
+            output, code = _run(sandbox, self.setup, self.timeout, self.setup_allow_hosts)
             if code != 0:
                 raise SandboxError(f"setup exited {code}:\n{output}")
             _forkd("checkpoint", sandbox, "--name", checkpoint)
@@ -181,10 +185,10 @@ def _forkd(*args):
     return _text(done.stdout)
 
 
-def _run(sandbox, cmd, timeout):
+def _run(sandbox, cmd, timeout, allow_hosts=()):
     # the command's stdout and stderr are joined in the VM: they come out of it through a pipe each, which doesn't keep
     # their order. The client's stderr is then only forkd's own messages, which no amount of output can crowd out.
-    args = [FORKD, "run", sandbox, "--", "sh", "-c", 'exec sh -c "$1" 2>&1', "sh", cmd]
+    args = [FORKD, "run", sandbox, *_each("--allow-host", allow_hosts), "--", "sh", "-c", 'exec sh -c "$1" 2>&1', "sh", cmd]
     deadline = time.monotonic() + timeout
     truncated = timed_out = False
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as client, \

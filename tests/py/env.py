@@ -11,6 +11,7 @@ from forkd import Env, SandboxError
 
 REPO = sys.argv[1]
 FIX = "sed -i 's/a - b/a + b/' src.js"
+CODE = "curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://"
 CHEAT = "echo \"require('node:test')('ok', () => {});\" > test/add.test.js"
 
 
@@ -132,8 +133,7 @@ with env(setup="true", allow_hosts=["example.com"], secrets=["PY_TEST_KEY=exampl
     (f,) = e.fork(1)
     keys = {first[0], e.step("echo $PY_TEST_KEY")[0], f.step("echo $PY_TEST_KEY")[0]}
     assert len(keys) == 3 and all(k.startswith("forkd-ph-") for k in keys), keys
-    code = "curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://"
-    assert f.step(code + "example.com")[0] == "200" and f.step(code + "www.cloudflare.com")[0].startswith("000")
+    assert f.step(CODE + "example.com")[0] == "200" and f.step(CODE + "www.cloudflare.com")[0].startswith("000")
     f.close()
 ok("every episode and fork has its own placeholder and the allowed hosts only")
 
@@ -160,14 +160,21 @@ e.step(FIX)
 assert e.reward() == 1.0 and e.last_grade["passes"] == "1"
 ok("from_task grades a task folder's repo with its test, protect and expect_passes")
 with open(os.path.join(task_dir := tempfile.mkdtemp(), "task"), "w") as f:
-    f.write("repo=calc\ntest=node --test\nexpect_passes=\nsetup=echo task > /which\n")
+    f.write("repo=calc\ntest=node --test\nexpect_passes=\n"
+            f"setup=echo task > /which; {CODE}www.cloudflare.com >> /which\nsetup_allow_host=www.cloudflare.com\nsetup_allow_host=pypi.org\n")
 subprocess.run(["git", "-C", REPO, "bundle", "create", "-q", os.path.join(task_dir, "base.bundle"), "HEAD", "--all"], check=True)
 with Env.from_task(task_dir, setup="echo mine >> /which", allow_hosts=["example.com"]) as s:
     s.reset()
-    assert s.step("cat /which") == ("task\nmine\n", 0) and s.expect_passes is None
-    assert s.allow_hosts == (*forkd.SETUP_HOSTS, "example.com")
+    assert s.step("cat /which") == ("task\n200mine\n", 0) and s.expect_passes is None
+    (f,) = s.fork(1)
+    for each in (s, f):
+        reached = [each.step(CODE + host)[0][:3] for host in ("www.cloudflare.com", "pypi.org", "example.com")]
+        assert reached == ["000", "000", "200"], reached
+    f.reset()
+    assert f.step(CODE + "www.cloudflare.com")[0][:3] == "000"
+    f.close()
 shutil.rmtree(task_dir)
-ok("a task's setup runs before the caller's own, with the package registries allowed")
+ok("a task's setup runs before the caller's own, and its setup hosts are closed after it")
 (f,) = e.fork(1)
 e.close()
 unpacked = e.repo

@@ -102,7 +102,7 @@ echo "--jobs and --test-jobs are separate limits"
 check "all 4 agents run at once with --jobs 4" "$(most "$FORKD_HOME"/sandboxes/phases-[0-9]/workspace/times)" 4
 check "...while their tests run one at a time with --test-jobs 1" "$(most "$S"/phases-[0-9]/race/test.log)" 1
 
-echo "--setup, --secret, --allow-host"
+echo "--setup, --secret, --allow-host, --setup-allow-host"
 export RACE_KEY=sk-race-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 cat > "$B/agent.sh" <<'AGENT'
 printf '%s\n' "$RACE_KEY" > placeholder.txt
@@ -114,15 +114,28 @@ AGENT
 printf '{"name":"base","version":"1.0.0"}\n' > "$B/package.json"
 printf 'node_modules/\n' > "$B/.gitignore"
 (cd "$B" && npm install -q --package-lock-only --no-audit --no-fund >/dev/null)
-"$F" race "$B" -n 3 --name sec --setup "echo setup > setup-was-here.txt; echo installed > node_modules/from-setup.txt" \
-    --secret RACE_KEY=api.anthropic.com --allow-host example.com --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1 && rc=0 || rc=$?
+REACH='for h in www.cloudflare.com example.com api.github.com; do curl -s -o /dev/null -w "$h %{http_code}," --max-time 10 https://$h/; done > /reached; true'
+"$F" race "$B" -n 3 --name sec --setup "echo setup > setup-was-here.txt; echo installed > node_modules/from-setup.txt; $REACH" \
+    --setup-allow-host www.cloudflare.com --secret RACE_KEY=api.anthropic.com --allow-host example.com --agent "sh agent.sh" --test "sh run-tests.sh" > "$WORK/out" 2>&1 && rc=0 || rc=$?
 check "a race with --setup and --secret runs" $rc 0
 check "the setup ran once and every racer starts from it (workspace and node_modules)" \
     "$(cat "$S"/sec-1/workspace/seen-setup.txt "$S"/sec-2/workspace/seen-setup.txt "$S"/sec-3/workspace/seen-setup.txt | sort | uniq -c | awk '{ print $1 }' | tr '\n' ' ')" "3 3 "
 check "each racer sees its own placeholder" "$(cat "$S"/sec-*/workspace/placeholder.txt | sort -u | grep -c '^forkd-ph-')" 3
 check "...and none sees the value" "$(grep -l "$RACE_KEY" "$S"/sec-*/workspace/placeholder.txt 2>/dev/null | wc -l | tr -d ' ')" 0
 check "the race's --allow-host is reachable" "$(cat "$S"/sec-*/workspace/allowed.txt | sort -u)" 200
-check "another host isn't" "$(cat "$S"/sec-*/workspace/other.txt | sort -u)" 000
+check "the setup reaches --setup-allow-host and --allow-host, and no other host" "$("$F" run sec-1 -- cat /reached)" \
+    "www.cloudflare.com 200,example.com 200,api.github.com 000,"
+check "the racers can't reach the setup's host" "$(cat "$S"/sec-*/workspace/other.txt | sort -u)" 000
+check "the setup sandbox's meta names it, and no racer's or grade's does" "$(cd "$S" && grep '^setup_allow=' */meta)" "sec/meta:setup_allow=www.cloudflare.com"
+late=$("$F" fork sec 2>/dev/null)
+check "a later fork of the setup sandbox doesn't get it either" \
+    "$late $(grep -c '^setup_allow=' "$S/$late/meta") $("$F" run "$late" -- sh -c "$REACH; cat /reached")" \
+    "sec-4 0 www.cloudflare.com 000,example.com 200,api.github.com 000,"
+"$F" race "$B" -n 1 --name nosetup --setup-allow-host example.com --agent true --test true > /dev/null 2>&1 && rc=0 || rc=$?
+check "--setup-allow-host without --setup is a usage error" "$rc $(ls "$S" | grep -c nosetup)" "2 0"
+"$F" race "$B" -n 1 --name badhost --setup true --setup-allow-host "x
+allow=*" --agent true --test true > /dev/null 2>&1 && rc=0 || rc=$?
+check "...and so is one that isn't a host" "$rc $(ls "$S" | grep -c badhost)" "2 0"
 check "the grade sandboxes get no secrets and no allowed hosts" \
     "$(ls -d "$S"/sec-*.grade | wc -l | tr -d ' ') $(cat "$S"/sec-*.grade/meta | grep -c -E '^(secrets|secretid|allow|memory)=')" "3 0"
 winner=$(sed -n 's/^merge it with: forkd merge \(sec-[123]\.grade\)$/\1/p' "$WORK/out")

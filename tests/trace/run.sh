@@ -57,13 +57,14 @@ convert valid valid
 result valid
 check "a folder that exists is not overwritten" "$said" "$WORK/valid.task already exists"
 
-check "a task that needs no install has no setup" "$(grep -c '^setup=' "$WORK/valid.task/task")" 0
+check "a task that needs no install has no setup" "$(grep -c '^setup' "$WORK/valid.task/task")" 0
 
 echo "sessions whose tests need an install"
 for task in "requirements:pip install -r requirements.txt:1" "pyproject:pip install -e .:1" "npminstall:npm install --no-save left-pad@1.3.0:2" "installed:pip install -q 'toolz>=1.0':1"; do
     name=${task%%:*} rest=${task#*:}
     result "$name"
     check "$name: setup is '${rest%:*}', and the task is accepted" "$rc $(field "$name" setup) $(field "$name" expect_passes)" "0 ${rest%:*} ${rest##*:}"
+    check "$name: the registries are named for the setup" "$(field "$name" setup_allow_host | tr '\n' ' ')" "pypi.org files.pythonhosted.org registry.npmjs.org "
 done
 
 result npm

@@ -62,6 +62,8 @@ check "a setup that fails is named, with its output, and leaves nothing" \
 NET='for h in pypi.org example.com; do curl -s -o /dev/null --max-time 10 https://$h/ && echo $h; done'
 run_check "$B" --test "cat /reached; $NET; node --test" --fix "$WORK/fix.patch" --runs 1 --setup "{ $NET; } > /reached; true" --allow-host pypi.org
 check "the setup reaches only the host it is allowed, and the test none" "$(grep -c '^pypi.org$' "$(kept)/fix-1.log") $(grep -c '^example.com$' "$(kept)/fix-1.log") $rc" "1 0 0"
+run_check "$B" --test "cat /reached; $NET; node --test" --fix "$WORK/fix.patch" --runs 1 --setup "{ $NET; } > /reached; true" --setup-allow-host pypi.org
+check "...the same with --setup-allow-host" "$(grep -c '^pypi.org$' "$(kept)/fix-1.log") $(grep -c '^example.com$' "$(kept)/fix-1.log") $rc" "1 0 0"
 
 echo "a base that already passes"
 run_check "$B" --test true --fix "$WORK/fix.patch" --runs 2
@@ -118,6 +120,7 @@ echo "usage errors"
 usage_of() { "$F" check "$@" > "$WORK/out" 2>&1; echo $?; }
 check "a patch that isn't there is named" "$(usage_of "$B" --test true --fix "$WORK/none") $(grep -c "can't read --fix" "$WORK/out")" "2 1"
 check "--allow-host without --setup" "$(usage_of "$B" --test true --fix "$WORK/fix.patch" --allow-host pypi.org)" 2
+check "--setup-allow-host without --setup" "$(usage_of "$B" --test true --fix "$WORK/fix.patch" --setup-allow-host pypi.org) $(grep -c '^usage:' "$WORK/out")" "2 1"
 check "no --fix, no --test, a patch that isn't there, a bad --protect or --runs" \
     "$(usage_of "$B" --test true) $(usage_of "$B" --fix "$WORK/fix.patch") $(usage_of "$B" --test true --fix "$WORK/none") $(usage_of "$B" --test true --fix "$WORK/fix.patch" --protect ../x) $(usage_of "$B" --test true --fix "$WORK/fix.patch" --runs 65) $(left)" \
     "2 2 2 2 2 "

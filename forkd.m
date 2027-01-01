@@ -327,7 +327,7 @@ static int cloneUppers(NSString *fromDir, NSString *toDir, BOOL deps) {
 static int addAllowHost(NSMutableArray<NSString *> *allow, const char *host) {
     NSString *pattern = @(host).lowercaseString;
     if (!allow || !validHostPattern(pattern.UTF8String)) {
-        fprintf(stderr, "forkd: invalid --allow-host '%s'\n", host);
+        fprintf(stderr, "forkd: invalid host to allow '%s'\n", host);
         return -1;
     }
     if (![allow containsObject:pattern]) [allow addObject:pattern];
@@ -1990,10 +1990,22 @@ static int wholeNumber(const char *s) {
     return end == s || *end || n < 1 || n > INT_MAX ? 0 : (int)n;
 }
 
+// The arguments that run a setup in its sandbox. Its hosts are open for that one command: meta records them under a key
+// that fork doesn't copy and no run reads.
+static NSArray<NSString *> *setupRun(NSString *sandbox, NSString *setup, NSArray<NSString *> *hosts) {
+    NSMutableArray<NSString *> *args = [@[ @"run", sandbox ] mutableCopy];
+    for (NSString *h in hosts) [args addObjectsFromArray:@[ @"--allow-host", h ]];
+    if (hosts.count) {
+        NSArray<NSString *> *meta = [metaWithout(sandboxDir(sandbox), @[]) arrayByAddingObject:[@"setup_allow=" stringByAppendingString:[hosts componentsJoinedByString:@","]]];
+        writeMeta(sandboxDir(sandbox), [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
+    }
+    return [args arrayByAddingObjectsFromArray:@[ @"--", @"sh", @"-c", setup ]];
+}
+
 static int cmdRace(int argc, char *argv[]) {
     const char *base = NULL, *agent = NULL, *test = NULL, *setup = NULL, *name = "race";
     int count = 0, jobs = defaultAgentJobs(), testJobs = defaultTestJobs(), agentTimeout = 1800, testTimeout = 600, expect = 0;
-    NSMutableArray<NSString *> *allow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
+    NSMutableArray<NSString *> *allow = [NSMutableArray array], *setupAllow = [NSMutableArray array], *secrets = [NSMutableArray array], *protect = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!v && a[0] == '-') return usage();
@@ -2010,12 +2022,16 @@ static int cmdRace(int argc, char *argv[]) {
             if (!(expect = wholeNumber(argv[++i]))) return usage();
         }
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
+        else if (strcmp(a, "--setup-allow-host") == 0) {
+            if (addAllowHost(setupAllow, argv[++i]) != 0) return 2;
+        }
         else if (strcmp(a, "--secret") == 0) [secrets addObject:@(argv[++i])];
         else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
         else if (a[0] != '-' && !base) base = a;
         else return usage();
     }
-    if (!base || !agent || !test || count < 1 || count > 64 || jobs < 1 || testJobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name)) return usage();
+    if (!base || !agent || !test || count < 1 || count > 64 || jobs < 1 || testJobs < 1 || agentTimeout < 1 || testTimeout < 1 || !validName(name) ||
+        (setupAllow.count && !setup)) return usage();
     for (NSString *path in protect) {
         if (!validProtectPath(path.UTF8String)) {
             fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
@@ -2061,7 +2077,7 @@ static int cmdRace(int argc, char *argv[]) {
         if (!step(@"creating the setup sandbox", [@[ @"create", @(base), @"--name", @(name) ] arrayByAddingObjectsFromArray:createArgs], 900)) return 1;
         struct timespec s;
         clock_gettime(CLOCK_MONOTONIC, &s);
-        if (!step(@"the setup command", @[ @"run", @(name), @"--", @"sh", @"-c", @(setup) ], agentTimeout)) return 1;
+        if (!step(@"the setup command", setupRun(@(name), @(setup), setupAllow), agentTimeout)) return 1;
         raceSay([NSString stringWithFormat:@"setup done in %.0f s", msSince(s) / 1000]);
         NSMutableArray *forkArgs = [@[ @"fork", @(name), @"-n", [NSString stringWithFormat:@"%d", count] ] mutableCopy];
         for (NSString *sec in secrets) [forkArgs addObjectsFromArray:@[ @"--secret", sec ]];
@@ -2201,10 +2217,10 @@ static NSString *verdictLine(NSString *verdict, NSString *check, NSString *reaso
     return [verdict isEqualToString:@"ok"] ? @"ok" : [verdict isEqualToString:@"FAIL"] ? @"failed" : @"cant-check";
 }
 
-// source is created from base and, with a setup command, runs it with allow as its network; name is then its fork, as a
-// racer is, so the setup runs once and is part of the start
-static int checkSandbox(NSString *source, NSString *name, NSString *base, NSString *setup, NSArray<NSString *> *allow, NSString *test, NSString *fix,
-                        NSArray<NSString *> *protect, int runs) {
+// source is created from base and, with a setup command, runs it with allow and setupAllow as its network; name is then its
+// fork, as a racer is, so the setup runs once and is part of the start
+static int checkSandbox(NSString *source, NSString *name, NSString *base, NSString *setup, NSArray<NSString *> *allow,
+                        NSArray<NSString *> *setupAllow, NSString *test, NSString *fix, NSArray<NSString *> *protect, int runs) {
     NSString *createLog = [forkdHome() stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/check-%d.log", getpid()]];
     [NSFileManager.defaultManager createDirectoryAtPath:createLog.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     BOOL (^step)(NSString *, NSArray<NSString *> *) = ^BOOL(NSString *what, NSArray<NSString *> *args) {
@@ -2226,7 +2242,7 @@ static int checkSandbox(NSString *source, NSString *name, NSString *base, NSStri
     if (!step([@"creating " stringByAppendingString:source], create)) return 1;
     mark(source);
     if (setup) {
-        if (!step(@"the setup command", @[ @"run", source, @"--", @"sh", @"-c", setup ])) return 1;
+        if (!step(@"the setup command", setupRun(source, setup, setupAllow))) return 1;
         if (!step(@"forking the setup sandbox", @[ @"fork", source ])) return 1;
         mark(name);
     }
@@ -2294,7 +2310,7 @@ static int checkSandbox(NSString *source, NSString *name, NSString *base, NSStri
 static int cmdCheck(int argc, char *argv[]) {
     const char *base = NULL, *test = NULL, *fix = NULL, *setup = NULL;
     int runs = 3;
-    NSMutableArray<NSString *> *protect = [NSMutableArray array], *allow = [NSMutableArray array];
+    NSMutableArray<NSString *> *protect = [NSMutableArray array], *allow = [NSMutableArray array], *setupAllow = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!v && a[0] == '-') return usage();
@@ -2303,12 +2319,15 @@ static int cmdCheck(int argc, char *argv[]) {
         else if (strcmp(a, "--runs") == 0) runs = wholeNumber(argv[++i]);
         else if (strcmp(a, "--setup") == 0) setup = argv[++i];
         else if (strcmp(a, "--allow-host") == 0) [allow addObject:@(argv[++i])];
+        else if (strcmp(a, "--setup-allow-host") == 0) {
+            if (addAllowHost(setupAllow, argv[++i]) != 0) return 2;
+        }
         else if (strcmp(a, "--protect") == 0) [protect addObject:@(argv[++i])];
         else if (a[0] != '-' && !base) base = a;
         else return usage();
     }
-    // the test has no network, so without a setup there is nothing for --allow-host to do
-    if (!base || !test || !fix || runs < 1 || runs > 64 || (allow.count && !setup)) return usage();
+    // the test has no network, so without a setup there is nothing for either list of hosts to do
+    if (!base || !test || !fix || runs < 1 || runs > 64 || (allow.count + setupAllow.count && !setup)) return usage();
     for (NSString *path in protect) {
         if (!validProtectPath(path.UTF8String)) {
             fprintf(stderr, "forkd: --protect %s must be a path inside the repo\n", path.UTF8String);
@@ -2332,7 +2351,7 @@ static int cmdCheck(int argc, char *argv[]) {
             return 1;
         }
     }
-    int result = checkSandbox(source, name, @(base), setup ? @(setup) : nil, allow, @(test), @(patch), protect, runs);
+    int result = checkSandbox(source, name, @(base), setup ? @(setup) : nil, allow, setupAllow, @(test), @(patch), protect, runs);
     for (NSString *n in sandboxes) {
         NSString *dir = sandboxDir(n);
         if (isDirectory(dir.UTF8String) && removeTreeLater(dir) != 0) removeTree(dir);

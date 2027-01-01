@@ -31,7 +31,7 @@ ANTHROPIC_API_KEY=$(cat "$KEYFILE") "$F" race "$OUT/base" -n "$N" \
     --setup "npm install --no-save @anthropic-ai/claude-code@2.1.346" \
     --agent "IS_SANDBOX=1 ./node_modules/.bin/claude -p '$PROMPT' --model claude-haiku-5-5 --max-turns $TURNS --max-budget-usd $BUDGET --output-format json --dangerously-skip-permissions" \
     --test "$TEST" --protect test --expect-passes "$PASSES" \
-    --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com --allow-host registry.npmjs.org \
+    --secret ANTHROPIC_API_KEY --allow-host api.anthropic.com --setup-allow-host registry.npmjs.org \
     --agent-timeout 600 2>&1 | tee "$OUT/race.out"
 
 echo

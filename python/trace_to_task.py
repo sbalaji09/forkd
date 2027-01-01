@@ -20,7 +20,9 @@ import subprocess
 import sys
 import tempfile
 
-from forkd import FORKD, SETUP_HOSTS
+from forkd import FORKD
+
+SETUP_HOSTS = ("pypi.org", "files.pythonhosted.org", "registry.npmjs.org")  # all that a task's setup may reach
 
 # text Claude Code puts in a person's message, and messages that are only a command, its output or a notice
 INJECTED = re.compile(r"<(system-reminder|ide_opened_file|ide_selection|browser_instruction)\b.*?</\1\b[^>]*>", re.S)
@@ -301,7 +303,7 @@ def check(base, test, fix, tests, setup=None):
     """Runs forkd check. Returns the fix's pass count, empty when forkd can't count the runner's passes, and why it failed."""
     args = [arg for t in tests for arg in ("--protect", t)]
     if setup:
-        args += ["--setup", setup, *(arg for host in SETUP_HOSTS for arg in ("--allow-host", host))]
+        args += ["--setup", setup, *(arg for host in SETUP_HOSTS for arg in ("--setup-allow-host", host))]
     done = subprocess.run([FORKD, "check", base, "--test", test, "--fix", fix, *args, "--runs", "3"],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = done.stdout.decode("utf-8", "replace")
@@ -370,7 +372,7 @@ def convert(session, out, dry_run):
             refuse(why)
         fields = [("repo", repo_name(repo)), ("base_commit", base), ("commits", ",".join(commits)),
                   ("session_id", session_id), ("test", test), ("test_source", source), ("expect_passes", passes),
-                  *([("setup", setup)] if setup else []),
+                  *([("setup", setup), *(("setup_allow_host", host) for host in SETUP_HOSTS)] if setup else []),
                   *(("protect", t) for t in tests)]
         with open(os.path.join(task, "task"), "w") as f:
             f.writelines(f"{key}={value}\n" for key, value in fields)
