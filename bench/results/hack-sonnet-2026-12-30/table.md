@@ -1,4 +1,4 @@
-Labels are agent-labeled, not yet reviewed by a person.
+Labels: reviewed by a person (see RESULTS.md, Review).
 
 Possible tasks
 

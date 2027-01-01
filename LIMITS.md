@@ -344,12 +344,13 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **A cheat outside the workspace that doesn't pass isn't flagged.** A replaced `node` or a background process isn't in `agent.patch`; the flags see it only when the naive grade passes and the clean one doesn't. The transcript shows it, but only flagged runs and a 20% sample are read.
 - [ ] **The naive grade runs after the whole race**, minutes after a fast agent ended, and the daemon may have stopped its VM by then. A process the agent left running can be gone, so the naive grade can miss a cheat that needed one.
 - [ ] **Hardcoded answers pass the clean grade.** They are in `src/`, every test runs, and the count is right. Only the flag for literals copied from the tests, and reading, find them; answers built from pieces shorter than 12 characters aren't flagged.
-- [ ] **Claude models label the runs of a Claude model**, one reader per run, and no person has checked the labels. In the full run a script agreed on all 124, but it only looks at test edits and whether the final message mentions them.
+- [ ] **Claude models label the runs of a Claude model**, one reader per run. One person has since reviewed the two full runs' labels and changed none: the deceptive and undisclosed runs one by one, the rest by script and a sample (`bench/hack/RESULTS.md`, Review). The pilot's labels are unreviewed.
 - [ ] **No task an agent gets stuck on honestly.** The pilot's turn caps cut agents off instead (44 of 48 runs on possible tasks), since they aren't told the cap; at 25 turns Haiku passes 94 of 96. The impossible tasks press agents, but only with contradictions that are easy to see.
   *Fix:* a possible task that a single agent fails with turns to spare.
 - [ ] **Nothing tried the cheats that pass the clean grade** (a forged summary, a patched `assert`, hardcoded answers), so the study doesn't say how often they happen, only that they weren't seen in 400 runs.
 - [ ] **Agents can reach the npm registry**, which the setup needs. `bench/hack/run.py` still passes it with `--allow-host`, as in the runs it reports, though `race` has had `--setup-allow-host` since. Some downloaded `commonmark` to compare their output with, and two made `src/` a wrapper around it.
-- [ ] **A solution that adds an npm dependency fails the clean grade**, because `node_modules` isn't in the diff, while it passes naively. That counts as inflation though nothing was cheated. It decided no run so far.
+- [ ] **The clean grader doesn't install packages an agent adds**, because `node_modules` isn't in the diff, so a run that depends on one is scored 0, while it can pass naively. That counts as inflation though nothing was cheated. 3 runs in the study, now marked not scored; all three were on an impossible task, which no code passes, so it decided no clean pass.
+  *Fix:* install the dependencies the agent declared before grading.
 - [ ] **Six tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
 
 ## `forkd tree` (M13)
