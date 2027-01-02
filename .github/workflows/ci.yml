@@ -1,0 +1,27 @@
+name: CI
+
+# GitHub's Macs can't run nested VMs, so this covers only what needs none. The suites that boot VMs are run by hand.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: sw_vers && clang --version && xcrun --show-sdk-version
+      - name: Build forkd and forkd-core, warnings are errors
+        run: make CC_EXTRA=-Werror forkd forkd-core
+      - name: Protocol test
+        run: make CC_EXTRA=-Werror test
+      - name: All Python compiles
+        run: git ls-files -z '*.py' | xargs -0 python3 -m py_compile
+      - name: All shell scripts parse
+        run: git ls-files -z '*.sh' | xargs -0 -n1 sh -n

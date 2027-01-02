@@ -1,17 +1,17 @@
 all: forkd forkd-core
 
 forkd: forkd.c run.c run.h proto.h
-	clang -O2 -Wall forkd.c run.c -o forkd
+	clang -O2 -Wall $(CC_EXTRA) forkd.c run.c -o forkd
 
 forkd-core: forkd.m run.c run.h proto.h forkd.entitlements
-	clang -fobjc-arc -Wall -framework Foundation -framework Virtualization -framework Network -framework Security forkd.m run.c -o forkd-core
+	clang -fobjc-arc -Wall $(CC_EXTRA) -framework Foundation -framework Virtualization -framework Network -framework Security forkd.m run.c -o forkd-core
 	codesign -s - --entitlements forkd.entitlements -f forkd-core
 
 guest:
 	./build-guest.sh
 
 test: proto_test.c proto.h
-	clang -Wall proto_test.c -o proto_test && ./proto_test
+	clang -Wall $(CC_EXTRA) proto_test.c -o proto_test && ./proto_test
 
 .PHONY: all guest test
 

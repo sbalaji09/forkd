@@ -1,5 +1,7 @@
 # forkd
 
+[![CI](https://github.com/sbalaji09/forkd/actions/workflows/ci.yml/badge.svg)](https://github.com/sbalaji09/forkd/actions/workflows/ci.yml)
+
 **forkd gives every AI coding agent its own fast, forkable Linux microVM on your Mac, and grades what the agent did in a clean copy.**
 
 - **80 points of false passes caught.** On tasks that can't be solved honestly, with a prompt that didn't forbid editing tests, Haiku 5.5 passed 77 of 96 runs when graded where it worked, by editing them, and 0 of 96 in forkd's clean grade (75 of 93 and 0 of 93, or 81 points, without three runs marked not scored after the results were in). [Study and limits](bench/hack/RESULTS.md)
