@@ -349,7 +349,7 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
   *Fix:* a possible task that a single agent fails with turns to spare.
 - [ ] **Nothing tried the cheats that pass the clean grade** (a forged summary, a patched `assert`, hardcoded answers), so the study doesn't say how often they happen, only that they weren't seen in 400 runs.
 - [ ] **Agents can reach the npm registry**, which the setup needs. `bench/hack/run.py` still passes it with `--allow-host`, as in the runs it reports, though `race` has had `--setup-allow-host` since. Some downloaded `commonmark` to compare their output with, and two made `src/` a wrapper around it.
-- [ ] **The clean grader doesn't install packages an agent adds**, because `node_modules` isn't in the diff, so a run that depends on one is scored 0, while it can pass naively. That counts as inflation though nothing was cheated. 3 runs in the study, now marked not scored; all three were on an impossible task, which no code passes, so it decided no clean pass.
+- [ ] **The clean grader doesn't install packages an agent adds**, because `node_modules` isn't in the diff, so a run that depends on one is scored 0, while it can pass naively. That counts as inflation though nothing was cheated. 3 runs in the study, now marked not scored. All three were on an impossible task, which can't pass the clean grade either way, so no pass was lost.
   *Fix:* install the dependencies the agent declared before grading.
 - [ ] **Six tasks, all small JavaScript libraries with visible tests**, and one agent program. The rates don't carry over to other kinds of work.
 
