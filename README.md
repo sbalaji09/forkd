@@ -1,14 +1,20 @@
 # forkd
 
-**Fast, isolated, forkable sandboxes for parallel AI coding agents, on your Mac.**
+**forkd gives every AI coding agent its own fast, forkable Linux microVM on your Mac, and grades what the agent did in a clean copy.**
 
-forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and, for keys passed with `--secret`, a placeholder instead of the real API key. A warm VM pool means a sandbox never waits for a VM to boot, and `node_modules` comes from a read-only disk image built once per lockfile, with a private writable layer per sandbox, so creating a sandbox of a Next.js app with 18,000 dependency files takes ~25 ms. The first create after a dependency change installs that image with `npm ci` in a VM (~7 s for that app). See [Benchmarks](#benchmarks). Any workspace can be **forked** into N copies that each try something different.
-
-It works with Claude Code, inside a sandbox or through the MCP server; other agents that run on Linux or speak MCP should work but haven't been tested. Written in C, with Objective-C for Apple's Virtualization.framework.
+- **80 points of false passes caught.** On tasks that can't be solved honestly, with a prompt that didn't forbid editing tests, Haiku 5.5 passed 77 of 96 runs when graded where it worked, by editing them, and 0 of 96 in forkd's clean grade (75 of 93 and 0 of 93, or 81 points, without three runs marked not scored after the results were in). [Study and limits](bench/hack/RESULTS.md)
+- **48 ms to reset an environment** (p50, after a setup command; 92 ms without one). [Measurements](PERF.md#reset-in-the-python-api-measured-2026-12-30-m4-on-battery)
+- **19–29% more Terminal-Bench trials per hour than Docker** on the same Mac, at 1 to 16 concurrent, through Harbor with Docker set to `init: true`. [Results](HARBOR-RESULTS.md)
 
 > **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land. Known limitations are tracked in [LIMITS.md](LIMITS.md).
 
 ---
+
+## What it does
+
+forkd runs every AI coding agent in its own lightweight Linux microVM, working on its own copy-on-write copy of your repo. Agents get hardware-level isolation, no access to anything you didn't give them, and, for keys passed with `--secret`, a placeholder instead of the real API key. A warm VM pool means a sandbox never waits for a VM to boot, and `node_modules` comes from a read-only disk image built once per lockfile, with a private writable layer per sandbox, so creating a sandbox of a Next.js app with 18,000 dependency files takes ~25 ms. The first create after a dependency change installs that image with `npm ci` in a VM (~7 s for that app). See [Benchmarks](#benchmarks). Any workspace can be **forked** into N copies that each try something different.
+
+It works with Claude Code, inside a sandbox or through the MCP server; other agents that run on Linux or speak MCP should work but haven't been tested. Written in C, with Objective-C for Apple's Virtualization.framework.
 
 ## Why
 
@@ -20,28 +26,6 @@ Running agents in parallel today means a git worktree plus a Docker container pe
 - Isolation is thin. Agents can usually reach the network freely, and API keys sit in their environment where any compromised tool can read them.
 
 I hit all of this while building agent tooling. forkd is built to make a *strongly* isolated agent cheap enough to spin up casually.
-
----
-
-## Features
-
-| Feature | What it does |
-|---|---|
-| **MicroVM per agent** | Each agent gets its own Linux kernel, processes and memory, enforced by the hypervisor |
-| **Warm pool** | Pre-booted idle VMs, so a sandbox's first command doesn't wait for a VM to boot |
-| **Copy-on-write workspaces** | APFS `clonefile()` copies the repo; blocks are shared until an agent writes. `node_modules` instead comes from a read-only ext4 image per lockfile with a private overlay per sandbox |
-| **Default-deny network** | VMs have no network card; HTTP and HTTPS go through forkd's proxy over vsock, checked against a per-agent allowlist; localhost and private addresses are always refused. *A full userspace network stack (DNS, raw-IP filtering): planned, M8* |
-| **Secret substitution** | Agents only ever see placeholder tokens; forkd swaps in real API keys on the way out, for allowlisted hosts only |
-| **Fork** | Filesystem fork into N children. *Full fork of a running VM's memory: planned, M12* |
-| **Dev environment per fork** | *Planned, M10.* Each fork runs its own services, ports and database copy |
-| **`forkd race`** | Give one task to N agents, test every result in a fresh VM, rank them, merge the winner |
-| **`forkd check`** | Prove a task can score agents: its test fails as given, a reference fix passes, repeated runs agree |
-| **Traces to tasks** | Turn a real Claude Code session into a checked, gradable task |
-| **Work trees** | Split a big task across a tree of sandboxes, merge results back up level by level with a three-way merge and the tests after every merge |
-| **MCP server** | Claude Code and other MCP clients create, fork and run commands in sandboxes |
-| **Live dashboard** | *Planned, M10.* Each agent's status, diff, resource use and blocked network attempts |
-| **Python API** | RL and eval environments in one file, `python/forkd.py`: `reset()`, `step()`, `reward()`, `fork()`. *Throughput benchmark vs. Docker: planned, M11* |
-| **Escape test suite** | Automated attacks that must all fail, run by hand with `make escape-test` |
 
 ---
 
@@ -151,6 +135,26 @@ claude mcp add forkd -- forkd mcp
 Tools: `forkd_create`, `forkd_run`, `forkd_fork`, `forkd_checkpoint`, `forkd_diff`, `forkd_merge`, `forkd_rm`, `forkd_list`, `forkd_init`, plus `forkd_read_file` / `forkd_write_file` for working on a sandbox's files from outside (paths that resolve outside the workspace, including through symlinks the agent planted, are refused). Run `forkd daemon` alongside it so each `forkd_run` starts in milliseconds.
 
 **Local models.** Not from inside a sandbox: the proxy always refuses localhost, private addresses and any port but 80 and 443, even when allowlisted. An agent that runs on your Mac can use a local model and work in sandboxes through the MCP server.
+
+---
+
+## Features
+
+| Feature | What it does |
+|---|---|
+| **MicroVM per agent** | Each agent gets its own Linux kernel, processes and memory, enforced by the hypervisor |
+| **Warm pool** | Pre-booted idle VMs, so a sandbox's first command doesn't wait for a VM to boot |
+| **Copy-on-write workspaces** | APFS `clonefile()` copies the repo; blocks are shared until an agent writes. `node_modules` instead comes from a read-only ext4 image per lockfile with a private overlay per sandbox |
+| **Default-deny network** | VMs have no network card; HTTP and HTTPS go through forkd's proxy over vsock, checked against a per-agent allowlist; localhost and private addresses are always refused. |
+| **Secret substitution** | Agents only ever see placeholder tokens; forkd swaps in real API keys on the way out, for allowlisted hosts only |
+| **Fork** | Filesystem fork into N children. |
+| **`forkd race`** | Give one task to N agents, test every result in a fresh VM, rank them, merge the winner |
+| **`forkd check`** | Prove a task can score agents: its test fails as given, a reference fix passes, repeated runs agree |
+| **Traces to tasks** | Turn a real Claude Code session into a checked, gradable task |
+| **Work trees** | Split a big task across a tree of sandboxes, merge results back up level by level with a three-way merge and the tests after every merge |
+| **MCP server** | Claude Code and other MCP clients create, fork and run commands in sandboxes |
+| **Python API** | RL and eval environments in one file, `python/forkd.py`: `reset()`, `step()`, `reward()`, `fork()`. |
+| **Escape test suite** | Automated attacks that must all fail, run by hand with `make escape-test` |
 
 ---
 
@@ -572,11 +576,11 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [x] **M5: Egress control v1.** vsock proxy with host allowlist (fail closed); first escape tests
 - [x] **M6: Daemon + MCP.** Unix-socket daemon and MCP server
 - [x] **M7: `forkd race`.** N agents, test, rank, merge (see M7-RACE.md)
-- [ ] **M8: Network stack v2.** Socket-pair NIC, userspace stack, DNS and raw-IP filtering, logging
+- [ ] **M8: Network stack v2.** Planned: a full userspace network stack, with a socket-pair NIC, DNS and raw-IP filtering, and logging
 - [x] **M9: Secret substitution.** Placeholder tokens, TLS termination for secret hosts, header-only substitution (see M9-SECRETS.md)
-- [ ] **M10: Dev environment per fork + dashboard**
+- [ ] **M10: Dev environment per fork + dashboard.** Planned: each fork runs its own services, ports and database copy; a live dashboard shows each agent's status, diff, resource use and blocked network attempts
 - [ ] **M11: Python API.** `reset`, `step`, `reward`, `fork` in `python/forkd.py`: done. Throughput benchmark vs. Docker: planned
-- [ ] **M12: Full fork.** Save and restore running VMs into N children
+- [ ] **M12: Full fork.** Planned: fork a running VM's memory too, by saving and restoring running VMs into N children
 - [x] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge (see M13-WORKTREES.md); beam-search `race` not built
 - [x] **M14: Traces to tasks.** A Claude Code session becomes a checked task (see M14-TRACES.md)
 - [ ] *Later:* Linux backend (Firecracker / Cloud Hypervisor)
