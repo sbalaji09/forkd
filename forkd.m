@@ -394,10 +394,17 @@ static BOOL initRepo(NSString *gitDir);
 static NSString *gitTree(NSString *gitDir, NSString *workTree, NSString *index);
 static NSArray<NSString *> *listNames(NSString *subdir);
 
-// FORKD_TRACE: steps of a store command, printed on stderr as one line for bench/run.py --create
+// FORKD_TRACE: steps of a store command or a grade, printed on stderr as one line for bench/run.py --create and
+// bench/env_throughput.py
 static NSMutableString *traceMarks;
 static void mark(const char *step) {
-    if (traceMarks) [traceMarks appendFormat:@" %s=%llu", step, now()];
+    if (!traceMarks) return;
+    @synchronized (traceMarks) { // race and tree grade on several threads
+        [traceMarks appendFormat:@" %s=%llu", step, now()];
+    }
+}
+static void printMarks(void) {
+    if (traceMarks) fprintf(stderr, "forkd trace: main=%llu%s\n", hostMarks[T_MAIN], traceMarks.UTF8String);
 }
 static int runIn(NSString *dir, char *argv[], char *envp[], BOOL quiet);
 static NSString *daemonLine(NSString *request);
@@ -595,7 +602,7 @@ static int cmdCreate(int argc, char *argv[]) {
         }
     }
     mark("meta");
-    if (traceMarks) fprintf(stderr, "forkd trace: main=%llu%s\n", hostMarks[T_MAIN], traceMarks.UTF8String);
+    printMarks();
     printf("created sandbox %s from %s (clone took %.0f ms)\n", sandbox.UTF8String, real, msSince(start));
     return 0;
 }
@@ -1648,6 +1655,7 @@ static NSString *makeGrade(NSString *name, NSString *patch, NSDictionary<NSStrin
     } else if (!snapshot || !original || isDirectory(gradeDir.UTF8String) || cloneSnapshot(snapshotDir(snapshot), gradeDir) != 0) {
         dprintf(log, "couldn't clone the snapshot %s into a new sandbox\n", snapshot.UTF8String);
     } else {
+        mark("gradecloned");
         NSArray<NSString *> *meta = metaWithout(dir, @[ @"secrets", @"secretid", @"allow", @"memory" ]);
         writeMeta(gradeDir, [[meta componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"]);
         removeUnignored(workspace, changes);
@@ -1662,6 +1670,7 @@ static NSString *makeGrade(NSString *name, NSString *patch, NSDictionary<NSStrin
     }
     if (tmp) removeTree(tmp);
     if (outcome && isDirectory(gradeDir.UTF8String)) removeTree(gradeDir);
+    mark("graded");
     return outcome;
 }
 
@@ -1678,6 +1687,7 @@ static NSString *gradeAgent(NSString *name, NSArray<NSString *> *protect, NSMuta
         BOOL incomplete = ferror(out);
         if (fclose(out) != 0 || incomplete) files = -1;
     }
+    mark("diffed");
     for (NSString *file in [changes.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         if (isProtected(file, protect)) [changed addObject:printable(file)];
     }
@@ -1792,18 +1802,22 @@ static TestSummary testSummary(NSString *log) {
 static NSString *testGrade(NSString *name, NSString *test, NSString *log, int timeout, double *seconds, NSString **reason) {
     NSString *copy = testName(name);
     if (!makeTestSandbox(name)) return nil;
+    mark("testcloned");
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     NSString *written = [sandboxDir(copy) stringByAppendingPathComponent:@"test.log"];
     int rc = forkdRun(@[ @"run", copy, @"--", @"sh", @"-c", test ], written, timeout);
+    mark("ran");
     if (seconds) *seconds = msSince(t) / 1000;
     char reply[16];
     NSString *overDisk = rc != 0 ? diskStop(copy)[0] : nil;
     if (reason && [overDisk isEqualToString:@"low-space"]) *reason = overDisk;
     int sock = askDaemon("stop", copy.UTF8String, reply);
     if (sock >= 0) close(sock);
+    mark("stopped");
     rename(written.UTF8String, log.UTF8String);
     if (removeTreeLater(sandboxDir(copy)) != 0) removeTree(sandboxDir(copy));
+    mark("cleaned");
     return overDisk ? @"failed" : rc == -2 ? @"timeout" : sandboxFailed(rc) ? @"sandbox-error" : rc == 0 ? @"passed" : @"failed";
 }
 
@@ -1931,13 +1945,16 @@ static int cmdGrade(int argc, char *argv[]) {
         return 2;
     }
     if (lockAndPause(name, "grade") < 0) return 3;
+    mark("paused");
     unlink(result.UTF8String); // an earlier grade's, which must not stand in for this one's
     if (!canGrade(originalOf(dir), protect)) return 3;
+    mark("checked");
     raceOutput = stderr;
     Racer *r = [[Racer alloc] init];
     r.name = @(name);
     dispatch_semaphore_t slot = dispatch_semaphore_create(1);
     agentThenTest(r, nil, nil, nil, 0, @"test", @(test), 600, protect, expect, slot, slot);
+    printMarks();
     NSString *lines = [NSString stringWithContentsOfFile:result encoding:NSUTF8StringEncoding error:nil];
     if (!lines) {
         fprintf(stderr, "forkd: couldn't write %s\n", result.UTF8String);
@@ -2793,6 +2810,7 @@ static int cmdRm(int argc, char *argv[]) {
         char reply[16];
         int sock = isSandbox ? askDaemon("stop", name, reply) : -1;
         if (sock >= 0) close(sock);
+        mark("stopped");
         if (isSandbox && readMeta(sandbox, @"secrets")) {
             // no daemon means nothing in memory to drop; any other answer than ok means the secrets may still be held
             NSString *dropped = daemonLine([NSString stringWithFormat:@"secretdrop %s\t", name]);
@@ -2806,8 +2824,10 @@ static int cmdRm(int argc, char *argv[]) {
             failed++;
             continue;
         }
+        mark("removed");
         printf("removed %s %s\n", isSandbox ? "sandbox" : "checkpoint", name);
     }
+    printMarks();
     if (named == 0) return usage();
     return failed ? 1 : 0;
 }
@@ -4456,6 +4476,11 @@ static int poolSize = 2;
 static int vmCounter = 0;
 static int lastVMId = 0;
 static void refillPool(void);
+// FORKD_TRACE in the daemon: each change of the pool, for bench/env_throughput.py
+static void tracePool(const char *event, uint64_t since) {
+    if (tracing) printf("daemon trace: %s=%llu since=%llu ready=%lu booting=%lu waiting=%lu\n", event, now(), since,
+                        (unsigned long)readyVMs.count, (unsigned long)bootingVMs.count, (unsigned long)waitingClients.count);
+}
 static void startIdleTimer(WarmVM *w);
 
 // The guest's report after each command (init/init.c, report_running): 'q' when nothing a command started still runs,
@@ -4697,11 +4722,13 @@ static void serveRun(int client, NSString *workspace, NSArray<NSString *> *allow
     } else {
         if (readyVMs.count == 0) {
             [waitingClients addObject:@[ @(client), workspace, allow, trace ]];
+            tracePool("wait", handover);
             refillPool();
             return;
         }
         w = readyVMs.firstObject;
         [readyVMs removeObjectAtIndex:0];
+        tracePool("gave", handover);
         VZVirtioFileSystemDevice *fs = (VZVirtioFileSystemDevice *)w.vm.directorySharingDevices.firstObject;
 #ifdef LATE_SHARE_MS
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, LATE_SHARE_MS * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -4819,7 +4846,7 @@ static void connectWithRetry(VZVirtualMachine *vm, int attemptsLeft,
     }];
 }
 
-static void connectWarm(VZVirtualMachine *vm, NSString *console) {
+static void connectWarm(VZVirtualMachine *vm, NSString *console, uint64_t began) {
     connectWithRetry(vm, 100, ^(VZVirtioSocketConnection *connection, NSError *error) {
         if (error) {
             fprintf(stderr, "daemon: a VM booted but never answered: %s\n", error.localizedDescription.UTF8String);
@@ -4833,6 +4860,7 @@ static void connectWarm(VZVirtualMachine *vm, NSString *console) {
         w.connection = connection;
         w.console = console;
         [readyVMs addObject:w];
+        tracePool("booted", began);
         printf("daemon: %lu warm VM%s ready\n", (unsigned long)readyVMs.count, readyVMs.count == 1 ? "" : "s");
         while (waitingClients.count > 0 && readyVMs.count > 0) {
             NSArray *waiting = waitingClients.firstObject;
@@ -4850,13 +4878,14 @@ static BOOL bootWarm(void) {
     VZVirtualMachine *vm = [[VZVirtualMachine alloc] initWithConfiguration:config];
     vm.delegate = poolDelegate;
     [bootingVMs addObject:vm];
+    uint64_t began = now();
     [vm startWithCompletionHandler:^(NSError *error) {
         if (error) {
             fprintf(stderr, "daemon: VM failed to start: %s\n", error.localizedDescription.UTF8String);
             [bootingVMs removeObject:vm];
             return;
         }
-        connectWarm(vm, log);
+        connectWarm(vm, log, began);
     }];
     return YES;
 }

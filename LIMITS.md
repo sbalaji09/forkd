@@ -327,8 +327,8 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 
 ## Python API (`python/forkd.py`)
 
-- [ ] **Short episodes run slower than in plain Docker**: 25-35% fewer an hour when Docker tests in the agent's own container, about level when it grades in a clean one (PERF.md, 2027-01-01). `reward()` boots a VM for each test, and nothing gains past 4 concurrent.
-  *Fix:* not profiled. Try a larger pool first, then a reward that takes its VM from the pool without waiting for a boot.
+- [ ] **Short episodes run slower than in plain Docker**: 19-36% fewer an hour when Docker tests in the agent's own container, about level when it grades in a clean one (PERF.md, 2027-01-01). Past 4 concurrent almost nothing is gained, because the Mac's CPU is full; a larger pool doesn't help (measured).
+  *Fix:* less CPU per episode. Each one boots two VMs, and every grade has git read the starting files twice (57 ms of a 404 ms reward at 1 concurrent). Neither has been tried.
 - [ ] **`reset()` takes 48 to 94 ms**, not the 10 ms once hoped for (PERF.md).
 - [ ] **A command that exits 255 raises `SandboxError`**, since `forkd run` uses 255 for its own failures.
   *Fix:* have the guest report the command's status apart from forkd's own.

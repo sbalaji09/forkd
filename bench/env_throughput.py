@@ -14,11 +14,13 @@ docker-clean: the same, but the reward does what forkd's does: `docker run --rm`
         the protected file put back in it, and the test there.
 All run the same commands with 2 CPUs, 1 GB and no network. Removing the last environment counts as part of a
 reset on every side. Jobs take turns: in each round, every level runs on every side, and the order flips each round.
+With FORKD_TRACE=1 it says where forkd's time goes instead (env_trace.py), and doesn't sample memory.
 """
 import argparse
 import base64
 import json
 import os
+import resource
 import shutil
 import statistics
 import subprocess
@@ -30,8 +32,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "python"))
+import env_trace
 import forkd
 
+TRACE = "FORKD_TRACE" in os.environ
 TASK = os.path.join(ROOT, "bench/trace-tasks/cel-js-106")
 IMAGE = "forkd-env-throughput"
 with open(os.path.join(TASK, "fix.patch"), "rb") as patch:
@@ -135,15 +139,18 @@ def job(name, level, episodes):
                 for done in [pool.submit(worker, side, left, lock, times) for side in sides]:
                     done.result()
             run(level, [])
-            times, start, began = [], time.perf_counter(), time.time()
+            times, start, began, mono = [], time.perf_counter(), time.time(), env_trace.now()
+            used = resource.getrusage(resource.RUSAGE_CHILDREN)
             run(episodes, times)
             list(pool.map(lambda side: side.close(), sides))
             wall = time.perf_counter() - start
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
     finally:
         for side in sides:
             side.close()
     reset, steps, reward = zip(*times)
-    return {"side": name, "level": level, "episodes": episodes, "wall_s": round(wall, 2), "began": began, "ended": time.time(),
+    return {"side": name, "level": level, "episodes": episodes, "wall_s": round(wall, 2), "mono": [mono, env_trace.now()],
+            "commands_cpu_s": round(after.ru_utime + after.ru_stime - used.ru_utime - used.ru_stime, 2), "began": began, "ended": time.time(),
             "per_hour": round(3600 * episodes / wall), "reset_s": reset, "steps_s": steps, "reward_s": reward}
 
 
@@ -176,6 +183,7 @@ def main():
     parser.add_argument("--levels", default="1,4,8,16")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--sides", default="forkd,docker,docker-clean")
+    parser.add_argument("--pool", default="4", help="the daemon's warm VMs")
     parser.add_argument("--battery", action="store_true", help="run on battery; the results say so")
     args = parser.parse_args()
     levels, names, source = [int(n) for n in args.levels.split(",")], args.sides.split(","), power()
@@ -191,35 +199,52 @@ def main():
     try:
         if names != ["forkd"]:
             build_image(work)
-        daemon = subprocess.Popen([forkd.FORKD, "daemon", "--pool", "4"], stdout=log, stderr=log)
-        while "4 warm VMs ready" not in open(log.name).read():
+        daemon = subprocess.Popen([forkd.FORKD, "daemon", "--pool", args.pool], stdout=log, stderr=log)
+        while f"{args.pool} warm VM" not in open(log.name).read():
             if daemon.poll() is not None:
                 sys.exit("the daemon stopped")
             time.sleep(0.1)
-        memory = open(os.path.join(args.out, "memory.tsv"), "w")
-        sampler = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "bench/harbor/memsample.py"), home, "0.5"], stdout=memory)
+        if TRACE:
+            env_trace.install()
+            saturation = env_trace.Saturation(daemon.pid)
+            saturation.start()
         for number in range(args.rounds):
             for level in levels:
                 for name in names if number % 2 == 0 else names[::-1]:
                     runs.append({"round": number + 1, **job(name, level, max(16, 8 * level))})
                     print(f"round {number + 1}  {name:12} at {level:2}: {runs[-1]['per_hour']:5} episodes/hour", flush=True)
+        # memory has a round of its own: the sampler takes CPU time, which is what every side runs out of
+        sampled = []
+        if not TRACE:
+            memory = open(os.path.join(args.out, "memory.tsv"), "w")
+            sampler = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "bench/harbor/memsample.py"), home, "0.5"], stdout=memory)
+            for level in levels:
+                for name in names:
+                    sampled.append(job(name, level, max(16, 8 * level)))
+                    print(f"memory   {name:12} at {level:2}: {sampled[-1]['per_hour']:5} episodes/hour, not counted", flush=True)
         if power() != source:
             sys.exit(f"the power source changed from {source} during the run: not comparable, nothing written")
-        with open(os.path.join(args.out, "memory.tsv")) as f:
-            samples = [line.split("\t") for line in f.read().splitlines() if line.count("\t") == 3]
-        for run in runs:
-            run["peak_mb"] = peak(samples, run)
+        if sampled:
+            with open(os.path.join(args.out, "memory.tsv")) as f:
+                samples = [line.split("\t") for line in f.read().splitlines() if line.count("\t") == 3]
+            for run in sampled:
+                run["peak_mb"] = peak(samples, run)
         with open(os.path.join(args.out, "runs.json"), "w") as f:
-            json.dump({"power": source, "date": time.strftime("%Y-%m-%d"), "steps": len(STEPS), "runs": runs}, f, indent=1)
+            json.dump({"power": source, "date": time.strftime("%Y-%m-%d"), "steps": len(STEPS), "pool": args.pool, "runs": runs, "memory_runs": sampled}, f, indent=1)
         print(f"\non {source}, {args.rounds} rounds, median [range] of the rounds; p50 over all episodes\n")
         print("| Concurrent | Side | Episodes/hour | reset p50 | 4 steps p50 | reward p50 | Peak VM memory |\n|---|---|---|---|---|---|---|")
         for level in levels:
             for name in names:
                 mine = [r for r in runs if (r["level"], r["side"]) == (level, name)]
-                rates, memories = [r["per_hour"] for r in mine], [r["peak_mb"] for r in mine if r["peak_mb"] is not None]
+                rates = [r["per_hour"] for r in mine]
+                memories = [r["peak_mb"] for r in sampled if (r["level"], r["side"]) == (level, name) and r["peak_mb"] is not None]
                 p50 = [statistics.median(x for r in mine for x in r[key]) for key in ("reset_s", "steps_s", "reward_s")]
                 print(f"| {level} | {name} | {statistics.median(rates):,.0f} [{min(rates):,}-{max(rates):,}] | {p50[0] * 1000:.0f} ms | "
                       f"{p50[1]:.2f} s | {p50[2]:.2f} s | {f'{max(memories) / 1024:.1f} GB' if memories else 'not sampled'} |")
+        if TRACE:
+            saturation.stop = True
+            saturation.iostat.terminate()
+            env_trace.summarize(args.out, log.name, [(r["level"], r["round"], *r["mono"], r["commands_cpu_s"], r["episodes"]) for r in runs if r["side"] == "forkd"], saturation)
     finally:
         for process in (sampler, daemon, awake):
             if process:

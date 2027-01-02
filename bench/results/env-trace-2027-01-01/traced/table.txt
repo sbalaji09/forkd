@@ -1,0 +1,85 @@
+round 1  forkd        at  1:  5274 episodes/hour
+round 1  forkd        at  4: 12085 episodes/hour
+round 1  forkd        at  8: 13195 episodes/hour
+round 1  forkd        at 16: 12962 episodes/hour
+round 2  forkd        at  1:  5195 episodes/hour
+round 2  forkd        at  4: 12060 episodes/hour
+round 2  forkd        at  8: 13219 episodes/hour
+round 2  forkd        at 16: 13001 episodes/hour
+round 3  forkd        at  1:  5125 episodes/hour
+round 3  forkd        at  4: 11910 episodes/hour
+round 3  forkd        at  8: 13244 episodes/hour
+round 3  forkd        at 16: 13000 episodes/hour
+
+on AC, 3 rounds, median [range] of the rounds; p50 over all episodes
+
+| Concurrent | Side | Episodes/hour | reset p50 | 4 steps p50 | reward p50 | Peak VM memory |
+|---|---|---|---|---|---|---|
+| 1 | forkd | 5,195 [5,125-5,274] | 80 ms | 0.21 s | 0.40 s | not sampled |
+| 4 | forkd | 12,060 [11,910-12,085] | 140 ms | 0.37 s | 0.64 s | not sampled |
+| 8 | forkd | 13,219 [13,195-13,244] | 184 ms | 0.75 s | 1.15 s | not sampled |
+| 16 | forkd | 13,000 [12,962-13,001] | 196 ms | 1.86 s | 2.22 s | not sampled |
+
+reward(), p50 of each part in ms
+
+| Part | 1 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| start, lock, pause | 8 | 10 | 14 | 15 |
+| check the start (git) | 57 | 76 | 113 | 116 |
+| diff (git) | 106 | 146 | 214 | 222 |
+| .grade: clone | 12 | 18 | 25 | 25 |
+| .grade: apply (git) | 24 | 36 | 51 | 54 |
+| .test: clone | 2 | 3 | 3 | 3 |
+| test: start client | 1 | 2 | 3 | 3 |
+| test: daemon queue | 0 | 0 | 0 | 0 |
+| test: wait for a VM | 0 | 0 | 0 | 475 |
+| test: hand the VM over | 0 | 0 | 1 | 1 |
+| test: mount in the VM | 0 | 0 | 0 | 0 |
+| test: command | 181 | 336 | 641 | 1298 |
+| test: end client | 5 | 7 | 6 | 6 |
+| stop the VM | 4 | 5 | 6 | 6 |
+| clean up | 2 | 3 | 4 | 4 |
+| total | 404 | 643 | 1150 | 2221 |
+
+the first step of an episode, p50 in ms
+
+| Part | 1 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| start client | 2 | 3 | 4 | 4 |
+| daemon queue | 0 | 0 | 0 | 0 |
+| wait for a VM | 0 | 0 | 1 | 485 |
+| hand the VM over | 0 | 0 | 0 | 1 |
+| mount in the VM | 0 | 0 | 0 | 0 |
+| command | 26 | 76 | 94 | 112 |
+| end client | 0 | 1 | 1 | 1 |
+
+the Mac and the pool, mean of the rounds
+
+| | 1 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| cores_busy | 2.97 | 8.00 | 9.83 | 9.97 |
+| vm_cores | 0.93 | 3.43 | 4.87 | 5.30 |
+| client_and_git_cores | 0.50 | 1.37 | 1.83 | 1.90 |
+| daemon_cores | 0.01 | 0.06 | 0.07 | 0.08 |
+| disk_mb_s | 288.13 | 679.83 | 744.57 | 734.20 |
+| disk_tps | 5089.00 | 11772.33 | 13413.00 | 13415.33 |
+| handed_over | 32.00 | 64.00 | 128.00 | 256.00 |
+| waited | 0.00 | 0.00 | 61.33 | 228.67 |
+| boots_per_s | 2.87 | 6.80 | 7.33 | 7.23 |
+| boot_ms | 281.00 | 342.67 | 519.00 | 974.00 |
+| empty | 0.00 | 0.09 | 0.60 | 0.89 |
+| booting | 0.33 | 1.83 | 3.27 | 6.43 |
+| grades_in_git_at_once | 1.00 | 3.33 | 5.00 | 5.33 |
+| grades_testing_at_once | 1.00 | 3.67 | 6.33 | 11.00 |
+| cpu_s_per_episode | 2.06 | 2.40 | 2.68 | 2.76 |
+| mean wait for a VM, per run that needs one, ms | 0 | 0 | 58 | 441 |
+| create waits for the store lock, ms | 0.1 | 0.1 | 0.3 | 0.3 |
+round 1  forkd        at  1:  5176 episodes/hour
+memory   forkd        at  1:  5165 episodes/hour, not counted
+
+on AC, 1 rounds, median [range] of the rounds; p50 over all episodes
+
+| Concurrent | Side | Episodes/hour | reset p50 | 4 steps p50 | reward p50 | Peak VM memory |
+|---|---|---|---|---|---|---|
+| 1 | forkd | 5,176 [5,176-5,176] | 76 ms | 0.20 s | 0.41 s | 1.1 GB |
+exit 0

@@ -705,32 +705,78 @@ A race of 8 whose agents and test run `true`, ae572e6 (the test ran in the agent
 
 ### Episodes per hour against Docker (measured 2027-01-01, M4 on AC power)
 
-`bench/env_throughput.py`, no model: each episode is a fresh environment for the cel-js task, its reference fix in four commands, then the task's test for the reward. Three rounds, every level on every side in each round, the order flipped each round; 16 to 128 episodes a job after a warm-up, 2,160 timed in all, every one with reward 1. Docker Desktop 28.0.4 (VM: 10 CPUs, 8 GB), with the same root image, commands and limits (2 CPUs, 1 GB, no network). Median [range] of the rounds, p50 over all episodes. Results: `bench/results/env-throughput-2027-01-01/`.
+`bench/env_throughput.py`, no model: each episode is a fresh environment for the cel-js task, its reference fix in four commands, then the task's test for the reward. Three rounds, every level on every side in each round, the order flipped each round; 16 to 128 episodes a job after a warm-up, 2,160 timed in all, every one with reward 1. Peak memory comes from a fourth round that isn't timed. Docker Desktop 28.0.4 (VM: 10 CPUs, 8 GB), with the same root image, commands and limits (2 CPUs, 1 GB, no network). Median [range] of the rounds, p50 over all episodes. Results: `bench/results/env-throughput-2027-01-01b/`.
 
 - **Docker**: one fresh container per episode. The reward runs the test in that container, where the agent worked, after putting the protected test file back.
 - **Docker, clean grade**: the reward applies the diff in a second fresh container and runs the test there, which is closer to what forkd's reward does.
 
 | Concurrent | Side | Episodes/hour | reset p50 | 4 steps p50 | reward p50 | Peak VM memory |
 |---|---|---:|---:|---:|---:|---:|
-| 1 | forkd | 5,033 [4,328-5,066] | 84 ms | 0.21 s | 0.42 s | 1.1 GB |
-| 1 | Docker | **6,685** [6,674-6,706] | 160 ms | 0.25 s | 0.11 s | 2.5 GB |
-| 1 | Docker, clean grade | 5,105 [4,944-5,186] | 181 ms | 0.26 s | 0.26 s | 2.5 GB |
-| 4 | forkd | 11,745 [11,324-12,010] | 147 ms | 0.39 s | 0.66 s | 1.8 GB |
-| 4 | Docker | **16,915** [16,736-17,200] | 332 ms | 0.33 s | 0.15 s | 2.5 GB |
-| 4 | Docker, clean grade | 11,206 [9,179-11,401] | 415 ms | 0.35 s | 0.51 s | 2.5 GB |
-| 8 | forkd | 11,271 [11,060-11,973] | 177 ms | 0.88 s | 1.32 s | 2.4 GB |
-| 8 | Docker | **17,223** [16,377-17,560] | 689 ms | 0.64 s | 0.31 s | 2.5 GB |
-| 8 | Docker, clean grade | 10,308 [9,736-10,914] | 875 ms | 0.71 s | 1.06 s | 2.5 GB |
-| 16 | forkd | 11,094 [10,334-11,265] | 227 ms | 2.24 s | 2.61 s | 2.4 GB |
-| 16 | Docker | **16,807** [15,942-17,590] | 1,577 ms | 1.16 s | 0.62 s | 2.6 GB |
-| 16 | Docker, clean grade | 10,632 [10,033-12,262] | 1,962 ms | 1.16 s | 2.03 s | 2.7 GB |
+| 1 | forkd | 5,102 [4,894-5,187] | 79 ms | 0.20 s | 0.41 s | 0.9 GB |
+| 1 | Docker | **6,329** [6,272-6,515] | 166 ms | 0.27 s | 0.12 s | 2.7 GB |
+| 1 | Docker, clean grade | 4,954 [4,912-4,990] | 181 ms | 0.27 s | 0.27 s | 2.7 GB |
+| 4 | forkd | 12,315 [11,757-12,358] | 143 ms | 0.37 s | 0.63 s | 2.0 GB |
+| 4 | Docker | **17,391** [17,343-17,619] | 324 ms | 0.32 s | 0.15 s | 2.7 GB |
+| 4 | Docker, clean grade | 11,357 [11,243-11,593] | 402 ms | 0.33 s | 0.48 s | 2.7 GB |
+| 8 | forkd | 12,840 [11,382-13,523] | 178 ms | 0.80 s | 1.15 s | 2.4 GB |
+| 8 | Docker | **20,138** [19,678-20,330] | 593 ms | 0.55 s | 0.26 s | 2.7 GB |
+| 8 | Docker, clean grade | 12,276 [12,253-12,570] | 765 ms | 0.60 s | 0.90 s | 2.7 GB |
+| 16 | forkd | 11,737 [10,845-12,200] | 221 ms | 2.08 s | 2.45 s | 1.6 GB |
+| 16 | Docker | **18,446** [17,634-18,990] | 1,436 ms | 1.05 s | 0.57 s | 2.8 GB |
+| 16 | Docker, clean grade | 11,690 [11,420-12,398] | 1,779 ms | 0.98 s | 1.89 s | 2.8 GB |
 
-- **Docker with one container per episode is faster**: forkd does 25% fewer episodes an hour at 1 concurrent and 31-35% fewer at 4 to 16. No ranges overlap.
-- **The clean grade is most of that.** When Docker grades in a clean container too, the two are about level: forkd -1%, +5%, +9% and +4% at 1, 4, 8 and 16. Only at 8 do the ranges not overlap.
-- **forkd's reset is faster at every level** (84-227 ms against 160-1,577 ms), and its reward is slower than either Docker's, since it boots a VM for the test.
-- **Nothing gains past 4 concurrent** on these 10 cores. At 16, forkd's four steps take twice as long as Docker's. A guess, not measured: each episode needs two VMs and the daemon keeps 4 warm, so steps wait for a boot.
+- **Docker with one container per episode is faster**: forkd does 19% fewer episodes an hour at 1 concurrent, 29% fewer at 4 and 36% fewer at 8 and 16. No ranges overlap.
+- **The clean grade is most of that.** When Docker grades in a clean container too, the two are about level: forkd +3%, +8%, +5% and +0.4% at 1, 4, 8 and 16. Only at 4 do the ranges not overlap.
+- **forkd's reset is faster at every level** (79-221 ms against 166-1,436 ms), and its reward is slower than either Docker's, since it boots a VM for the test.
 - **These episodes are as short as they get**, under a second of work, so the sandbox is nearly all of the time. With a model in the loop an episode takes minutes and this difference disappears in it. The Terminal-Bench comparison, where forkd is ahead, goes through Harbor, whose Docker environment starts and stops with compose.
-- **Memory is rough.** It was sampled, and with many VMs a sample takes seconds (7 or 8 in a 40 s job), so forkd's peaks are a lower bound. Docker's is its one VM, which keeps what it has taken.
+- **This table replaces a first run of the same day** (`bench/results/env-throughput-2027-01-01/`: forkd 5,033, 11,745, 11,271 and 11,094), which sampled memory during the timed rounds. The sampler uses the CPU that every side is short of. Memory now has a round of its own; in it, forkd was 3-14% slower than its medians here and Docker 0-12%. Sampled peaks are still a lower bound for forkd, with its many short-lived VMs.
+
+### Why forkd's episodes per hour stop growing: the CPU (measured 2027-01-01, M4 on AC power)
+
+The same benchmark with `FORKD_TRACE=1`, forkd only, 3 rounds: 5,195, 12,060, 13,219 and 13,000 episodes an hour at 1, 4, 8 and 16. Results: `bench/results/env-trace-2027-01-01/`.
+
+**Where a `reward()` goes**, p50 of each part in ms (the parts' medians don't add up exactly):
+
+| Part | 1 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| start `forkd grade`, lock the sandbox, pause its VM | 8 | 10 | 14 | 15 |
+| check that the start can be graded (git) | 57 | 76 | 113 | 116 |
+| the agent's diff (git) | 106 | 146 | 214 | 222 |
+| build `.grade`: clone | 12 | 18 | 25 | 25 |
+| build `.grade`: apply the diff (git) | 24 | 36 | 51 | 54 |
+| build `.test`: clone | 2 | 3 | 3 | 3 |
+| wait for a VM from the pool | 0 | 0 | 0 | 475 |
+| hand the VM over, mount the workspace | 0 | 0 | 1 | 1 |
+| the test itself | 181 | 336 | 641 | 1,298 |
+| start and end of the test's client | 6 | 9 | 9 | 9 |
+| stop the VM | 4 | 5 | 6 | 6 |
+| clean up | 2 | 3 | 4 | 4 |
+| **total** | **404** | **643** | **1,150** | **2,221** |
+
+**What the Mac was doing**, mean of the rounds:
+
+| | 1 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| CPU cores busy, of 10 (4 fast, 6 efficient) | 3.0 | 8.0 | 9.8 | 10.0 |
+| of those: the VMs (a lower bound) | 0.9 | 3.4 | 4.9 | 5.3 |
+| of those: forkd commands and their git | 0.5 | 1.4 | 1.8 | 1.9 |
+| of those: the daemon | 0.01 | 0.06 | 0.07 | 0.08 |
+| CPU seconds per episode | 2.1 | 2.4 | 2.7 | 2.8 |
+| VMs booted per second | 2.9 | 6.8 | 7.3 | 7.2 |
+| a pool VM's boot, p50 | 281 ms | 343 ms | 519 ms | 974 ms |
+| share of the time the pool was empty | 0% | 9% | 60% | 89% |
+| runs that had to wait for a VM | 0 of 32 | 0 of 64 | 61 of 128 | 229 of 256 |
+| disk | 288 MB/s | 680 MB/s | 745 MB/s | 734 MB/s |
+
+- **The cause is the Mac's CPU.** 4 episodes at once already keep 8 of 10 cores busy, and 8 use all of them. An episode costs 2.1 to 2.8 CPU seconds, so 10 cores can't do many more than 13,000 an hour. The test, the git steps and the boots all take longer together as the level goes up, which is what a shared CPU looks like.
+- **The empty pool is a symptom.** Given 16 warm VMs instead of 4, in turns, 3 rounds, no run waited for a VM any more, and episodes per hour stayed the same: 13,182 against 12,894 at 8, and 12,752 against 13,113 at 16. The time moved from waiting into a slower test.
+- **No global lock.** `create` waits 0.1 to 0.3 ms for the store lock, and `grade` doesn't take it.
+- **No job limit.** Up to 11 grades ran their test at once at level 16. `race`'s test slots don't apply to `forkd grade`.
+- **Git doesn't run one at a time.** Up to 7 grades were in their git steps at once.
+- **Not the daemon's one main thread.** It used 0.08 of a core, and requests waited under 1 ms for it.
+- **Not the disk, as far as this shows.** The same SSD read 8,950 MB/s in 156,000 pieces a second in a separate test, against 745 MB/s and 13,400 here. Part of that test may have come from memory, so it is an upper bound. With no CPU idle, little can have been waiting for the disk.
+- **Nothing was changed.** The limit is the machine. What would raise the number is less CPU work per episode, and that is a separate piece of work: two VM boots per episode, and git reading the starting files twice in every grade.
+- **Not attributed:** about a third of the CPU at 8 concurrent, which neither the VM processes, the daemon nor the commands account for. The kernel, launching processes, deleting files and the benchmark itself are in it, and so is each VM's last quarter second.
 
 ## Steps, in order
 

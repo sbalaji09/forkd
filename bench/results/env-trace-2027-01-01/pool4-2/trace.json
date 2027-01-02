@@ -1,0 +1,108 @@
+{
+ "stages_ms": {
+  "8": {
+   "reward": {
+    "start, lock, pause": 14.2835,
+    "check the start (git)": 120.1555,
+    "diff (git)": 227.7995,
+    ".grade: clone": 26.6585,
+    ".grade: apply (git)": 52.6055,
+    ".test: clone": 3.0895,
+    "test: start client": 3.065,
+    "test: daemon queue": 0.049,
+    "test: wait for a VM": 36.7755,
+    "test: hand the VM over": 0.5915,
+    "test: mount in the VM": 0.4047085,
+    "test: command": 620.9946045,
+    "test: end client": 6.6335,
+    "stop the VM": 6.2575,
+    "clean up": 3.5945
+   },
+   "reward total": 1193.9085,
+   "first step": {
+    "start client": 4.384,
+    "daemon queue": 0.045,
+    "wait for a VM": 0.013,
+    "hand the VM over": 0.591,
+    "mount in the VM": 0.357479,
+    "command": 93.5084795,
+    "end client": 0.5675
+   },
+   "mean wait for a VM": 66.3172890625,
+   "create waits for the store lock": 0.2385
+  },
+  "16": {
+   "reward": {
+    "start, lock, pause": 14.811,
+    "check the start (git)": 115.257,
+    "diff (git)": 213.6095,
+    ".grade: clone": 25.494,
+    ".grade: apply (git)": 52.17,
+    ".test: clone": 3.035,
+    "test: start client": 3.0065,
+    "test: daemon queue": 0.048,
+    "test: wait for a VM": 438.971,
+    "test: hand the VM over": 0.602,
+    "test: mount in the VM": 0.3021875,
+    "test: command": 1280.340854,
+    "test: end client": 5.245,
+    "stop the VM": 6.906,
+    "clean up": 3.943
+   },
+   "reward total": 2199.505,
+   "first step": {
+    "start client": 4.5045,
+    "daemon queue": 0.0475,
+    "wait for a VM": 504.72,
+    "hand the VM over": 0.5975,
+    "mount in the VM": 0.2942505,
+    "command": 114.5013545,
+    "end client": 0.552
+   },
+   "mean wait for a VM": 431.9934609375,
+   "create waits for the store lock": 0.2725
+  }
+ },
+ "saturation": {
+  "8": [
+   {
+    "round": 1,
+    "cores_busy": 9.9,
+    "vm_cores": 4.7,
+    "client_and_git_cores": 1.8,
+    "daemon_cores": 0.07,
+    "disk_mb_s": 720.3,
+    "disk_tps": 13629,
+    "handed_over": 128,
+    "waited": 64,
+    "boots_per_s": 7.0,
+    "boot_ms": 533,
+    "empty": 0.62,
+    "booting": 3.3,
+    "grades_in_git_at_once": 5,
+    "grades_testing_at_once": 6,
+    "cpu_s_per_episode": 2.83
+   }
+  ],
+  "16": [
+   {
+    "round": 1,
+    "cores_busy": 10.0,
+    "vm_cores": 5.2,
+    "client_and_git_cores": 1.9,
+    "daemon_cores": 0.08,
+    "disk_mb_s": 737.1,
+    "disk_tps": 13929,
+    "handed_over": 256,
+    "waited": 234,
+    "boots_per_s": 7.3,
+    "boot_ms": 967,
+    "empty": 0.91,
+    "booting": 6.4,
+    "grades_in_git_at_once": 5,
+    "grades_testing_at_once": 11,
+    "cpu_s_per_episode": 2.75
+   }
+  ]
+ }
+}

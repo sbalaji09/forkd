@@ -316,7 +316,16 @@ forkd grade feature-auth --test "node --test test/*.test.js" --protect test
 
 It grades the way `race` does (in a clean copy, with only the sandbox's diff), prints `test=`, `passes=` and `protected_changed=`, keeps them in `race/result` in the sandbox's folder, and leaves `feature-auth.grade` to merge. It exits 0 when the test passed, 1 when it failed or timed out, 3 when the sandbox failed and there is no outcome, and 2 for a usage error.
 
-**Against Docker, in episodes per hour without a model** (2027-01-01, M4 on AC power; reset, four commands, reward on the cel-js task): **plain Docker is faster**. One container per episode, tested where the agent worked, does 6,685 an hour at 1 concurrent and about 17,000 at 4 to 16, against forkd's 5,033 and 11,000 to 12,000. Most of the gap is the clean grade: with a second, clean container for the test, Docker does 5,105, 11,206, 10,308 and 10,632 at 1, 4, 8 and 16, about level with forkd's 5,033, 11,745, 11,271 and 11,094. forkd's reset is the faster one (84 ms against 160 ms at 1 concurrent, 227 ms against 1,577 ms at 16), its reward the slower. Table and method: [PERF.md](PERF.md#episodes-per-hour-against-docker-measured-2027-01-01-m4-on-ac-power).
+**Against Docker, in episodes per hour without a model** (2027-01-01, M4 on AC power; reset, four commands, reward on the cel-js task): **plain Docker is faster**.
+
+| Concurrent | forkd | Docker, tested where the agent worked | Docker, with a clean grade like forkd's |
+|---|---|---|---|
+| 1 | 5,102 | 6,329 | 4,954 |
+| 4 | 12,315 | 17,391 | 11,357 |
+| 8 | 12,840 | 20,138 | 12,276 |
+| 16 | 11,737 | 18,446 | 11,690 |
+
+Most of the gap is the clean grade: with a second, clean container for the test, Docker is about level with forkd. forkd's reset is the faster one (79 ms against 166 ms at 1 concurrent, 221 ms against 1,436 ms at 16), its reward the slower. **Past 4 concurrent forkd gains almost nothing because the Mac's CPU is full**: 8 of its 10 cores are busy at 4 concurrent and all of them from 8 on, at 2.1 to 2.8 CPU seconds an episode. More warm VMs don't change that, and no lock or job limit is in the way. Table and method: [PERF.md](PERF.md#episodes-per-hour-against-docker-measured-2027-01-01-m4-on-ac-power).
 
 ---
 

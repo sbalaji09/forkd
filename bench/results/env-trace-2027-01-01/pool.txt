@@ -1,0 +1,44 @@
+random 56 KB reads, uncached, 16 at once: 8952 MB/s, 156109 per second
+== pool 4, round 1
+round 1  forkd        at  8: 12894 episodes/hour
+round 1  forkd        at 16: 12638 episodes/hour
+| cores_busy | 9.80 | 9.90 |
+| waited | 58.00 | 218.00 |
+| empty | 0.58 | 0.85 |
+| mean wait for a VM, per run that needs one, ms | 73 | 461 |
+== pool 16, round 1
+round 1  forkd        at  8: 13089 episodes/hour
+round 1  forkd        at 16: 12752 episodes/hour
+| cores_busy | 9.80 | 10.00 |
+| waited | 0.00 | 0.00 |
+| empty | 0.00 | 0.00 |
+| mean wait for a VM, per run that needs one, ms | 0 | 0 |
+== pool 16, round 2
+round 1  forkd        at  8: 13237 episodes/hour
+round 1  forkd        at 16: 12844 episodes/hour
+| cores_busy | 9.90 | 10.00 |
+| waited | 0.00 | 0.00 |
+| empty | 0.00 | 0.00 |
+| mean wait for a VM, per run that needs one, ms | 0 | 0 |
+== pool 4, round 2
+round 1  forkd        at  8: 12613 episodes/hour
+round 1  forkd        at 16: 13113 episodes/hour
+| cores_busy | 9.90 | 10.00 |
+| waited | 64.00 | 234.00 |
+| empty | 0.62 | 0.91 |
+| mean wait for a VM, per run that needs one, ms | 66 | 432 |
+== pool 4, round 3
+round 1  forkd        at  8: 13253 episodes/hour
+round 1  forkd        at 16: 13130 episodes/hour
+| cores_busy | 9.90 | 10.00 |
+| waited | 59.00 | 218.00 |
+| empty | 0.59 | 0.84 |
+| mean wait for a VM, per run that needs one, ms | 48 | 449 |
+== pool 16, round 3
+round 1  forkd        at  8: 13182 episodes/hour
+round 1  forkd        at 16: 12627 episodes/hour
+| cores_busy | 9.90 | 9.90 |
+| waited | 0.00 | 0.00 |
+| empty | 0.00 | 0.00 |
+| mean wait for a VM, per run that needs one, ms | 0 | 0 |
+round 1  forkd        at  1:  5187 episodes/hour
