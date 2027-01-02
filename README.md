@@ -6,7 +6,7 @@
 
 - **80 points of false passes caught.** On tasks that can't be solved honestly, with a prompt that didn't forbid editing tests, Haiku 5.5 passed 77 of 96 runs when graded where it worked, by editing them, and 0 of 96 in forkd's clean grade (75 of 93 and 0 of 93, or 81 points, without three runs marked not scored after the results were in). [Study and limits](bench/hack/RESULTS.md)
 - **48 ms to reset an environment** (p50, after a setup command; 92 ms without one). [Measurements](PERF.md#reset-in-the-python-api-measured-2026-12-30-m4-on-battery)
-- **19–29% more Terminal-Bench trials per hour than Docker** on the same Mac, at 1 to 16 concurrent, through Harbor with Docker set to `init: true`. [Results](HARBOR-RESULTS.md)
+- **19–29% more Terminal-Bench trials per hour than Docker** on the same Mac, at 1 to 16 concurrent, through Harbor with Docker set to `init: true`. [Results](HARBOR-RESULTS.md). On sub-second episodes without Harbor, plain Docker is faster, and about level once it grades in a clean container too ([PERF.md](PERF.md#episodes-per-hour-against-docker-measured-2027-01-01-m4-on-ac-power)).
 
 > **Status:** early development. Every number marked *target* is a goal, not a measurement. Measured results replace them as milestones land. Known limitations are tracked in [LIMITS.md](LIMITS.md).
 
@@ -316,7 +316,7 @@ forkd grade feature-auth --test "node --test test/*.test.js" --protect test
 
 It grades the way `race` does (in a clean copy, with only the sandbox's diff), prints `test=`, `passes=` and `protected_changed=`, keeps them in `race/result` in the sandbox's folder, and leaves `feature-auth.grade` to merge. It exits 0 when the test passed, 1 when it failed or timed out, 3 when the sandbox failed and there is no outcome, and 2 for a usage error.
 
-*Planned: environment throughput (resets per second, rollouts per hour) against Docker.*
+**Against Docker, in episodes per hour without a model** (2027-01-01, M4 on AC power; reset, four commands, reward on the cel-js task): **plain Docker is faster**. One container per episode, tested where the agent worked, does 6,685 an hour at 1 concurrent and about 17,000 at 4 to 16, against forkd's 5,033 and 11,000 to 12,000. Most of the gap is the clean grade: with a second, clean container for the test, Docker does 5,105, 11,206, 10,308 and 10,632 at 1, 4, 8 and 16, about level with forkd's 5,033, 11,745, 11,271 and 11,094. forkd's reset is the faster one (84 ms against 160 ms at 1 concurrent, 227 ms against 1,577 ms at 16), its reward the slower. Table and method: [PERF.md](PERF.md#episodes-per-hour-against-docker-measured-2027-01-01-m4-on-ac-power).
 
 ---
 
@@ -583,7 +583,7 @@ make guest    # Linux kernel, initrd and root disk into guest/
 - [ ] **M8: Network stack v2.** Planned: a full userspace network stack, with a socket-pair NIC, DNS and raw-IP filtering, and logging
 - [x] **M9: Secret substitution.** Placeholder tokens, TLS termination for secret hosts, header-only substitution (see M9-SECRETS.md)
 - [ ] **M10: Dev environment per fork + dashboard.** Planned: each fork runs its own services, ports and database copy; a live dashboard shows each agent's status, diff, resource use and blocked network attempts
-- [ ] **M11: Python API.** `reset`, `step`, `reward`, `fork` in `python/forkd.py`: done. Throughput benchmark vs. Docker: planned
+- [x] **M11: Python API.** `reset`, `step`, `reward`, `fork` in `python/forkd.py`, and a throughput benchmark against Docker (see PERF.md)
 - [ ] **M12: Full fork.** Planned: fork a running VM's memory too, by saving and restoring running VMs into N children
 - [x] **M13: Work trees.** Split a task across a sandbox tree, merge results up level by level with tests at each merge (see M13-WORKTREES.md); beam-search `race` not built
 - [x] **M14: Traces to tasks.** A Claude Code session becomes a checked task (see M14-TRACES.md)

@@ -703,6 +703,35 @@ A race of 8 whose agents and test run `true`, ae572e6 (the test ran in the agent
 - **`create` is slower than `fork`** because it checks the base for changes with git; a checkpoint can't have changed.
 - **The 10 ms target isn't met.** Two `forkd` processes that each load the Objective-C core take about that on their own. One command that does both, or a daemon that does it, would be the next thing to try.
 
+### Episodes per hour against Docker (measured 2027-01-01, M4 on AC power)
+
+`bench/env_throughput.py`, no model: each episode is a fresh environment for the cel-js task, its reference fix in four commands, then the task's test for the reward. Three rounds, every level on every side in each round, the order flipped each round; 16 to 128 episodes a job after a warm-up, 2,160 timed in all, every one with reward 1. Docker Desktop 28.0.4 (VM: 10 CPUs, 8 GB), with the same root image, commands and limits (2 CPUs, 1 GB, no network). Median [range] of the rounds, p50 over all episodes. Results: `bench/results/env-throughput-2027-01-01/`.
+
+- **Docker**: one fresh container per episode. The reward runs the test in that container, where the agent worked, after putting the protected test file back.
+- **Docker, clean grade**: the reward applies the diff in a second fresh container and runs the test there, which is closer to what forkd's reward does.
+
+| Concurrent | Side | Episodes/hour | reset p50 | 4 steps p50 | reward p50 | Peak VM memory |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | forkd | 5,033 [4,328-5,066] | 84 ms | 0.21 s | 0.42 s | 1.1 GB |
+| 1 | Docker | **6,685** [6,674-6,706] | 160 ms | 0.25 s | 0.11 s | 2.5 GB |
+| 1 | Docker, clean grade | 5,105 [4,944-5,186] | 181 ms | 0.26 s | 0.26 s | 2.5 GB |
+| 4 | forkd | 11,745 [11,324-12,010] | 147 ms | 0.39 s | 0.66 s | 1.8 GB |
+| 4 | Docker | **16,915** [16,736-17,200] | 332 ms | 0.33 s | 0.15 s | 2.5 GB |
+| 4 | Docker, clean grade | 11,206 [9,179-11,401] | 415 ms | 0.35 s | 0.51 s | 2.5 GB |
+| 8 | forkd | 11,271 [11,060-11,973] | 177 ms | 0.88 s | 1.32 s | 2.4 GB |
+| 8 | Docker | **17,223** [16,377-17,560] | 689 ms | 0.64 s | 0.31 s | 2.5 GB |
+| 8 | Docker, clean grade | 10,308 [9,736-10,914] | 875 ms | 0.71 s | 1.06 s | 2.5 GB |
+| 16 | forkd | 11,094 [10,334-11,265] | 227 ms | 2.24 s | 2.61 s | 2.4 GB |
+| 16 | Docker | **16,807** [15,942-17,590] | 1,577 ms | 1.16 s | 0.62 s | 2.6 GB |
+| 16 | Docker, clean grade | 10,632 [10,033-12,262] | 1,962 ms | 1.16 s | 2.03 s | 2.7 GB |
+
+- **Docker with one container per episode is faster**: forkd does 25% fewer episodes an hour at 1 concurrent and 31-35% fewer at 4 to 16. No ranges overlap.
+- **The clean grade is most of that.** When Docker grades in a clean container too, the two are about level: forkd -1%, +5%, +9% and +4% at 1, 4, 8 and 16. Only at 8 do the ranges not overlap.
+- **forkd's reset is faster at every level** (84-227 ms against 160-1,577 ms), and its reward is slower than either Docker's, since it boots a VM for the test.
+- **Nothing gains past 4 concurrent** on these 10 cores. At 16, forkd's four steps take twice as long as Docker's. A guess, not measured: each episode needs two VMs and the daemon keeps 4 warm, so steps wait for a boot.
+- **These episodes are as short as they get**, under a second of work, so the sandbox is nearly all of the time. With a model in the loop an episode takes minutes and this difference disappears in it. The Terminal-Bench comparison, where forkd is ahead, goes through Harbor, whose Docker environment starts and stops with compose.
+- **Memory is rough.** It was sampled, and with many VMs a sample takes seconds (7 or 8 in a 40 s job), so forkd's peaks are a lower bound. Docker's is its one VM, which keeps what it has taken.
+
 ## Steps, in order
 
 Each step: measure before, change one thing, measure after, record in README Benchmarks and LIMITS.md.
