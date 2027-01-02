@@ -302,6 +302,8 @@ with Env("~/code/my-app", "node --test test/*.test.js",
 - **`fork(n)`** copies the sandbox's files, not its processes. A fork is graded from the start of the episode, so a protected test rewritten before the fork is still put back.
 - **`close()`**, or leaving the `with`, removes every sandbox the Env made. What `setup` left goes with the last Env that uses it, forks included.
 
+**A whole agent on it, with the agent outside the VM:** [examples/agent_loop.py](examples/agent_loop.py) is a Claude agent in about 110 lines. The loop and the API key stay on your Mac, its one tool is `env.step()`, and the episode ends with `env.reward()`. Three episodes of the [cel-js task](bench/trace-tasks/cel-js-106) with Haiku 5.5 (2027-01-01) each got reward 1, in 37, 40 and 35 turns and for $0.031, $0.032 and $0.033; the second was stopped by its 40-turn limit, after its fix was in. Output: `bench/results/agent-loop-2027-01-01/`.
+
 It is not a Gym environment: there is no observation or action space, and no `done`; your loop decides when an episode ends.
 
 **`reset()` takes 48 ms p50 and 50 ms p95 with `setup`, 92 and 95 ms without** (20 runs each on a one-file repo, M4 on battery, 2026-12-30; the Next.js benchmark repo is within 2 ms). Without `setup` each reset is a `create`, which checks the repo for changes with git. Details: [PERF.md](PERF.md).

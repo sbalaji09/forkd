@@ -1,5 +1,5 @@
 #!/bin/sh
-# python/forkd.py against a real daemon, on the race test's broken add function.
+# python/forkd.py, and examples/agent_loop.py without a model, against a real daemon, on the race test's broken add function.
 # usage: tests/py/run.sh   (needs ./forkd built and guest/)
 set -u
 cd "$(dirname "$0")/../.."
@@ -15,4 +15,5 @@ mkdir -p "$B/test"
 echo 'module.exports.add = (a, b) => a - b;' > "$B/src.js"
 echo "require('node:test')('add', () => require('node:assert').strictEqual(require('../src').add(2, 3), 5));" > "$B/test/add.test.js"
 (cd "$B" && git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm base)
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python python3 tests/py/env.py "$B"
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python
+python3 tests/py/env.py "$B" && python3 tests/py/agent_loop.py "$B"

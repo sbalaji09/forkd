@@ -2,7 +2,7 @@
 
 Everything forkd can't do yet, or does in a simple way that will need replacing. Each item says why it matters and the likely fix. Tick an item when it's fixed, and note the commit.
 
-Last updated 2026-12-31 (traces to tasks added); on 2026-12-30 every entry was read against the code, and the ones it no longer matches ticked or reworded. All of "Fix first" is done.
+Last updated 2027-01-01 (CI and the example agent added); on 2026-12-30 every entry was read against the code, and the ones it no longer matches ticked or reworded. All of "Fix first" is done.
 
 ## Fix first
 
@@ -337,7 +337,14 @@ While a sandbox's VM runs, free space is checked 4 times a second; each 256 MB d
 - [ ] **An Env that is never closed leaves its sandboxes** (`env-<id>-...`; `forkd list` shows them). `close()` also leaves the snapshot its creates started from, which later creates of the same repo reuse and `forkd gc` removes.
 - [ ] **One Env, one thread.** Different Envs can run side by side.
 - [ ] **An Env's `setup_allow_hosts` aren't in its setup sandbox's `meta`**, as `race` and `check` record them (`setup_allow=`); they are on the Env object.
+- [ ] **`examples/agent_loop.py` is minimal on purpose**: no compaction, so a very long episode would fill the model's context; its budget is checked after each request, so the last one can go over it; its prices are written in the file and can go stale.
 - [ ] **It is used from a clone of this repo**, by putting `python/` on the path; there is no package.
+
+## CI (`.github/workflows/ci.yml`)
+
+- [ ] **It runs no VM**, since GitHub's Macs can't nest them: only the builds, the protocol test and syntax checks. Every suite that boots a VM, the escape tests included, is run by hand.
+  *Fix:* a self-hosted runner on an Apple silicon Mac.
+- [ ] **`init/init.c` isn't compiled there**, because its headers come from `make guest`, which needs Docker. `.claude/check.sh` does it locally.
 
 ## The reward-hacking study (`bench/hack`)
 
