@@ -14,7 +14,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Toolchain
         run: sw_vers && clang --version && xcrun --show-sdk-version
       - name: Build forkd and forkd-core, warnings are errors
